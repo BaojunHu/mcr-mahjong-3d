@@ -1,0 +1,270 @@
+import * as THREE from 'three';
+import { TILE } from '../config';
+import type { TileAtlas } from './textures';
+
+export interface TileTransform {
+  position: THREE.Vector3;
+  quaternion: THREE.Quaternion;
+  scale: number;
+}
+
+interface TweenState {
+  fromPos: THREE.Vector3;
+  toPos: THREE.Vector3;
+  fromQuat: THREE.Quaternion;
+  toQuat: THREE.Quaternion;
+  fromScale: number;
+  toScale: number;
+  t: number;
+  dur: number;
+  delay: number;
+  arc: number;
+  onDone?: () => void;
+}
+
+export interface AnimateOptions {
+  duration?: number;
+  delay?: number;
+  arc?: number;
+  onDone?: () => void;
+}
+
+const easeSmooth = (k: number): number => k * k * (3 - 2 * k);
+
+function roundedRectShape(w: number, h: number, r: number): THREE.Shape {
+  const s = new THREE.Shape();
+  const x = -w / 2;
+  const y = -h / 2;
+  s.moveTo(x + r, y);
+  s.lineTo(x + w - r, y);
+  s.quadraticCurveTo(x + w, y, x + w, y + r);
+  s.lineTo(x + w, y + h - r);
+  s.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  s.lineTo(x + r, y + h);
+  s.quadraticCurveTo(x, y + h, x, y + h - r);
+  s.lineTo(x, y + r);
+  s.quadraticCurveTo(x, y, x + r, y);
+  return s;
+}
+
+export function createTileBodyGeometry(): THREE.BufferGeometry {
+  const depth = TILE.d - TILE.bevel * 2;
+  const geo = new THREE.ExtrudeGeometry(roundedRectShape(TILE.w, TILE.h, TILE.corner), {
+    depth,
+    bevelEnabled: true,
+    bevelThickness: TILE.bevel,
+    bevelSize: TILE.bevel,
+    bevelSegments: 3,
+    curveSegments: 6,
+  });
+  geo.translate(0, 0, -depth / 2);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function makeFaceGeometry(atlas: TileAtlas, face: string): THREE.BufferGeometry {
+  const geo = new THREE.PlaneGeometry(TILE.w - 0.018, TILE.h - 0.018);
+  const index = atlas.indexByFace.get(face) ?? atlas.indexByFace.get('back') ?? 0;
+  const col = index % atlas.cols;
+  const row = Math.floor(index / atlas.cols);
+  const u0 = col / atlas.cols;
+  const u1 = (col + 1) / atlas.cols;
+  const v1 = 1 - row / atlas.rows;
+  const v0 = 1 - (row + 1) / atlas.rows;
+  const uv = geo.attributes.uv as THREE.BufferAttribute;
+  const quad = [u0, v1, u1, v1, u0, v0, u1, v0];
+  for (let i = 0; i < 4; i++) uv.setXY(i, quad[i * 2], quad[i * 2 + 1]);
+  uv.needsUpdate = true;
+  return geo;
+}
+
+export class TileAssets {
+  readonly bodyGeometry: THREE.BufferGeometry;
+  readonly bodyMaterial: THREE.MeshStandardMaterial;
+  readonly faceMaterial: THREE.MeshStandardMaterial;
+  readonly atlas: TileAtlas;
+  readonly shadowGeometry: THREE.BufferGeometry;
+  readonly shadowTexture: THREE.Texture;
+  readonly faceGeometries = new Map<string, THREE.BufferGeometry>();
+  readonly backGeometry: THREE.BufferGeometry;
+
+  constructor(atlas: TileAtlas, shadowTexture: THREE.Texture) {
+    this.atlas = atlas;
+    this.shadowTexture = shadowTexture;
+    this.bodyGeometry = createTileBodyGeometry();
+    this.bodyMaterial = new THREE.MeshStandardMaterial({
+      color: '#fff7e8',
+      roughness: 0.34,
+      metalness: 0.02,
+      envMapIntensity: 0.55,
+    });
+    this.faceMaterial = new THREE.MeshStandardMaterial({
+      map: atlas.texture,
+      roughness: 0.4,
+      metalness: 0.0,
+      envMapIntensity: 0.32,
+    });
+    this.backGeometry = makeFaceGeometry(atlas, 'back');
+    this.backGeometry.rotateY(Math.PI);
+    this.shadowGeometry = new THREE.PlaneGeometry(TILE.w * 1.38, TILE.h * 1.38);
+    this.shadowGeometry.rotateX(-Math.PI / 2);
+  }
+
+  faceGeometry(face: string): THREE.BufferGeometry {
+    let geo = this.faceGeometries.get(face);
+    if (!geo) {
+      geo = makeFaceGeometry(this.atlas, face);
+      this.faceGeometries.set(face, geo);
+    }
+    return geo;
+  }
+
+  dispose(): void {
+    this.bodyGeometry.dispose();
+    this.bodyMaterial.dispose();
+    this.faceMaterial.dispose();
+    this.backGeometry.dispose();
+    this.shadowGeometry.dispose();
+    for (const geo of this.faceGeometries.values()) geo.dispose();
+    this.faceGeometries.clear();
+  }
+}
+
+export class TileView {
+  readonly id: string;
+  readonly root: THREE.Group;
+  readonly shadow: THREE.Mesh;
+  readonly hitMeshes: THREE.Mesh[];
+
+  private readonly body: THREE.Mesh;
+  private readonly faceMesh: THREE.Mesh;
+  private readonly backMesh: THREE.Mesh;
+  private readonly assets: TileAssets;
+  private readonly shadowMaterial: THREE.MeshBasicMaterial;
+
+  private tween: TweenState | null = null;
+  private faceKey = '';
+  dragging = false;
+
+  constructor(id: string, assets: TileAssets, faceKey: string, faceUp: boolean, shadowParent: THREE.Object3D) {
+    this.id = id;
+    this.assets = assets;
+    this.root = new THREE.Group();
+    this.root.name = `tile:${id}`;
+
+    this.body = new THREE.Mesh(assets.bodyGeometry, assets.bodyMaterial);
+    this.body.userData.tileId = id;
+
+    this.faceMesh = new THREE.Mesh(assets.faceGeometry(faceKey), assets.faceMaterial);
+    this.faceMesh.position.z = TILE.d / 2 + 0.004;
+    this.faceMesh.userData.tileId = id;
+
+    this.backMesh = new THREE.Mesh(assets.backGeometry, assets.faceMaterial);
+    this.backMesh.position.z = -TILE.d / 2 - 0.004;
+    this.backMesh.userData.tileId = id;
+
+    this.root.add(this.body, this.faceMesh, this.backMesh);
+    this.hitMeshes = [this.body, this.faceMesh, this.backMesh];
+
+    this.shadowMaterial = new THREE.MeshBasicMaterial({
+      map: assets.shadowTexture,
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.78,
+      color: 0xffffff,
+    });
+    this.shadow = new THREE.Mesh(assets.shadowGeometry, this.shadowMaterial);
+    this.shadow.position.y = 0.015;
+    this.shadow.renderOrder = 1;
+    shadowParent.add(this.shadow);
+
+    this.setFace(faceKey, faceUp);
+    this.syncShadow(1);
+  }
+
+  setFace(faceKey: string, faceUp: boolean): void {
+    if (faceKey !== this.faceKey) {
+      this.faceKey = faceKey;
+      this.faceMesh.geometry = this.assets.faceGeometry(faceKey);
+    }
+    this.faceMesh.visible = faceUp;
+    this.backMesh.visible = !faceUp;
+  }
+
+  snap(target: TileTransform): void {
+    this.tween = null;
+    this.root.position.copy(target.position);
+    this.root.quaternion.copy(target.quaternion);
+    this.root.scale.setScalar(target.scale);
+    this.syncShadow(1);
+  }
+
+  animateTo(target: TileTransform, opts: AnimateOptions = {}): void {
+    const duration = opts.duration ?? 0.34;
+    this.tween = {
+      fromPos: this.root.position.clone(),
+      toPos: target.position.clone(),
+      fromQuat: this.root.quaternion.clone(),
+      toQuat: target.quaternion.clone(),
+      fromScale: this.root.scale.x || 0.001,
+      toScale: target.scale,
+      t: 0,
+      dur: duration,
+      delay: opts.delay ?? 0,
+      arc: opts.arc ?? 0.35,
+      onDone: opts.onDone,
+    };
+  }
+
+  cancelTween(): void {
+    this.tween = null;
+  }
+
+  update(dt: number): void {
+    const tw = this.tween;
+    if (!tw) {
+      this.syncShadow(1);
+      return;
+    }
+    if (tw.delay > 0) {
+      tw.delay -= dt;
+      this.syncShadow(1);
+      return;
+    }
+    tw.t = Math.min(tw.t + dt, tw.dur);
+    const k = tw.t / tw.dur;
+    const e = easeSmooth(k);
+    this.root.position.lerpVectors(tw.fromPos, tw.toPos, e);
+    this.root.position.y += Math.sin(k * Math.PI) * tw.arc;
+    this.root.quaternion.slerpQuaternions(tw.fromQuat, tw.toQuat, e);
+    const s = THREE.MathUtils.lerp(tw.fromScale, tw.toScale, e);
+    this.root.scale.setScalar(Math.max(0.001, s));
+    if (k >= 1) {
+      this.root.position.copy(tw.toPos);
+      this.root.quaternion.copy(tw.toQuat);
+      this.root.scale.setScalar(tw.toScale);
+      const done = tw.onDone;
+      this.tween = null;
+      done?.();
+    }
+    this.syncShadow(1);
+  }
+
+  private syncShadow(multiplier: number): void {
+    const p = this.root.position;
+    const lift = THREE.MathUtils.clamp(p.y - 0.1, 0, 1.4);
+    const scaleBase = this.root.scale.x || 1;
+    const s = scaleBase * (1 + lift * 0.22) * multiplier;
+    this.shadow.position.set(p.x, 0.015, p.z);
+    this.shadow.scale.set(s, 1, s);
+    this.shadowMaterial.opacity = 0.78 * THREE.MathUtils.clamp(1 - lift * 0.62, 0.22, 1);
+  }
+
+  dispose(): void {
+    this.root.removeFromParent();
+    this.shadow.removeFromParent();
+    this.shadowMaterial.dispose();
+  }
+}
+
+export { roundedRectShape };

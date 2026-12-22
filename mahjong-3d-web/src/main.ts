@@ -1,0 +1,135 @@
+import './styles.css';
+import { AudioManager } from './audio/AudioManager';
+import { MahjongSession } from './game/MahjongSession';
+import {
+  PROTOCOL_VERSION,
+  RULES_VERSION,
+  type ClientAction,
+  type ClientEnvelope,
+  type GameSnapshot,
+} from './net/protocol';
+import type { Transport } from './net/Transport';
+import { GameScene } from './scene/GameScene';
+
+interface MahjongPortApi {
+  protocolVersion: number;
+  rulesVersion: string;
+  mode: 'local';
+  onSend(callback: (envelope: ClientEnvelope) => void): () => void;
+  getOutbox(): readonly ClientEnvelope[];
+  getSnapshot(): GameSnapshot | null;
+  newRound(seed?: number): void;
+  submitAction(action: Omit<ClientAction, 'clientActionId' | 'roundId' | 'baseEventSeq'>): Promise<void>;
+  createRemoteGateway?: (transport: Transport, viewerId?: string) => unknown;
+}
+
+interface MahjongDebugApi {
+  getSnapshot(): GameSnapshot | null;
+  getOutbox(): readonly ClientEnvelope[];
+  newRound(seed?: number): void;
+  advance(seconds: number, fps?: number): void;
+  render(): void;
+  discardTile(tileId: string): void;
+  getTileClientPosition(tileId: string): { x: number; y: number } | null;
+  getTileIds(): string[];
+  selectTile(tileId: string): void;
+}
+
+declare global {
+  interface Window {
+    mahjongPort: MahjongPortApi;
+    __mahjong: MahjongDebugApi;
+  }
+}
+
+function showFatal(message: string): void {
+  const app = document.getElementById('app');
+  if (!app) return;
+  app.innerHTML = '';
+  const box = document.createElement('div');
+  box.className = 'fatal-card';
+  box.textContent = message;
+  app.append(box);
+}
+
+const canvas = document.getElementById('scene') as HTMLCanvasElement | null;
+const uiRoot = document.getElementById('ui') as HTMLElement | null;
+if (!canvas || !uiRoot) {
+  throw new Error('页面缺少 #scene 或 #ui 容器');
+}
+
+let scene: GameScene;
+try {
+  scene = new GameScene(canvas);
+} catch (err) {
+  showFatal(
+    `无法初始化 WebGL 3D 场景：${err instanceof Error ? err.message : String(err)}。请使用支持 WebGL2 的现代浏览器。`,
+  );
+  throw err;
+}
+
+const audio = new AudioManager();
+const session = new MahjongSession(scene, audio, uiRoot);
+
+window.addEventListener(
+  'pointerdown',
+  () => {
+    audio.unlock();
+  },
+  { once: true },
+);
+
+window.mahjongPort = {
+  protocolVersion: PROTOCOL_VERSION,
+  rulesVersion: RULES_VERSION,
+  mode: 'local',
+  onSend: (callback) => session.port.onSend(callback),
+  getOutbox: () => session.port.getOutbox(),
+  getSnapshot: () => session.getSnapshot(),
+  newRound: (seed) => session.newRound(seed),
+  submitAction: (action) => session.debugSubmit(action),
+};
+
+window.__mahjong = {
+  getSnapshot: () => session.getSnapshot(),
+  getOutbox: () => session.port.getOutbox(),
+  newRound: (seed) => session.newRound(seed),
+  advance: (seconds, fps) => scene.advance(seconds, fps),
+  render: () => scene.render(),
+  discardTile: (tileId) => session.debugDiscard(tileId),
+  getTileClientPosition: (tileId) => scene.getTileClientPosition(tileId),
+  getTileIds: () => scene.getTileIds(),
+  selectTile: (tileId) => {
+    const snap = session.getSnapshot();
+    const view = snap?.view;
+    if (!view) return;
+    const discardable = view.legalActions.discardTileIds;
+    if (view.phase === 'discard' && view.activePlayerId === view.viewerId && discardable.includes(tileId)) {
+      const pos = scene.getTileClientPosition(tileId);
+      if (pos) {
+        canvas.dispatchEvent(
+          new PointerEvent('pointerdown', {
+            clientX: pos.x,
+            clientY: pos.y,
+            pointerId: 1,
+            bubbles: true,
+            button: 0,
+          }),
+        );
+        canvas.dispatchEvent(
+          new PointerEvent('pointerup', {
+            clientX: pos.x,
+            clientY: pos.y,
+            pointerId: 1,
+            bubbles: true,
+            button: 0,
+          }),
+        );
+      }
+    }
+  },
+};
+
+void session.start();
+
+export { session, scene };

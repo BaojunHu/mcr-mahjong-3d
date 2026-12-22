@@ -1,0 +1,828 @@
+import * as THREE from 'three';
+import { COLORS, PLAYER_NAMES, TABLE, WIND_CHARS } from '../config';
+import type { GameSnapshot } from '../net/protocol';
+import {
+  buildRenderModel,
+  playerYaw,
+  seatHandOrigin,
+  VIEWER_DISCARD_ZONE,
+  wallDrawOrigin,
+} from './LayoutService';
+import type { TilePlacement } from './LayoutService';
+import { roundedRectShape, TileAssets, TileView } from './TileView';
+import type { TileTransform } from './TileView';
+import {
+  buildEnvironment,
+  createCenterTexture,
+  createDropZoneTexture,
+  createFeltTexture,
+  createGlowTexture,
+  createPlaqueTexture,
+  createShadowTexture,
+  createTileAtlas,
+  createWoodTexture,
+} from './textures';
+
+export interface SceneInteraction {
+  selectableIds: Set<string>;
+  draggableIds: Set<string>;
+  selectedId: string | null;
+}
+
+export interface SceneCallbacks {
+  onTileTap?: (tileId: string) => void;
+  onTableTap?: () => void;
+  onDiscardDrop?: (tileId: string) => void;
+}
+
+const Y_AXIS = new THREE.Vector3(0, 1, 0);
+const X_AXIS = new THREE.Vector3(1, 0, 0);
+
+function makeQuat(yaw: number, rotX: number): THREE.Quaternion {
+  const qY = new THREE.Quaternion().setFromAxisAngle(Y_AXIS, yaw);
+  const qX = new THREE.Quaternion().setFromAxisAngle(X_AXIS, rotX);
+  return qY.multiply(qX);
+}
+
+export class GameScene {
+  readonly renderer: THREE.WebGLRenderer;
+  readonly scene: THREE.Scene;
+  readonly camera: THREE.PerspectiveCamera;
+
+  private readonly canvas: HTMLCanvasElement;
+  private readonly tilesGroup: THREE.Group;
+  private readonly shadowParent: THREE.Group;
+  private readonly assets: TileAssets;
+  private readonly views = new Map<string, TileView>();
+  private readonly targets = new Map<string, TileTransform>();
+  private readonly placements = new Map<string, TilePlacement>();
+
+  private snapshot: GameSnapshot | null = null;
+  private interaction: SceneInteraction = {
+    selectableIds: new Set(),
+    draggableIds: new Set(),
+    selectedId: null,
+  };
+  private callbacks: SceneCallbacks = {};
+
+  private selectionRing: THREE.Mesh;
+  private selectionRingMat: THREE.MeshBasicMaterial;
+  private dropHint: THREE.Mesh;
+  private dropHintMat: THREE.MeshBasicMaterial;
+
+  private centerMat: THREE.MeshStandardMaterial;
+  private centerKey = '';
+  private plaques: THREE.Mesh[] = [];
+  private plaqueKeys = new Map<string, string>();
+  private plaqueTextures = new Map<string, THREE.CanvasTexture>();
+
+  private raycaster = new THREE.Raycaster();
+  private pointer = new THREE.Vector2();
+  private pointerDown: {
+    pointerId: number;
+    x: number;
+    y: number;
+    tileId: string | null;
+    dragging: boolean;
+  } | null = null;
+  private drag: {
+    tileId: string;
+    view: TileView;
+    home: TileTransform;
+  } | null = null;
+
+  private lastTime = performance.now();
+  private elapsed = 0;
+  private disposed = false;
+  private resizeObserver: ResizeObserver | null = null;
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.canvas = canvas;
+    this.renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.NeutralToneMapping;
+    this.renderer.toneMappingExposure = 1.02;
+    this.renderer.setClearColor(COLORS.horizon, 1);
+
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(COLORS.horizon);
+    this.scene.fog = new THREE.Fog(COLORS.horizon, 15, 38);
+
+    this.camera = new THREE.PerspectiveCamera(34, 1, 0.1, 90);
+
+    const env = buildEnvironment(this.renderer);
+    this.scene.environment = env;
+
+    this.buildLights();
+    this.buildSkyAndFloor();
+    this.buildTable();
+
+    const atlas = createTileAtlas();
+    const shadowTexture = createShadowTexture();
+    this.assets = new TileAssets(atlas, shadowTexture);
+
+    this.tilesGroup = new THREE.Group();
+    this.tilesGroup.name = 'tiles';
+    this.shadowParent = new THREE.Group();
+    this.shadowParent.name = 'tile-shadows';
+    this.scene.add(this.shadowParent, this.tilesGroup);
+
+    // 选中光环
+    const glowTexture = createGlowTexture();
+    this.selectionRingMat = new THREE.MeshBasicMaterial({
+      map: glowTexture,
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.9,
+    });
+    this.selectionRing = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.84), this.selectionRingMat);
+    this.selectionRing.rotation.x = -Math.PI / 2;
+    this.selectionRing.position.y = 0.019;
+    this.selectionRing.renderOrder = 3;
+    this.selectionRing.visible = false;
+    this.scene.add(this.selectionRing);
+
+    // 出牌区提示
+    const dropTexture = createDropZoneTexture();
+    this.dropHintMat = new THREE.MeshBasicMaterial({
+      map: dropTexture,
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.0,
+    });
+    this.dropHint = new THREE.Mesh(new THREE.PlaneGeometry(3.55, 2.28), this.dropHintMat);
+    this.dropHint.rotation.x = -Math.PI / 2;
+    this.dropHint.position.set(0, 0.017, 1.86);
+    this.dropHint.renderOrder = 2;
+    this.dropHint.visible = false;
+    this.scene.add(this.dropHint);
+
+    // 中央罗盘
+    this.centerMat = new THREE.MeshStandardMaterial({
+      roughness: 0.55,
+      metalness: 0.02,
+      envMapIntensity: 0.3,
+      transparent: true,
+    });
+    const centerDisc = new THREE.Mesh(new THREE.CircleGeometry(0.52, 64), this.centerMat);
+    centerDisc.rotation.x = -Math.PI / 2;
+    centerDisc.position.set(0, 0.034, 0);
+    centerDisc.renderOrder = 1;
+    this.scene.add(centerDisc);
+
+    // 玩家铭牌
+    for (let i = 0; i < 4; i++) {
+      const tex = createPlaqueTexture('玩家', '东');
+      const mat = new THREE.MeshBasicMaterial({
+        map: tex,
+        transparent: true,
+        depthWrite: false,
+        opacity: 0.96,
+      });
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 0.32), mat);
+      mesh.renderOrder = 2;
+      mesh.visible = false;
+      this.scene.add(mesh);
+      this.plaques.push(mesh);
+    }
+
+    this.bindPointer();
+    this.bindResize();
+    this.resize();
+    requestAnimationFrame(this.frame);
+  }
+
+  private buildLights(): void {
+    const hemi = new THREE.HemisphereLight('#fffaf0', '#a8c8b8', 0.55);
+    this.scene.add(hemi);
+
+    const key = new THREE.DirectionalLight('#fff0d8', 1.35);
+    key.position.set(-4, 8, 5);
+    this.scene.add(key);
+
+    const rim = new THREE.DirectionalLight('#d8ecff', 0.45);
+    rim.position.set(5, 4, -6);
+    this.scene.add(rim);
+
+    const fill = new THREE.DirectionalLight('#ffe9d2', 0.28);
+    fill.position.set(0.5, 5, 8);
+    this.scene.add(fill);
+  }
+
+  private buildSkyAndFloor(): void {
+    const skyGeo = new THREE.SphereGeometry(62, 32, 16);
+    const horizon = new THREE.Color(COLORS.horizon);
+    const zenith = new THREE.Color(COLORS.zenith);
+    const colors: number[] = [];
+    const pos = skyGeo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const y = pos.getY(i) / 62;
+      const c = horizon.clone().lerp(zenith, Math.pow(Math.max(0, y), 0.55));
+      colors.push(c.r, c.g, c.b);
+    }
+    skyGeo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    const sky = new THREE.Mesh(
+      skyGeo,
+      new THREE.MeshBasicMaterial({
+        vertexColors: true,
+        side: THREE.BackSide,
+        fog: false,
+        depthWrite: false,
+      }),
+    );
+    sky.renderOrder = -10;
+    this.scene.add(sky);
+
+    const floorMat = new THREE.MeshStandardMaterial({
+      color: '#d2e9e1',
+      roughness: 1,
+      metalness: 0,
+      envMapIntensity: 0.15,
+    });
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(90, 90), floorMat);
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.y = -0.42;
+    this.scene.add(floor);
+
+    // 桌底柔和接触阴影
+    const shadowTex = createShadowTexture();
+    const tableShadowMat = new THREE.MeshBasicMaterial({
+      map: shadowTex,
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.55,
+    });
+    const tableShadow = new THREE.Mesh(new THREE.PlaneGeometry(11.2, 11.2), tableShadowMat);
+    tableShadow.rotation.x = -Math.PI / 2;
+    tableShadow.position.y = -0.411;
+    tableShadow.renderOrder = 0;
+    this.scene.add(tableShadow);
+  }
+
+  private buildTable(): void {
+    const woodTex = createWoodTexture();
+    woodTex.repeat.set(0.22, 0.22);
+    const woodMat = new THREE.MeshStandardMaterial({
+      map: woodTex,
+      roughness: 0.58,
+      metalness: 0.02,
+      envMapIntensity: 0.4,
+    });
+
+    const slabShape = roundedRectShape(TABLE.size + 0.18, TABLE.size + 0.18, 0.3);
+    const slab = new THREE.ExtrudeGeometry(slabShape, {
+      depth: 0.3,
+      bevelEnabled: true,
+      bevelThickness: 0.05,
+      bevelSize: 0.055,
+      bevelSegments: 4,
+      curveSegments: 8,
+    });
+    slab.rotateX(-Math.PI / 2);
+    slab.translate(0, -0.345, 0);
+    const slabMesh = new THREE.Mesh(slab, woodMat);
+    slabMesh.receiveShadow = false;
+    this.scene.add(slabMesh);
+
+    const feltTex = createFeltTexture();
+    const feltMat = new THREE.MeshStandardMaterial({
+      map: feltTex,
+      roughness: 0.93,
+      metalness: 0,
+      envMapIntensity: 0.2,
+    });
+    const felt = new THREE.Mesh(new THREE.PlaneGeometry(TABLE.feltSize, TABLE.feltSize), feltMat);
+    felt.rotation.x = -Math.PI / 2;
+    felt.position.y = 0.012;
+    this.scene.add(felt);
+
+    // 桌角金属饰件
+    const metalMat = new THREE.MeshStandardMaterial({
+      color: '#d9b47b',
+      metalness: 0.72,
+      roughness: 0.32,
+      envMapIntensity: 0.9,
+    });
+    const half = TABLE.size / 2 - 0.05;
+    const cornerGeo = new THREE.CylinderGeometry(0.11, 0.13, 0.07, 24);
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const stud = new THREE.Mesh(cornerGeo, metalMat);
+        stud.position.set(sx * half, 0.035, sz * half);
+        this.scene.add(stud);
+      }
+    }
+  }
+
+  private bindResize(): void {
+    window.addEventListener('resize', this.resize);
+    window.addEventListener('orientationchange', this.resize);
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => this.resize());
+      this.resizeObserver.observe(this.canvas.parentElement ?? document.body);
+    }
+    document.addEventListener('visibilitychange', this.onVisibility);
+  }
+
+  private onVisibility = (): void => {
+    if (!document.hidden) this.lastTime = performance.now();
+  };
+
+  private resize = (): void => {
+    const el = this.canvas.parentElement ?? document.body;
+    const w = Math.max(1, el.clientWidth || window.innerWidth);
+    const h = Math.max(1, el.clientHeight || window.innerHeight);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setSize(w, h, false);
+    this.camera.aspect = w / h;
+    this.fitCamera();
+    this.renderer.render(this.scene, this.camera);
+  };
+
+  private fitCamera(): void {
+    const fov = this.camera.aspect < 0.82 ? 38 : 34;
+    const elev = this.camera.aspect < 0.82 ? 1.06 : 0.94;
+    const aspect = this.camera.aspect;
+    const points = [
+      new THREE.Vector3(-TABLE.half - 0.05, 0.05, -TABLE.half - 0.05),
+      new THREE.Vector3(TABLE.half + 0.05, 0.05, -TABLE.half - 0.05),
+      new THREE.Vector3(-TABLE.half - 0.05, 0.05, TABLE.half + 0.05),
+      new THREE.Vector3(TABLE.half + 0.05, 0.05, TABLE.half + 0.05),
+      new THREE.Vector3(-3.25, 0.28, 3.92),
+      new THREE.Vector3(3.25, 0.28, 3.92),
+      new THREE.Vector3(0, 0.4, 4.2),
+    ];
+    const target = new THREE.Vector3(0, 0, 0.35);
+    for (let i = 0; i < points.length; i++) target.add(points[i]);
+    target.multiplyScalar(1 / points.length);
+    target.y = 0;
+
+    const dir = new THREE.Vector3(0, Math.sin(elev), Math.cos(elev));
+    const cam = new THREE.PerspectiveCamera(fov, aspect, 0.1, 90);
+    let dist = 11;
+    const v = new THREE.Vector3();
+    for (let iter = 0; iter < 16; iter++) {
+      cam.position.copy(target).addScaledVector(dir, dist);
+      cam.lookAt(target);
+      cam.updateProjectionMatrix();
+      cam.updateMatrixWorld();
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      for (const p of points) {
+        v.copy(p).project(cam);
+        minX = Math.min(minX, v.x);
+        maxX = Math.max(maxX, v.x);
+        minY = Math.min(minY, v.y);
+        maxY = Math.max(maxY, v.y);
+      }
+      const margin = 0.035;
+      const k = Math.max((maxX - minX) / (2 - 4 * margin), (maxY - minY) / (2 - 4 * margin));
+      dist *= THREE.MathUtils.lerp(1, Math.max(0.2, k), 0.8);
+    }
+
+    cam.position.copy(target).addScaledVector(dir, dist);
+    cam.lookAt(target);
+    this.camera.fov = fov;
+    this.camera.position.copy(cam.position);
+    this.camera.lookAt(target);
+    this.camera.near = 0.1;
+    this.camera.far = 90;
+    this.camera.updateProjectionMatrix();
+    this.camera.updateMatrixWorld();
+  }
+
+  setCallbacks(callbacks: SceneCallbacks): void {
+    this.callbacks = callbacks;
+  }
+
+  applySnapshot(snapshot: GameSnapshot, interaction: SceneInteraction, animate = true): void {
+    this.snapshot = snapshot;
+    this.interaction = interaction;
+
+    if (this.drag) this.cancelDrag();
+
+    const model = buildRenderModel(snapshot, interaction.selectedId);
+    const nextIds = new Set<string>();
+
+    for (const p of model) {
+      nextIds.add(p.id);
+      this.placements.set(p.id, p);
+      let view = this.views.get(p.id);
+      const target: TileTransform = {
+        position: p.position.clone(),
+        quaternion: p.quaternion.clone(),
+        scale: p.scale,
+      };
+
+      if (!view) {
+        view = new TileView(p.id, this.assets, p.faceKey, p.faceUp, this.shadowParent);
+        this.views.set(p.id, view);
+        this.tilesGroup.add(view.root);
+        const origin = this.originFor(p);
+        if (animate && p.zone !== 'wall') {
+          view.root.position.copy(origin);
+          view.root.quaternion.copy(p.quaternion);
+          view.root.scale.setScalar(p.scale * 0.74);
+          const dist = origin.distanceTo(p.position);
+          view.animateTo(target, {
+            duration: 0.36,
+            arc: THREE.MathUtils.clamp(dist * 0.13, 0.18, 0.58),
+            delay: p.zone === 'river' ? 0.02 : 0,
+          });
+        } else {
+          view.snap(target);
+        }
+      } else {
+        view.setFace(p.faceKey, p.faceUp);
+        const prev = this.targets.get(p.id);
+        const changed =
+          !prev ||
+          prev.position.distanceToSquared(target.position) > 1e-6 ||
+          prev.quaternion.angleTo(target.quaternion) > 0.002 ||
+          Math.abs(prev.scale - target.scale) > 0.002;
+        if (changed) {
+          if (animate) {
+            const dist = view.root.position.distanceTo(target.position);
+            view.animateTo(target, {
+              duration: p.zone === 'hand' ? 0.26 : 0.34,
+              arc: THREE.MathUtils.clamp(dist * 0.1, 0.08, 0.4),
+            });
+          } else {
+            view.snap(target);
+          }
+        }
+      }
+      this.targets.set(p.id, target);
+    }
+
+    // 回收不再出现的牌
+    for (const [id, view] of [...this.views]) {
+      if (!nextIds.has(id)) {
+        view.dispose();
+        this.views.delete(id);
+        this.targets.delete(id);
+        this.placements.delete(id);
+      }
+    }
+
+    this.updateCenter(snapshot);
+    this.updatePlaques(snapshot);
+    this.updateSelectionAndHint();
+  }
+
+  private originFor(p: TilePlacement): THREE.Vector3 {
+    if (p.zone === 'hand') return wallDrawOrigin();
+    if (p.zone === 'otherHand') return wallDrawOrigin();
+    if (p.zone === 'flower') return wallDrawOrigin();
+    if (p.zone === 'river' && this.snapshot) {
+      return seatHandOrigin(this.snapshot, p.ownerId);
+    }
+    if (p.zone === 'meld' && this.snapshot) {
+      return seatHandOrigin(this.snapshot, p.ownerId);
+    }
+    return p.position.clone();
+  }
+
+  private updateCenter(snapshot: GameSnapshot): void {
+    const roundLabel = WIND_CHARS[snapshot.view.roundWind] ?? '东';
+    const key = `${roundLabel}:${snapshot.view.wallCount}`;
+    if (key === this.centerKey) return;
+    this.centerKey = key;
+    const old = this.centerMat.map;
+    if (old) old.dispose();
+    const tex = createCenterTexture(roundLabel, snapshot.view.wallCount);
+    this.centerMat.map = tex;
+    this.centerMat.needsUpdate = true;
+  }
+
+  private updatePlaques(snapshot: GameSnapshot): void {
+    const view = snapshot.view;
+    const order = view.playerOrder;
+    const dealerIdx = Math.max(0, order.indexOf(view.dealerId));
+    const winds = ['E', 'S', 'W', 'N'];
+    for (let i = 0; i < 4; i++) {
+      const pid = order[i];
+      const mesh = this.plaques[i];
+      if (!pid) {
+        mesh.visible = false;
+        continue;
+      }
+      const wind = winds[(i - dealerIdx + 4) % 4];
+      const role = PLAYER_NAMES[pid] ?? (pid === view.viewerId ? '你' : `玩家${i + 1}`);
+      const key = `${role}:${wind}`;
+      if (this.plaqueKeys.get(pid) !== key) {
+        this.plaqueKeys.set(pid, key);
+        const oldMat = mesh.material as THREE.MeshBasicMaterial;
+        const cached = this.plaqueTextures.get(key);
+        const tex = cached ?? createPlaqueTexture(role, wind);
+        if (!cached) this.plaqueTextures.set(key, tex);
+        oldMat.map = tex;
+        oldMat.needsUpdate = true;
+      }
+      const yaw = playerYaw(snapshot, pid);
+      const localZ = 4.18;
+      const wx = Math.sin(yaw) * localZ;
+      const wz = Math.cos(yaw) * localZ;
+      mesh.position.set(wx, 0.03, wz);
+      mesh.quaternion.copy(makeQuat(yaw, -Math.PI / 2));
+      const active = pid === view.activePlayerId && view.phase !== 'finished';
+      mesh.scale.setScalar(active ? 1.04 : 0.95);
+      const mat = mesh.material as THREE.MeshBasicMaterial;
+      mat.color.set(active ? '#ffffff' : '#d2c1ab');
+      mesh.visible = true;
+    }
+  }
+
+  private updateSelectionAndHint(): void {
+    const selectedId = this.interaction.selectedId;
+    const placement = selectedId ? this.placements.get(selectedId) : null;
+    if (placement && !this.drag) {
+      this.selectionRing.visible = true;
+      this.selectionRing.position.set(placement.position.x, 0.019, placement.position.z);
+      const yaw = this.snapshot ? playerYaw(this.snapshot, placement.ownerId) : 0;
+      this.selectionRing.rotation.set(-Math.PI / 2, 0, -yaw);
+    } else {
+      this.selectionRing.visible = false;
+    }
+    const canShowDrop =
+      this.interaction.draggableIds.size > 0 && (selectedId !== null || this.drag !== null);
+    this.dropHint.visible = canShowDrop;
+    if (canShowDrop) this.dropHintMat.opacity = 0.9;
+  }
+
+  private clientToNdc(clientX: number, clientY: number): void {
+    const rect = this.canvas.getBoundingClientRect();
+    this.pointer.set(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1,
+    );
+  }
+
+  private rayAt(clientX: number, clientY: number): THREE.Raycaster {
+    this.clientToNdc(clientX, clientY);
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    return this.raycaster;
+  }
+
+  private rayToGround(clientX: number, clientY: number, y: number): THREE.Vector3 | null {
+    const ray = this.rayAt(clientX, clientY).ray;
+    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -y);
+    const out = new THREE.Vector3();
+    return ray.intersectPlane(plane, out);
+  }
+
+  private pickTile(clientX: number, clientY: number): string | null {
+    const meshes: THREE.Mesh[] = [];
+    for (const id of this.interaction.selectableIds) {
+      const view = this.views.get(id);
+      if (!view) continue;
+      for (const mesh of view.hitMeshes) {
+        if (mesh.visible && mesh.parent?.visible !== false) meshes.push(mesh);
+      }
+    }
+    if (meshes.length) {
+      const hits = this.rayAt(clientX, clientY).intersectObjects(meshes, false);
+      if (hits.length > 0) {
+        const id = hits[0].object.userData.tileId as string | undefined;
+        if (id) return id;
+      }
+    }
+    // 屏幕空间兜底：触摸时更容易点中小牌
+    const rect = this.canvas.getBoundingClientRect();
+    let best: string | null = null;
+    let bestDist = 34;
+    const v = new THREE.Vector3();
+    for (const id of this.interaction.selectableIds) {
+      const view = this.views.get(id);
+      if (!view) continue;
+      v.copy(view.root.position).project(this.camera);
+      const sx = ((v.x + 1) / 2) * rect.width + rect.left;
+      const sy = ((1 - v.y) / 2) * rect.height + rect.top;
+      const d = Math.hypot(sx - clientX, sy - clientY);
+      if (d < bestDist) {
+        bestDist = d;
+        best = id;
+      }
+    }
+    return best;
+  }
+
+  private bindPointer(): void {
+    this.canvas.style.touchAction = 'none';
+    this.canvas.addEventListener('pointerdown', this.onPointerDown);
+    this.canvas.addEventListener('pointermove', this.onPointerMove);
+    this.canvas.addEventListener('pointerup', this.onPointerUp);
+    this.canvas.addEventListener('pointercancel', this.onPointerCancel);
+    this.canvas.addEventListener('lostpointercapture', this.onPointerCancel);
+    this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
+
+  private onPointerDown = (ev: PointerEvent): void => {
+    if (ev.button !== undefined && ev.button > 0) return;
+    if (this.pointerDown) return;
+    const tileId = this.pickTile(ev.clientX, ev.clientY);
+    this.pointerDown = {
+      pointerId: ev.pointerId,
+      x: ev.clientX,
+      y: ev.clientY,
+      tileId,
+      dragging: false,
+    };
+    try {
+      this.canvas.setPointerCapture(ev.pointerId);
+    } catch {
+      // ignore
+    }
+    ev.preventDefault();
+  };
+
+  private onPointerMove = (ev: PointerEvent): void => {
+    const down = this.pointerDown;
+    if (!down || down.pointerId !== ev.pointerId) {
+      const hit = this.pickTile(ev.clientX, ev.clientY);
+      this.canvas.style.cursor = hit ? 'pointer' : 'default';
+      return;
+    }
+    if (!down.dragging) {
+      const moved = Math.hypot(ev.clientX - down.x, ev.clientY - down.y);
+      if (moved > 7 && down.tileId && this.interaction.draggableIds.has(down.tileId)) {
+        const view = this.views.get(down.tileId);
+        const target = this.targets.get(down.tileId);
+        if (view && target) {
+          down.dragging = true;
+          view.cancelTween();
+          view.dragging = true;
+          this.drag = {
+            tileId: down.tileId,
+            view,
+            home: {
+              position: target.position.clone(),
+              quaternion: target.quaternion.clone(),
+              scale: target.scale,
+            },
+          };
+          this.selectionRing.visible = false;
+          this.dropHint.visible = true;
+          this.dropHintMat.opacity = 0.9;
+          this.canvas.style.cursor = 'grabbing';
+        }
+      }
+    }
+    if (this.drag) {
+      const hit = this.rayToGround(ev.clientX, ev.clientY, 0.44);
+      if (hit) {
+        this.drag.view.root.position.set(hit.x, 0.44, hit.z);
+        this.drag.view.root.quaternion.copy(this.drag.home.quaternion);
+        this.drag.view.root.scale.setScalar(this.drag.home.scale * 1.04);
+      }
+      ev.preventDefault();
+    }
+  };
+
+  private onPointerUp = (ev: PointerEvent): void => {
+    const down = this.pointerDown;
+    if (!down || down.pointerId !== ev.pointerId) return;
+    this.pointerDown = null;
+
+    if (this.drag) {
+      const drag = this.drag;
+      const tileId = drag.tileId;
+      this.drag = null;
+      drag.view.dragging = false;
+      this.canvas.style.cursor = 'default';
+      if (drag.view.root.visible) {
+        const ground = this.rayToGround(ev.clientX, ev.clientY, 0.05);
+        const inZone =
+          ground &&
+          ground.x >= VIEWER_DISCARD_ZONE.xMin &&
+          ground.x <= VIEWER_DISCARD_ZONE.xMax &&
+          ground.z >= VIEWER_DISCARD_ZONE.zMin &&
+          ground.z <= VIEWER_DISCARD_ZONE.zMax;
+        if (inZone && this.interaction.draggableIds.has(tileId)) {
+          this.dropHint.visible = false;
+          this.callbacks.onDiscardDrop?.(tileId);
+          return;
+        }
+      }
+      // 非法落点：回弹
+      drag.view.animateTo(drag.home, { duration: 0.22, arc: 0.12 });
+      this.updateSelectionAndHint();
+      return;
+    }
+
+    const moved = Math.hypot(ev.clientX - down.x, ev.clientY - down.y);
+    if (moved <= 7) {
+      if (down.tileId) this.callbacks.onTileTap?.(down.tileId);
+      else this.callbacks.onTableTap?.();
+    }
+  };
+
+  private onPointerCancel = (ev: PointerEvent): void => {
+    const down = this.pointerDown;
+    if (!down || down.pointerId !== ev.pointerId) return;
+    this.pointerDown = null;
+    this.cancelDrag();
+  };
+
+  private cancelDrag(): void {
+    if (!this.drag) return;
+    const drag = this.drag;
+    this.drag = null;
+    drag.view.dragging = false;
+    drag.view.animateTo(drag.home, { duration: 0.2, arc: 0.1 });
+    this.canvas.style.cursor = 'default';
+    this.updateSelectionAndHint();
+  }
+
+  /** 手牌被选中后从外部触发拖拽取消等辅助操作 */
+  setSelected(id: string | null): void {
+    this.interaction = { ...this.interaction, selectedId: id };
+    this.updateSelectionAndHint();
+  }
+
+  private frame = (now: number): void => {
+    if (this.disposed) return;
+    requestAnimationFrame(this.frame);
+    const dt = Math.min(Math.max((now - this.lastTime) / 1000, 0), 0.05);
+    this.lastTime = now;
+    if (document.hidden) return;
+    this.elapsed += dt;
+
+    for (const view of this.views.values()) view.update(dt);
+
+    if (this.selectionRing.visible) {
+      const pulse = 0.72 + Math.sin(this.elapsed * 4.2) * 0.18;
+      this.selectionRingMat.opacity = pulse;
+      const s = 1 + Math.sin(this.elapsed * 3.1) * 0.025;
+      this.selectionRing.scale.setScalar(s);
+    }
+    if (this.dropHint.visible) {
+      this.dropHintMat.opacity = 0.72 + Math.sin(this.elapsed * 3.2) * 0.16;
+    }
+
+    this.renderer.render(this.scene, this.camera);
+  };
+
+  /** 测试与自动化用的确定性推进 */
+  advance(seconds: number, fps = 60): void {
+    const steps = Math.max(1, Math.round(seconds * fps));
+    for (let i = 0; i < steps; i++) {
+      for (const view of this.views.values()) view.update(1 / fps);
+      this.elapsed += 1 / fps;
+    }
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  render(): void {
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  getTileIds(): string[] {
+    return [...this.views.keys()];
+  }
+
+  getPlacements(): TilePlacement[] {
+    return [...this.placements.values()];
+  }
+
+  takeScreenshotDataUrl(): string {
+    this.renderer.render(this.scene, this.camera);
+    return this.canvas.toDataURL('image/png');
+  }
+
+  /** 测试/调试用：把某张牌的屏幕坐标返回出来 */
+  getTileClientPosition(tileId: string): { x: number; y: number } | null {
+    const view = this.views.get(tileId);
+    if (!view) return null;
+    const v = view.root.position.clone().project(this.camera);
+    const rect = this.canvas.getBoundingClientRect();
+    return {
+      x: rect.left + ((v.x + 1) / 2) * rect.width,
+      y: rect.top + ((1 - v.y) / 2) * rect.height,
+    };
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    window.removeEventListener('resize', this.resize);
+    window.removeEventListener('orientationchange', this.resize);
+    document.removeEventListener('visibilitychange', this.onVisibility);
+    this.resizeObserver?.disconnect();
+    this.canvas.removeEventListener('pointerdown', this.onPointerDown);
+    this.canvas.removeEventListener('pointermove', this.onPointerMove);
+    this.canvas.removeEventListener('pointerup', this.onPointerUp);
+    this.canvas.removeEventListener('pointercancel', this.onPointerCancel);
+    this.canvas.removeEventListener('lostpointercapture', this.onPointerCancel);
+    for (const view of this.views.values()) view.dispose();
+    this.views.clear();
+    this.assets.dispose();
+    this.renderer.dispose();
+  }
+}

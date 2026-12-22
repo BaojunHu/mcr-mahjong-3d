@@ -1,0 +1,364 @@
+import * as THREE from 'three';
+import { TILE } from '../config';
+import type { GameSnapshot } from '../net/protocol';
+import { sortTiles } from '../rules/faces';
+import type { TileTransform } from './TileView';
+
+export type TileZone = 'hand' | 'river' | 'meld' | 'flower' | 'otherHand' | 'wall';
+
+export interface TilePlacement extends TileTransform {
+  id: string;
+  faceKey: string;
+  faceUp: boolean;
+  zone: TileZone;
+  ownerId: string;
+}
+
+export const VIEWER_DISCARD_ZONE = {
+  xMin: -1.95,
+  xMax: 1.95,
+  zMin: 0.72,
+  zMax: 2.96,
+} as const;
+
+const Y_AXIS = new THREE.Vector3(0, 1, 0);
+const X_AXIS = new THREE.Vector3(1, 0, 0);
+
+const HAND_Z = 3.66;
+const HAND_SPACING = 0.44;
+const HAND_EXTRA_GAP = 0.15;
+const HAND_TILT = 0.34;
+const HAND_CENTER_Y =
+  (TILE.h / 2) * Math.sin(HAND_TILT) + (TILE.d / 2) * Math.cos(HAND_TILT) + 0.008;
+
+const RIVER_SCALE = 0.62;
+const MELD_SCALE = 0.58;
+const OTHER_HAND_SCALE = 0.72;
+const FLOWER_SCALE = 0.52;
+const WALL_SCALE = 0.62;
+const WALL_SIDES = 4;
+const WALL_PER_SIDE = 7;
+const WALL_LAYERS = 2;
+const WALL_VISUAL_SLOTS = WALL_SIDES * WALL_PER_SIDE * WALL_LAYERS;
+
+interface WallSlot {
+  layer: number;
+  side: number;
+  index: number;
+}
+
+const WALL_SLOTS: WallSlot[] = (() => {
+  const slots: WallSlot[] = [];
+  for (let layer = 0; layer < WALL_LAYERS; layer++) {
+    for (let side = 0; side < WALL_SIDES; side++) {
+      for (let i = 0; i < WALL_PER_SIDE; i++) slots.push({ layer, side, index: i });
+    }
+  }
+  return slots;
+})();
+
+function flattenY(): THREE.Quaternion {
+  return new THREE.Quaternion().setFromAxisAngle(X_AXIS, -Math.PI / 2);
+}
+
+function makeQuat(yaw: number, rotX: number): THREE.Quaternion {
+  const qY = new THREE.Quaternion().setFromAxisAngle(Y_AXIS, yaw);
+  const qX = new THREE.Quaternion().setFromAxisAngle(X_AXIS, rotX);
+  return qY.multiply(qX);
+}
+
+export function localToWorld(yaw: number, x: number, z: number): [number, number] {
+  const c = Math.cos(yaw);
+  const s = Math.sin(yaw);
+  return [x * c + z * s, -x * s + z * c];
+}
+
+export function playerYaw(snapshot: GameSnapshot, playerId: string): number {
+  const order = snapshot.view.playerOrder;
+  const viewerIdx = order.indexOf(snapshot.viewerId);
+  const idx = order.indexOf(playerId);
+  if (idx < 0) return 0;
+  const seat = (idx - Math.max(0, viewerIdx) + 4) % 4;
+  return seat * Math.PI * 0.5;
+}
+
+function placement(
+  id: string,
+  faceKey: string,
+  faceUp: boolean,
+  zone: TileZone,
+  ownerId: string,
+  yaw: number,
+  localX: number,
+  y: number,
+  localZ: number,
+  scale: number,
+  rotX: number,
+): TilePlacement {
+  const [wx, wz] = localToWorld(yaw, localX, localZ);
+  return {
+    id,
+    faceKey,
+    faceUp,
+    zone,
+    ownerId,
+    position: new THREE.Vector3(wx, y, wz),
+    quaternion: makeQuat(yaw, rotX),
+    scale,
+  };
+}
+
+function flatFaceUpY(scale: number): number {
+  return (TILE.d / 2) * scale + 0.008;
+}
+
+export function buildRenderModel(snapshot: GameSnapshot, selectedTileId: string | null): TilePlacement[] {
+  const placements: TilePlacement[] = [];
+  const view = snapshot.view;
+  const viewerId = view.viewerId;
+  const order = view.playerOrder;
+
+  for (const playerId of order) {
+    const yaw = playerYaw(snapshot, playerId);
+    const isViewer = playerId === viewerId;
+
+    // 手牌
+    if (isViewer) {
+      const sorted = sortTiles(view.ownHand);
+      const drawnId = view.lastDrawnTileId;
+      let hand = sorted;
+      let hasDrawnAtEnd = false;
+      if (drawnId) {
+        const drawn = sorted.find((t) => t.id === drawnId);
+        if (drawn) {
+          hand = sorted.filter((t) => t.id !== drawnId);
+          hand.push(drawn);
+          hasDrawnAtEnd = true;
+        }
+      }
+      const n = hand.length;
+      const gap = hasDrawnAtEnd ? HAND_EXTRA_GAP : 0;
+      const total = TILE.w + Math.max(0, n - 1) * HAND_SPACING + gap;
+      const startX = -total / 2 + TILE.w / 2;
+      hand.forEach((tile, i) => {
+        const extra = hasDrawnAtEnd && i === n - 1 ? gap : 0;
+        const localX = startX + i * HAND_SPACING + extra;
+        const selected = tile.id === selectedTileId;
+        const y = HAND_CENTER_Y + (selected ? 0.14 : 0);
+        const p = placement(
+          tile.id,
+          tile.face,
+          true,
+          'hand',
+          playerId,
+          yaw,
+          localX,
+          y,
+          HAND_Z,
+          selected ? 1.06 : 1,
+          -Math.PI / 2 + HAND_TILT,
+        );
+        placements.push(p);
+      });
+    } else {
+      const count = view.otherHandCounts[playerId] ?? 0;
+      const spacing = TILE.w * OTHER_HAND_SCALE + 0.035;
+      const startX = -((count - 1) * spacing) / 2;
+      const y = flatFaceUpY(OTHER_HAND_SCALE);
+      for (let i = 0; i < count; i++) {
+        placements.push(
+          placement(
+            `other:${playerId}:${i}`,
+            'back',
+            false,
+            'otherHand',
+            playerId,
+            yaw,
+            startX + i * spacing,
+            y,
+            HAND_Z - 0.06,
+            OTHER_HAND_SCALE,
+            Math.PI / 2,
+          ),
+        );
+      }
+    }
+
+    // 花牌区
+    if (isViewer) {
+      const flowers = [...view.ownFlowers].sort((a, b) => {
+        const orderList = [
+          'spring',
+          'summer',
+          'autumn',
+          'winter',
+          'plum',
+          'orchid',
+          'chrysanthemum',
+          'bamboo',
+        ];
+        return orderList.indexOf(a.face) - orderList.indexOf(b.face);
+      });
+      const y = flatFaceUpY(FLOWER_SCALE);
+      flowers.forEach((flower, i) => {
+        placements.push(
+          placement(
+            flower.id,
+            flower.face,
+            true,
+            'flower',
+            playerId,
+            yaw,
+            -3.98 + i * 0.35,
+            y,
+            1.04,
+            FLOWER_SCALE,
+            -Math.PI / 2,
+          ),
+        );
+      });
+    } else {
+      const count = view.otherFlowerCounts[playerId] ?? 0;
+      const y = flatFaceUpY(FLOWER_SCALE);
+      for (let i = 0; i < count; i++) {
+        placements.push(
+          placement(
+            `otherflower:${playerId}:${i}`,
+            'back',
+            false,
+            'flower',
+            playerId,
+            yaw,
+            -3.98 + i * 0.35,
+            y,
+            1.04,
+            FLOWER_SCALE,
+            Math.PI / 2,
+          ),
+        );
+      }
+    }
+
+    // 牌河
+    const discards = snapshot.discardsByPlayer[playerId] ?? [];
+    const riverY = flatFaceUpY(RIVER_SCALE);
+    discards.forEach((tile, i) => {
+      const col = i % 6;
+      const row = Math.floor(i / 6);
+      const localX = (col - 2.5) * 0.288;
+      const localZ = 1.5 + row * 0.37;
+      placements.push(
+        placement(
+          tile.id,
+          tile.face,
+          true,
+          'river',
+          playerId,
+          yaw,
+          localX,
+          riverY,
+          localZ,
+          RIVER_SCALE,
+          -Math.PI / 2,
+        ),
+      );
+    });
+
+    // 副露区
+    const meldList = view.melds[playerId] ?? [];
+    if (meldList.length > 0) {
+      const groups: Array<Array<{ id: string; faceKey: string; faceUp: boolean }>> = [];
+      meldList.forEach((meld, mi) => {
+        if ('tiles' in meld) {
+          const hide = meld.exposure === 'concealed' && !isViewer;
+          groups.push(
+            meld.tiles.map((tile) => ({
+              id: tile.id,
+              faceKey: hide ? 'back' : tile.face,
+              faceUp: !hide,
+            })),
+          );
+        } else {
+          const specs: Array<{ id: string; faceKey: string; faceUp: boolean }> = [];
+          for (let k = 0; k < meld.tileCount; k++) {
+            specs.push({ id: `ck:${playerId}:${mi}:${k}`, faceKey: 'back', faceUp: false });
+          }
+          groups.push(specs);
+        }
+      });
+      const spacing = TILE.w * MELD_SCALE + 0.015;
+      const groupGap = 0.15;
+      const totalTiles = groups.reduce((n, g) => n + g.length, 0);
+      const totalWidth = totalTiles * spacing + Math.max(0, groups.length - 1) * groupGap;
+      let cursor = -totalWidth / 2;
+      const y = flatFaceUpY(MELD_SCALE);
+      for (const group of groups) {
+        for (const spec of group) {
+          const localX = cursor + spacing / 2;
+          cursor += spacing;
+          placements.push(
+            placement(
+              spec.id,
+              spec.faceKey,
+              spec.faceUp,
+              'meld',
+              playerId,
+              yaw,
+              localX,
+              y,
+              3.02,
+              MELD_SCALE,
+              spec.faceUp ? -Math.PI / 2 : Math.PI / 2,
+            ),
+          );
+        }
+        cursor += groupGap;
+      }
+    }
+  }
+
+  // 牌墙（装饰性，按剩余张数比例显示）
+  const wallRatio =
+    snapshot.initialWallCount > 0
+      ? THREE.MathUtils.clamp(view.wallCount / snapshot.initialWallCount, 0, 1)
+      : 0;
+  const visibleWallCount = Math.ceil(wallRatio * WALL_VISUAL_SLOTS);
+  const wallBaseY = (TILE.d / 2) * WALL_SCALE + 0.008;
+  const wallLayerStep = TILE.d * WALL_SCALE + 0.002;
+  for (let s = 0; s < Math.min(visibleWallCount, WALL_SLOTS.length); s++) {
+    const slot = WALL_SLOTS[s];
+    const yaw = slot.side * (Math.PI / 2);
+    const localX = (slot.index - 3) * 0.272;
+    const localZ = 0.96;
+    const y = wallBaseY + slot.layer * wallLayerStep;
+    placements.push(
+      placement(
+        `wall:${s}`,
+        'back',
+        false,
+        'wall',
+        'wall',
+        yaw,
+        localX,
+        y,
+        localZ,
+        WALL_SCALE,
+        Math.PI / 2,
+      ),
+    );
+  }
+
+  return placements;
+}
+
+export function seatHandOrigin(snapshot: GameSnapshot, playerId: string): THREE.Vector3 {
+  const yaw = playerYaw(snapshot, playerId);
+  const [x, z] = localToWorld(yaw, 0, HAND_Z - 0.2);
+  return new THREE.Vector3(x, 0.36, z);
+}
+
+export function wallDrawOrigin(): THREE.Vector3 {
+  return new THREE.Vector3(0, 0.55, 1.25);
+}
+
+export { flattenY };

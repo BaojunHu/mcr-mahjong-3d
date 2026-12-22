@@ -1,0 +1,229 @@
+import type { McrPhysicalTile } from 'miaoda-game-mcr-mahjong-analysis-core';
+import {
+  MCR_RULESET_ID,
+  applyMcrRoundAction,
+  createMcrRound,
+  createMcrRoundPlayerView,
+} from 'miaoda-game-mcr-mahjong-rules';
+import type {
+  McrRoundPlayerView,
+  McrRoundRejection,
+  McrRoundState,
+} from 'miaoda-game-mcr-mahjong-rules';
+import {
+  PROTOCOL_VERSION,
+  RULES_VERSION,
+  toMcrRoundAction,
+} from './protocol';
+import type {
+  ActionResult,
+  ClientAction,
+  ConnectionState,
+  GameGateway,
+  GameSnapshot,
+  RuleEvent,
+} from './protocol';
+import { HUMAN_ID, PLAYER_ORDER } from '../config';
+import { parseTileId } from '../rules/faces';
+
+interface LocalGatewayOptions {
+  seed?: number;
+  viewerId?: string;
+  roundWind?: 'E' | 'S' | 'W' | 'N';
+}
+
+/**
+ * 本地规则权威：封装 miaoda-game-mcr-mahjong-rules。
+ * 这里的输出结构（GameSnapshot / ClientAction）就是未来接入服务端时前端要上送/消费的契约。
+ */
+export class LocalGateway implements GameGateway {
+  readonly mode = 'local' as const;
+
+  private state: McrRoundState;
+  private snapshot: GameSnapshot | null = null;
+  private roundId = '';
+  private roomId = 'local-room';
+  private roundCounter = 0;
+  private lastEventSeq = 0;
+  private initialWallCount = 0;
+  private seed: number;
+  private readonly viewerId: string;
+  private readonly roundWind: 'E' | 'S' | 'W' | 'N';
+
+  private readonly snapshotHandlers = new Set<(s: GameSnapshot) => void>();
+  private readonly eventHandlers = new Set<(e: RuleEvent) => void>();
+  private readonly connectionHandlers = new Set<(s: ConnectionState) => void>();
+
+  constructor(options: LocalGatewayOptions = {}) {
+    this.seed = options.seed ?? 20261222;
+    this.viewerId = options.viewerId ?? HUMAN_ID;
+    this.roundWind = options.roundWind ?? 'E';
+    this.state = this.createInitialState(this.seed);
+    this.syncDerived();
+  }
+
+  private createInitialState(seed: number): McrRoundState {
+    return createMcrRound({
+      playerIds: [...PLAYER_ORDER],
+      seed,
+      roundWind: this.roundWind,
+    });
+  }
+
+  private syncDerived(): void {
+    this.roundCounter += 1;
+    this.roundId = `round-${this.seed}-${this.roundCounter}`;
+    this.lastEventSeq = 0;
+    this.initialWallCount = this.state.wall.length;
+  }
+
+  async init(): Promise<void> {
+    this.emitConnection({ status: 'connected' });
+    this.emitSnapshot();
+  }
+
+  newRound(seed?: number): void {
+    this.seed = seed ?? Math.floor(Math.random() * 0x7fffffff);
+    this.state = this.createInitialState(this.seed);
+    this.syncDerived();
+    this.emitSnapshot();
+  }
+
+  getSnapshot(): GameSnapshot | null {
+    return this.snapshot;
+  }
+
+  /** 供本地机器人 / 自动流程读取某个玩家的合法操作（该玩家自己的安全视图）。 */
+  getPlayerView(playerId: string): McrRoundPlayerView {
+    return createMcrRoundPlayerView(this.state, playerId);
+  }
+
+  getState(): McrRoundState {
+    return this.state;
+  }
+
+  close(): void {
+    this.emitConnection({ status: 'offline' });
+  }
+
+  onSnapshot(cb: (snapshot: GameSnapshot) => void): () => void {
+    this.snapshotHandlers.add(cb);
+    return () => this.snapshotHandlers.delete(cb);
+  }
+
+  onEvent(cb: (event: RuleEvent) => void): () => void {
+    this.eventHandlers.add(cb);
+    return () => this.eventHandlers.delete(cb);
+  }
+
+  onConnection(cb: (state: ConnectionState) => void): () => void {
+    this.connectionHandlers.add(cb);
+    return () => this.connectionHandlers.delete(cb);
+  }
+
+  private emitConnection(state: ConnectionState): void {
+    this.connectionHandlers.forEach((cb) => cb(state));
+  }
+
+  async submit(action: ClientAction): Promise<ActionResult> {
+    if (action.roundId !== this.roundId) {
+      return {
+        clientActionId: action.clientActionId,
+        ok: false,
+        error: { code: 'stale-round', message: '操作所属牌局已过期' },
+      };
+    }
+    let result: { ok: true; state: McrRoundState; events: readonly RuleEvent[] } | { ok: false; rejection: McrRoundRejection };
+    try {
+      result = applyMcrRoundAction(this.state, toMcrRoundAction(action));
+    } catch (err) {
+      return {
+        clientActionId: action.clientActionId,
+        ok: false,
+        error: { code: 'invalid-action', message: err instanceof Error ? err.message : String(err) },
+      };
+    }
+    if (!result.ok) {
+      return {
+        clientActionId: action.clientActionId,
+        ok: false,
+        error: { code: result.rejection.code, message: result.rejection.message },
+      };
+    }
+
+    this.state = result.state;
+    for (const event of result.events) {
+      this.lastEventSeq += 1;
+      this.emitEvent(event);
+    }
+    this.emitSnapshot();
+    return { clientActionId: action.clientActionId, ok: true, eventSeq: this.lastEventSeq };
+  }
+
+  private emitSnapshot(): void {
+    this.snapshot = this.buildSnapshot();
+    this.snapshotHandlers.forEach((cb) => cb(this.snapshot!));
+  }
+
+  private emitEvent(event: RuleEvent): void {
+    this.eventHandlers.forEach((cb) => cb(event));
+  }
+
+  private buildSnapshot(): GameSnapshot {
+    const view = createMcrRoundPlayerView(this.state, this.viewerId);
+    return {
+      roomId: this.roomId,
+      roundId: this.roundId,
+      rulesetId: view.rulesetId || MCR_RULESET_ID,
+      rulesVersion: RULES_VERSION,
+      lastEventSeq: this.lastEventSeq,
+      serverTime: Date.now(),
+      viewerId: this.viewerId,
+      view,
+      discardsByPlayer: this.deriveDiscards(),
+      initialWallCount: this.initialWallCount,
+    };
+  }
+
+  private deriveDiscards(): Record<string, McrPhysicalTile[]> {
+    const melded = new Set<string>();
+    const melds = this.state.melds as unknown as Record<
+      string,
+      readonly { tiles?: readonly McrPhysicalTile[] }[]
+    >;
+    for (const list of Object.values(melds)) {
+      for (const meld of list) {
+        for (const tile of meld.tiles ?? []) melded.add(tile.id);
+      }
+    }
+
+    const byPlayer: Record<string, McrPhysicalTile[]> = {};
+    for (const playerId of this.state.playerOrder) byPlayer[playerId] = [];
+
+    for (const action of this.state.actionHistory) {
+      if (action.type !== 'discard') continue;
+      if (melded.has(action.tileId)) continue;
+      const list = byPlayer[action.playerId] ?? (byPlayer[action.playerId] = []);
+      list.push(parseTileId(action.tileId));
+    }
+    return byPlayer;
+  }
+}
+
+export function makeClientAction(
+  input: Omit<ClientAction, 'clientActionId' | 'roundId' | 'baseEventSeq'>,
+  snapshot: GameSnapshot,
+): ClientAction {
+  return {
+    ...input,
+    clientActionId: crypto.randomUUID(),
+    roundId: snapshot.roundId,
+    baseEventSeq: snapshot.lastEventSeq,
+  };
+}
+
+export const LOCAL_PROTOCOL_INFO = {
+  protocolVersion: PROTOCOL_VERSION,
+  ruleset: MCR_RULESET_ID,
+  rulesVersion: RULES_VERSION,
+} as const;
