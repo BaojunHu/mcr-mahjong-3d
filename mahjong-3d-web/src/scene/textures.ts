@@ -1,5 +1,21 @@
 import * as THREE from 'three';
 import { ALL_FACE_KEYS, FLOWER_KEYS, isFlowerFace } from '../rules/faces';
+import {
+  BAMBOO_REF_H,
+  BAMBOO_REF_W,
+  BAMBOO_STROKE,
+  EIGHT_LINK_A,
+  EIGHT_LINK_B,
+  ROOSTER_PARTS,
+  STICK_EIGHT,
+  STICK_EIGHT_W,
+  STICK_LARGE,
+  STICK_LARGE_W,
+  STICK_SMALL,
+  STICK_SMALL_W,
+} from './bambooPaths';
+import { HONOR_GLYPHS, WAN_GLYPH, WAN_NUMERALS, WHITE_DRAGON_PARTS } from './glyphPaths';
+import { ONE_PETAL_PATH, ONE_QUADRANT_PATHS } from './dotsPaths';
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -60,71 +76,37 @@ function drawCenteredText(
   ctx.fillText(text, x, y);
 }
 
-const NUMERALS = ['一', '二', '三', '四', '五', '六', '七', '八', '九'];
+const GLYPH_INK = '#221815';
+const WAN_NUMERAL_COLOR = '#2926a5';
+const WAN_GLYPH_COLOR = '#d11228';
 
-const PIPS: Record<number, Array<[number, number]>> = {
-  1: [[0, 0]],
-  2: [
-    [0, -0.55],
-    [0, 0.55],
-  ],
-  3: [
-    [-0.55, -0.55],
-    [0, 0],
-    [0.55, 0.55],
-  ],
-  4: [
-    [-0.5, -0.55],
-    [0.5, -0.55],
-    [-0.5, 0.55],
-    [0.5, 0.55],
-  ],
-  5: [
-    [-0.5, -0.55],
-    [0.5, -0.55],
-    [0, 0],
-    [-0.5, 0.55],
-    [0.5, 0.55],
-  ],
-  6: [
-    [-0.5, -0.62],
-    [0.5, -0.62],
-    [-0.5, 0],
-    [0.5, 0],
-    [-0.5, 0.62],
-    [0.5, 0.62],
-  ],
-  7: [
-    [-0.5, -0.66],
-    [0, -0.4],
-    [0.5, -0.14],
-    [-0.34, 0.3],
-    [0.34, 0.3],
-    [-0.34, 0.7],
-    [0.34, 0.7],
-  ],
-  8: [
-    [-0.48, -0.66],
-    [0.48, -0.66],
-    [-0.48, -0.22],
-    [0.48, -0.22],
-    [-0.48, 0.22],
-    [0.48, 0.22],
-    [-0.48, 0.66],
-    [0.48, 0.66],
-  ],
-  9: [
-    [-0.52, -0.62],
-    [0, -0.62],
-    [0.52, -0.62],
-    [-0.52, 0],
-    [0, 0],
-    [0.52, 0],
-    [-0.52, 0.62],
-    [0, 0.62],
-    [0.52, 0.62],
-  ],
-};
+const WAN_GLYPH_2D = new Path2D(WAN_GLYPH);
+const WAN_NUMERALS_2D = new Map<number, Path2D>(
+  Object.entries(WAN_NUMERALS).map(([num, d]) => [Number(num), new Path2D(d)]),
+);
+const HONOR_GLYPH_PATHS = new Map<string, { color: string; path: Path2D }>(
+  Object.entries(HONOR_GLYPHS).map(([key, part]) => [key, { color: part.color, path: new Path2D(part.d) }]),
+);
+const WHITE_DRAGON_2D = WHITE_DRAGON_PARTS.map((part) => ({ color: part.color, path: new Path2D(part.d) }));
+
+function withSuitFrame(ctx: CanvasRenderingContext2D, w: number, h: number, draw: () => void): void {
+  const scale = w / BAMBOO_REF_W;
+  ctx.save();
+  ctx.translate((w - BAMBOO_REF_W * scale) / 2, (h - BAMBOO_REF_H * scale) / 2);
+  ctx.scale(scale, scale);
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  draw();
+  ctx.restore();
+}
+
+function drawGlyphPart(ctx: CanvasRenderingContext2D, path: Path2D, color: string): void {
+  ctx.fillStyle = color;
+  ctx.fill(path);
+  ctx.strokeStyle = GLYPH_INK;
+  ctx.lineWidth = BAMBOO_STROKE;
+  ctx.stroke(path);
+}
 
 function drawTileBase(ctx: CanvasRenderingContext2D, w: number, h: number): void {
   const bg = ctx.createLinearGradient(0, 0, w, h);
@@ -160,282 +142,330 @@ function drawTileBase(ctx: CanvasRenderingContext2D, w: number, h: number): void
 }
 
 function drawWan(ctx: CanvasRenderingContext2D, num: number, w: number, h: number): void {
-  const cx = w / 2;
-  drawCenteredText(ctx, NUMERALS[num - 1], cx, h * 0.34, 118, '#2a4f6b', SERIF_FONT, 800);
-  drawCenteredText(ctx, '萬', cx, h * 0.68, 132, '#b84535', SERIF_FONT, 900);
-  // 装饰短线
-  ctx.strokeStyle = 'rgba(70, 95, 110, 0.32)';
-  ctx.lineWidth = 4;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(cx - 66, h * 0.51);
-  ctx.lineTo(cx + 66, h * 0.51);
-  ctx.stroke();
+  withSuitFrame(ctx, w, h, () => {
+    const numeral = WAN_NUMERALS_2D.get(num);
+    if (numeral) drawGlyphPart(ctx, numeral, WAN_NUMERAL_COLOR);
+    drawGlyphPart(ctx, WAN_GLYPH_2D, WAN_GLYPH_COLOR);
+  });
 }
 
-function drawDot(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, rank: number): void {
-  const primary = rank === 1 || rank === 5 ? '#b84636' : rank % 2 === 0 ? '#2f6a8c' : '#2f7b6c';
-  const dark = rank === 1 || rank === 5 ? '#873124' : rank % 2 === 0 ? '#214d68' : '#1f5b50';
-  const accent = rank === 1 || rank === 5 ? '#d49a3a' : '#2f7b6c';
+const DOT_GREEN = '#21983a';
+const DOT_RED = '#d11228';
+const DOT_BLUE = '#1f489b';
+const DOT_INK = '#221815';
+const DOT_ONE_BLUE = '#1a449a';
+const DOT_ONE_GREEN = '#179e4b';
+const DOT_ONE_RED = '#e51e28';
 
-  ctx.save();
-  ctx.fillStyle = 'rgba(75, 48, 25, 0.16)';
-  ctx.beginPath();
-  ctx.arc(x + 2, y + 4, r, 0, Math.PI * 2);
-  ctx.fill();
+/** 单个饼子由外环、中环、圆心三层同心圆组成，比例为外半径的固定占比 */
+const DOT_R0 = 0.134;
+const DOT_R1 = 0.311;
+const DOT_R2 = 0.484;
+const DOT_R3 = 0.672;
 
-  const g = ctx.createRadialGradient(x - r * 0.28, y - r * 0.32, r * 0.1, x, y, r);
-  g.addColorStop(0, primary);
-  g.addColorStop(0.72, primary);
-  g.addColorStop(1, dark);
-  ctx.fillStyle = g;
-  ctx.beginPath();
-  ctx.arc(x, y, r, 0, Math.PI * 2);
-  ctx.fill();
+const DOT_CX = BAMBOO_REF_W / 2;
+const DOT_CY = BAMBOO_REF_H / 2;
 
-  // 外圈浅色环
-  ctx.strokeStyle = 'rgba(255, 246, 226, 0.68)';
-  ctx.lineWidth = Math.max(2, r * 0.12);
-  ctx.beginPath();
-  ctx.arc(x, y, r * 0.78, 0, Math.PI * 2);
-  ctx.stroke();
-
-  ctx.fillStyle = '#fff8ea';
-  ctx.beginPath();
-  ctx.arc(x, y, r * 0.56, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.fillStyle = accent;
-  ctx.beginPath();
-  ctx.arc(x, y, r * 0.28, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.fillStyle = 'rgba(255,255,255,0.55)';
-  ctx.beginPath();
-  ctx.arc(x - r * 0.22, y - r * 0.26, r * 0.14, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
+interface DotSpec {
+  x: number;
+  y: number;
+  r: number;
+  color: string;
 }
 
-function drawPips(ctx: CanvasRenderingContext2D, num: number, w: number, h: number): void {
-  const cx = w / 2;
-  const cy = h / 2 + 2;
-  const pts = PIPS[num];
-  if (num === 1) {
-    drawDot(ctx, cx, cy, 68, 1);
-    return;
-  }
-  const rx = 66;
-  const ry = 108;
-  const r = num === 7 ? 21 : num <= 4 ? 32 : num <= 6 ? 28 : 24;
-  for (const [px, py] of pts) drawDot(ctx, cx + px * rx, cy + py * ry, r, num);
-}
-
-function drawBambooStick(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  stickH: number,
-  stickW: number,
-  accentRed: boolean,
-): void {
-  const primary = accentRed ? '#b84636' : '#2f8f6b';
-  const dark = accentRed ? '#86301f' : '#1f6650';
-  const light = accentRed ? '#dc7560' : '#63b494';
-
-  ctx.save();
-  ctx.fillStyle = 'rgba(70, 48, 25, 0.14)';
-  roundRectPath(ctx, x - stickW / 2 + 2, y - stickH / 2 + 4, stickW, stickH, stickW / 2);
-  ctx.fill();
-
-  const g = ctx.createLinearGradient(x - stickW / 2, 0, x + stickW / 2, 0);
-  g.addColorStop(0, dark);
-  g.addColorStop(0.35, light);
-  g.addColorStop(0.65, primary);
-  g.addColorStop(1, dark);
-  ctx.fillStyle = g;
-  roundRectPath(ctx, x - stickW / 2, y - stickH / 2, stickW, stickH, stickW / 2);
-  ctx.fill();
-
-  // 竹节
-  ctx.strokeStyle = 'rgba(16, 60, 44, 0.5)';
-  ctx.lineWidth = Math.max(2, stickH * 0.014);
-  const nodes = 2;
-  for (let i = 1; i <= nodes; i++) {
-    const ny = y - stickH / 2 + (stickH * i) / (nodes + 1);
-    ctx.beginPath();
-    ctx.moveTo(x - stickW / 2 + 2, ny);
-    ctx.lineTo(x + stickW / 2 - 2, ny);
-    ctx.stroke();
-    ctx.strokeStyle = 'rgba(255,255,255,0.28)';
-    ctx.beginPath();
-    ctx.moveTo(x - stickW / 2 + 3, ny + 3);
-    ctx.lineTo(x + stickW / 2 - 3, ny + 3);
-    ctx.stroke();
-    ctx.strokeStyle = 'rgba(16, 60, 44, 0.5)';
-  }
-
-  // 高光
-  ctx.fillStyle = 'rgba(255,255,255,0.34)';
-  roundRectPath(ctx, x - stickW * 0.26, y - stickH * 0.42, stickW * 0.16, stickH * 0.5, stickW * 0.08);
-  ctx.fill();
-  ctx.restore();
-}
-
-interface BambooStickSpec {
-  dx: number;
-  dy: number;
-  h: number;
-  w: number;
-  red?: boolean;
+function dot(x: number, y: number, r: number, color: string): DotSpec {
+  return { x, y, r, color };
 }
 
 /**
- * 条子牌面布局。
- * 1 条：幺鸡/凤鸟（保持大竹叶造型）；
- * 2 条：中列上下两根；3 条：三个竖条排成一行；
- * 4 条：四角；5 条：四角 + 中短；6 条：两行三列；
- * 7 条：上 1（红）+ 中 3 + 下 3；8 条：两行四列；9 条：三行三列（中列红）。
+ * 饼子牌面布局（坐标单位为牌面英寸）。
+ * 2 条状竖排（上蓝下绿）；3 斜排（蓝红绿）；4 四角（绿蓝蓝绿）；
+ * 5 四角 + 中红；6 上 2 绿 + 下 4 红；7 上 3 斜排绿 + 下 4 红；
+ * 8 2×4 全蓝；9 3×3（上蓝、中红、下绿）。
  */
-const BAMBOO_LAYOUTS: Record<number, BambooStickSpec[]> = {
-  1: [],
-  2: [
-    { dx: 0, dy: -54, h: 96, w: 32 },
-    { dx: 0, dy: 54, h: 96, w: 32 },
-  ],
+const DOT_LAYOUTS: Record<number, DotSpec[]> = {
+  2: [dot(DOT_CX, 0.476, 0.232, DOT_BLUE), dot(DOT_CX, 1.079, 0.232, DOT_GREEN)],
   3: [
-    { dx: -74, dy: 0, h: 168, w: 32 },
-    { dx: 0, dy: 0, h: 168, w: 32 },
-    { dx: 74, dy: 0, h: 168, w: 32 },
+    dot(0.401, 0.443, 0.175, DOT_BLUE),
+    dot(DOT_CX, DOT_CY, 0.175, DOT_RED),
+    dot(0.78, 1.112, 0.175, DOT_GREEN),
   ],
   4: [
-    { dx: -44, dy: -48, h: 88, w: 28 },
-    { dx: 44, dy: -48, h: 88, w: 28 },
-    { dx: -44, dy: 48, h: 88, w: 28 },
-    { dx: 44, dy: 48, h: 88, w: 28 },
+    dot(0.402, 0.445, 0.149, DOT_GREEN),
+    dot(0.779, 0.445, 0.149, DOT_BLUE),
+    dot(0.402, 1.11, 0.149, DOT_BLUE),
+    dot(0.779, 1.11, 0.149, DOT_GREEN),
   ],
   5: [
-    { dx: -50, dy: -50, h: 82, w: 28 },
-    { dx: 50, dy: -50, h: 82, w: 28 },
-    { dx: 0, dy: 0, h: 70, w: 28, red: true },
-    { dx: -50, dy: 50, h: 82, w: 28 },
-    { dx: 50, dy: 50, h: 82, w: 28 },
+    dot(0.402, 0.445, 0.149, DOT_GREEN),
+    dot(0.779, 0.445, 0.149, DOT_BLUE),
+    dot(DOT_CX, DOT_CY, 0.149, DOT_RED),
+    dot(0.402, 1.11, 0.149, DOT_BLUE),
+    dot(0.779, 1.11, 0.149, DOT_GREEN),
   ],
   6: [
-    { dx: -62, dy: -44, h: 88, w: 27 },
-    { dx: 0, dy: -44, h: 88, w: 27 },
-    { dx: 62, dy: -44, h: 88, w: 27 },
-    { dx: -62, dy: 44, h: 88, w: 27 },
-    { dx: 0, dy: 44, h: 88, w: 27 },
-    { dx: 62, dy: 44, h: 88, w: 27 },
+    dot(0.439, 0.365, 0.149, DOT_GREEN),
+    dot(0.742, 0.365, 0.149, DOT_GREEN),
+    dot(0.439, 0.913, 0.149, DOT_RED),
+    dot(0.742, 0.913, 0.149, DOT_RED),
+    dot(0.439, 1.19, 0.149, DOT_RED),
+    dot(0.742, 1.19, 0.149, DOT_RED),
   ],
   7: [
-    { dx: 0, dy: -82, h: 48, w: 26, red: true },
-    { dx: -64, dy: -22, h: 84, w: 27 },
-    { dx: 0, dy: -22, h: 84, w: 27 },
-    { dx: 64, dy: -22, h: 84, w: 27 },
-    { dx: -64, dy: 54, h: 68, w: 27 },
-    { dx: 0, dy: 54, h: 68, w: 27 },
-    { dx: 64, dy: 54, h: 68, w: 27 },
+    dot(0.326, 0.368, 0.166, DOT_GREEN),
+    dot(0.588, 0.481, 0.166, DOT_GREEN),
+    dot(0.856, 0.576, 0.166, DOT_GREEN),
+    dot(0.435, 0.912, 0.147, DOT_RED),
+    dot(0.736, 0.912, 0.147, DOT_RED),
+    dot(0.435, 1.187, 0.147, DOT_RED),
+    dot(0.736, 1.187, 0.147, DOT_RED),
   ],
-  8: [
-    { dx: -78, dy: -42, h: 86, w: 21 },
-    { dx: -26, dy: -42, h: 86, w: 21 },
-    { dx: 26, dy: -42, h: 86, w: 21 },
-    { dx: 78, dy: -42, h: 86, w: 21 },
-    { dx: -78, dy: 42, h: 86, w: 21 },
-    { dx: -26, dy: 42, h: 86, w: 21 },
-    { dx: 26, dy: 42, h: 86, w: 21 },
-    { dx: 78, dy: 42, h: 86, w: 21 },
-  ],
-  9: [
-    { dx: -62, dy: -66, h: 70, w: 24 },
-    { dx: 0, dy: -66, h: 70, w: 24, red: true },
-    { dx: 62, dy: -66, h: 70, w: 24 },
-    { dx: -62, dy: 0, h: 70, w: 24 },
-    { dx: 0, dy: 0, h: 70, w: 24, red: true },
-    { dx: 62, dy: 0, h: 70, w: 24 },
-    { dx: -62, dy: 66, h: 70, w: 24 },
-    { dx: 0, dy: 66, h: 70, w: 24, red: true },
-    { dx: 62, dy: 66, h: 70, w: 24 },
-  ],
+  8: [0.378, 0.644, 0.911, 1.177].flatMap((y) => [
+    dot(0.435, y, 0.147, DOT_BLUE),
+    dot(0.746, y, 0.147, DOT_BLUE),
+  ]),
+  9: [0.373, DOT_CY, 1.182].flatMap((y, row) => {
+    const color = row === 0 ? DOT_BLUE : row === 1 ? DOT_RED : DOT_GREEN;
+    return [0.333, 0.591, 0.848].map((x) => dot(x, y, 0.147, color));
+  }),
 };
 
-function drawBamboo(ctx: CanvasRenderingContext2D, num: number, w: number, h: number): void {
-  const cx = w / 2;
-  const cy = h / 2 + 2;
-  if (num === 1) {
-    drawBambooStick(ctx, cx, cy, 188, 46, true);
-    // 幺鸡的叶饰
-    ctx.fillStyle = '#2f8f6b';
-    ctx.beginPath();
-    ctx.ellipse(cx - 26, cy - 56, 22, 9, -0.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.ellipse(cx + 26, cy - 56, 22, 9, 0.5, 0, Math.PI * 2);
-    ctx.fill();
-    return;
-  }
-  const sticks = BAMBOO_LAYOUTS[num] ?? [];
-  for (const stick of sticks) {
-    drawBambooStick(ctx, cx + stick.dx, cy + stick.dy, stick.h, stick.w, Boolean(stick.red));
-  }
+const ONE_PETAL_PATH_2D = new Path2D(ONE_PETAL_PATH);
+const ONE_QUADRANT_PATHS_2D = ONE_QUADRANT_PATHS.map((d) => new Path2D(d));
+
+function drawRing(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  rInner: number,
+  rOuter: number,
+  color: string,
+): void {
+  ctx.beginPath();
+  ctx.arc(x, y, rOuter, 0, Math.PI * 2, false);
+  ctx.arc(x, y, rInner, 0, Math.PI * 2, true);
+  ctx.fillStyle = color;
+  ctx.fill();
+  ctx.stroke();
 }
 
-const HONOR_GLYPHS: Record<string, { glyph: string; color: string }> = {
-  E: { glyph: '東', color: '#2d587d' },
-  S: { glyph: '南', color: '#2d587d' },
-  W: { glyph: '西', color: '#2d587d' },
-  N: { glyph: '北', color: '#2d587d' },
-  C: { glyph: '中', color: '#b83f30' },
-  F: { glyph: '發', color: '#2c8763' },
-};
+function drawPipDot(ctx: CanvasRenderingContext2D, spec: DotSpec): void {
+  const { x, y, r, color } = spec;
+  drawRing(ctx, x, y, r * DOT_R3, r, color);
+  drawRing(ctx, x, y, r * DOT_R1, r * DOT_R2, color);
+  ctx.beginPath();
+  ctx.arc(x, y, r * DOT_R0, 0, Math.PI * 2);
+  ctx.fillStyle = color;
+  ctx.fill();
+  ctx.stroke();
+}
 
-function drawHonor(ctx: CanvasRenderingContext2D, face: string, w: number, h: number): void {
-  const cx = w / 2;
-  const cy = h / 2;
-  if (face === 'P') {
-    roundRectPath(ctx, 58, 64, w - 116, h - 128, 22);
-    ctx.lineWidth = 10;
-    ctx.strokeStyle = '#2f6a8c';
-    ctx.stroke();
-    roundRectPath(ctx, 76, 82, w - 152, h - 164, 14);
-    ctx.lineWidth = 4;
-    ctx.strokeStyle = 'rgba(47,106,140,0.55)';
-    ctx.stroke();
-    for (const [dx, dy] of [
-      [-1, -1],
-      [1, -1],
-      [-1, 1],
-      [1, 1],
-    ]) {
-      ctx.fillStyle = 'rgba(47,106,140,0.75)';
-      ctx.beginPath();
-      ctx.arc(cx + dx * 62, cy + dy * 92, 8, 0, Math.PI * 2);
-      ctx.fill();
-    }
+/** 一筒：蓝色外环 + 16 片绿色花瓣环 + 红色十字圆心 */
+function drawOnePip(ctx: CanvasRenderingContext2D): void {
+  const cx = DOT_CX;
+  const cy = DOT_CY;
+  ctx.lineWidth = BAMBOO_STROKE;
+  ctx.strokeStyle = DOT_INK;
+
+  drawRing(ctx, cx, cy, 0.3635, 0.4005, DOT_ONE_BLUE);
+
+  ctx.strokeStyle = DOT_ONE_GREEN;
+  ctx.lineWidth = 0.0292;
+  ctx.save();
+  ctx.translate(cx, cy);
+  for (let i = 0; i < 16; i++) {
+    ctx.save();
+    ctx.rotate((-Math.PI / 8) * i);
+    ctx.stroke(ONE_PETAL_PATH_2D);
+    ctx.restore();
+  }
+  ctx.beginPath();
+  ctx.arc(0, 0, 0.1955, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+
+  ctx.lineWidth = BAMBOO_STROKE;
+  ctx.strokeStyle = DOT_INK;
+  ctx.fillStyle = DOT_ONE_RED;
+  ctx.save();
+  ctx.translate(cx, cy);
+  for (const path of ONE_QUADRANT_PATHS_2D) {
+    ctx.fill(path);
+    ctx.stroke(path);
+  }
+  ctx.restore();
+  drawRing(ctx, cx, cy, 0.1465, 0.1695, DOT_ONE_RED);
+}
+
+function drawPips(ctx: CanvasRenderingContext2D, num: number, w: number, h: number): void {
+  const scale = w / BAMBOO_REF_W;
+  ctx.save();
+  ctx.translate((w - BAMBOO_REF_W * scale) / 2, (h - BAMBOO_REF_H * scale) / 2);
+  ctx.scale(scale, scale);
+  ctx.lineWidth = BAMBOO_STROKE;
+  ctx.strokeStyle = DOT_INK;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+
+  if (num === 1) {
+    drawOnePip(ctx);
+    ctx.restore();
     return;
   }
-  const info = HONOR_GLYPHS[face];
-  if (!info) return;
-  // 外框角饰
-  const corners: Array<[number, number, number, number]> = [
-    [34, 46, 1, 1],
-    [w - 34, 46, -1, 1],
-    [34, h - 46, 1, -1],
-    [w - 34, h - 46, -1, -1],
-  ];
-  ctx.strokeStyle = 'rgba(132, 98, 62, 0.37)';
-  ctx.lineWidth = 4;
+  for (const spec of DOT_LAYOUTS[num] ?? []) drawPipDot(ctx, spec);
+  ctx.restore();
+}
+
+const BAMBOO_GREEN = '#21983a';
+const BAMBOO_RED = '#d11228';
+const BAMBOO_BLUE = '#1f489b';
+const BAMBOO_INK = '#221815';
+
+type StickTemplate = 'large' | 'small' | 'eight';
+
+interface BambooStickSpec {
+  x: number;
+  y: number;
+  color: string;
+  kind: StickTemplate;
+}
+
+const STICK_PATHS: Record<StickTemplate, Path2D> = {
+  large: new Path2D(STICK_LARGE),
+  small: new Path2D(STICK_SMALL),
+  eight: new Path2D(STICK_EIGHT),
+};
+const EIGHT_LINK_PATHS = [new Path2D(EIGHT_LINK_A), new Path2D(EIGHT_LINK_B)];
+const ROOSTER_PATHS = ROOSTER_PARTS.map((part) => ({ color: part.color, path: new Path2D(part.d) }));
+
+function stick(x: number, y: number, color = BAMBOO_GREEN, kind: StickTemplate = 'large'): BambooStickSpec {
+  return { x, y, color, kind };
+}
+
+const BAMBOO_CX = BAMBOO_REF_W / 2;
+const BAMBOO_CY = BAMBOO_REF_H / 2;
+
+/** 以牌面中线为基准排列大竹节 */
+function largeColumn(offset: number): number {
+  return BAMBOO_CX + offset - STICK_LARGE_W / 2;
+}
+
+/** 七条 / 九条共用的 3×3 小竹节网格 */
+const SMALL_COLS = [-0.267, 0, 0.267].map((offset) => BAMBOO_CX + offset - STICK_SMALL_W / 2);
+const SMALL_ROWS = [0.167, 0.583, 0.999];
+
+/**
+ * 条子牌面布局（坐标单位为牌面英寸）。
+ * 1 条：幺鸡；2 条：上下双节；3 条：上 1 下 2；4 条：2×2；
+ * 5 条：四角 + 中间红节；6 条：2×3；7 条：上 1 红 + 两行各 3（中列蓝）；
+ * 8 条：上下各一组 W/M 连竹；9 条：3×3（中列红）。
+ */
+const BAMBOO_LAYOUTS: Record<number, BambooStickSpec[]> = {
+  2: [stick(largeColumn(0), 0.163), stick(largeColumn(0), 0.802)],
+  3: [
+    stick(largeColumn(0), 0.156),
+    stick(largeColumn(-0.2775), 0.809),
+    stick(largeColumn(0.2775), 0.809),
+  ],
+  4: [
+    stick(largeColumn(-0.1975), 0.161),
+    stick(largeColumn(0.1975), 0.161),
+    stick(largeColumn(-0.1975), 0.804),
+    stick(largeColumn(0.1975), 0.804),
+  ],
+  5: [
+    stick(largeColumn(-0.275), BAMBOO_CY - 0.3215 - 0.2945),
+    stick(largeColumn(0.275), BAMBOO_CY - 0.3215 - 0.2945),
+    stick(largeColumn(0), BAMBOO_CY - 0.2945, BAMBOO_RED),
+    stick(largeColumn(-0.275), BAMBOO_CY + 0.3215 - 0.2945),
+    stick(largeColumn(0.275), BAMBOO_CY + 0.3215 - 0.2945),
+  ],
+  6: [
+    stick(largeColumn(-0.272), 0.16),
+    stick(largeColumn(0), 0.16),
+    stick(largeColumn(0.272), 0.16),
+    stick(largeColumn(-0.272), 0.805),
+    stick(largeColumn(0), 0.805),
+    stick(largeColumn(0.272), 0.805),
+  ],
+  7: [
+    stick(SMALL_COLS[1], SMALL_ROWS[0], BAMBOO_RED, 'small'),
+    ...SMALL_ROWS.slice(1).flatMap((y) => [
+      stick(SMALL_COLS[0], y, BAMBOO_GREEN, 'small'),
+      stick(SMALL_COLS[1], y, BAMBOO_BLUE, 'small'),
+      stick(SMALL_COLS[2], y, BAMBOO_GREEN, 'small'),
+    ]),
+  ],
+  8: [],
+  9: SMALL_ROWS.flatMap((y) => [
+    stick(SMALL_COLS[0], y, BAMBOO_GREEN, 'small'),
+    stick(SMALL_COLS[1], y, BAMBOO_RED, 'small'),
+    stick(SMALL_COLS[2], y, BAMBOO_GREEN, 'small'),
+  ]),
+};
+
+function fillAndStroke(ctx: CanvasRenderingContext2D, path: Path2D, color: string): void {
+  ctx.fillStyle = color;
+  ctx.fill(path);
+  ctx.stroke(path);
+}
+
+function drawBambooStick(ctx: CanvasRenderingContext2D, spec: BambooStickSpec): void {
+  ctx.save();
+  ctx.translate(spec.x, spec.y);
+  fillAndStroke(ctx, STICK_PATHS[spec.kind], spec.color);
+  ctx.restore();
+}
+
+function drawBamboo(ctx: CanvasRenderingContext2D, num: number, w: number, h: number): void {
+  const scale = w / BAMBOO_REF_W;
+  ctx.save();
+  ctx.translate((w - BAMBOO_REF_W * scale) / 2, (h - BAMBOO_REF_H * scale) / 2);
+  ctx.scale(scale, scale);
+  ctx.lineWidth = BAMBOO_STROKE;
+  ctx.strokeStyle = BAMBOO_INK;
+  ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
-  for (const [x, y, sx, sy] of corners) {
-    ctx.beginPath();
-    ctx.moveTo(x + sx * 34, y);
-    ctx.lineTo(x, y);
-    ctx.lineTo(x, y + sy * 34);
-    ctx.stroke();
+
+  if (num === 1) {
+    // 幺鸡：红色冠羽 + 蓝色主体与细节
+    for (const part of ROOSTER_PATHS) fillAndStroke(ctx, part.path, part.color);
+    ctx.restore();
+    return;
   }
-  drawCenteredText(ctx, info.glyph, cx, cy + 4, 172, info.color, SERIF_FONT, 900);
+
+  if (num === 8) {
+    // 上下两组连竹：下半部分为上半部分关于牌面水平中线的镜像
+    for (const path of EIGHT_LINK_PATHS) fillAndStroke(ctx, path, BAMBOO_GREEN);
+    ctx.save();
+    ctx.translate(0, BAMBOO_REF_H);
+    ctx.scale(1, -1);
+    for (const path of EIGHT_LINK_PATHS) fillAndStroke(ctx, path, BAMBOO_GREEN);
+    ctx.restore();
+    const side = 0.277;
+    const left = BAMBOO_CX - side - STICK_EIGHT_W / 2;
+    const right = BAMBOO_CX + side - STICK_EIGHT_W / 2;
+    for (const y of [0.163, 0.806]) {
+      drawBambooStick(ctx, stick(left, y, BAMBOO_GREEN, 'eight'));
+      drawBambooStick(ctx, stick(right, y, BAMBOO_GREEN, 'eight'));
+    }
+    ctx.restore();
+    return;
+  }
+
+  for (const spec of BAMBOO_LAYOUTS[num] ?? []) drawBambooStick(ctx, spec);
+  ctx.restore();
+}
+
+function drawHonor(ctx: CanvasRenderingContext2D, face: string, w: number, h: number): void {
+  withSuitFrame(ctx, w, h, () => {
+    if (face === 'P') {
+      for (const part of WHITE_DRAGON_2D) drawGlyphPart(ctx, part.path, part.color);
+      return;
+    }
+    const part = HONOR_GLYPH_PATHS.get(face);
+    if (part) drawGlyphPart(ctx, part.path, part.color);
+  });
 }
 
 const FLOWER_INFO: Record<string, { glyph: string; color: string; index: number }> = {
