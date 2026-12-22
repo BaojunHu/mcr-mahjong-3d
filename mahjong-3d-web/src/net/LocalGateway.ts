@@ -25,11 +25,19 @@ import type {
 } from './protocol';
 import { HUMAN_ID, PLAYER_ORDER } from '../config';
 import { parseTileId } from '../rules/faces';
+import { applyFanGate, RELAXED_MIN_FAN, STANDARD_MIN_FAN } from '../rules/ruleGate';
 
-interface LocalGatewayOptions {
+export interface LocalGatewayOptions {
   seed?: number;
   viewerId?: string;
   roundWind?: 'E' | 'S' | 'W' | 'N';
+  allowBelowMinFan?: boolean;
+}
+
+export interface NewRoundOptions {
+  seed?: number;
+  roundWind?: 'E' | 'S' | 'W' | 'N';
+  allowBelowMinFan?: boolean;
 }
 
 /**
@@ -46,9 +54,11 @@ export class LocalGateway implements GameGateway {
   private roundCounter = 0;
   private lastEventSeq = 0;
   private initialWallCount = 0;
+  private lastDiscard: { tileId: string; playerId: string } | null = null;
   private seed: number;
   private readonly viewerId: string;
-  private readonly roundWind: 'E' | 'S' | 'W' | 'N';
+  private roundWind: 'E' | 'S' | 'W' | 'N';
+  private allowBelowMinFan: boolean;
 
   private readonly snapshotHandlers = new Set<(s: GameSnapshot) => void>();
   private readonly eventHandlers = new Set<(e: RuleEvent) => void>();
@@ -58,6 +68,8 @@ export class LocalGateway implements GameGateway {
     this.seed = options.seed ?? 20261222;
     this.viewerId = options.viewerId ?? HUMAN_ID;
     this.roundWind = options.roundWind ?? 'E';
+    this.allowBelowMinFan = options.allowBelowMinFan ?? false;
+    applyFanGate(this.allowBelowMinFan);
     this.state = this.createInitialState(this.seed);
     this.syncDerived();
   }
@@ -75,6 +87,7 @@ export class LocalGateway implements GameGateway {
     this.roundId = `round-${this.seed}-${this.roundCounter}`;
     this.lastEventSeq = 0;
     this.initialWallCount = this.state.wall.length;
+    this.lastDiscard = null;
   }
 
   async init(): Promise<void> {
@@ -82,9 +95,23 @@ export class LocalGateway implements GameGateway {
     this.emitSnapshot();
   }
 
-  newRound(seed?: number): void {
-    this.seed = seed ?? Math.floor(Math.random() * 0x7fffffff);
+  newRound(options?: number | NewRoundOptions): void {
+    const opts: NewRoundOptions = typeof options === 'number' ? { seed: options } : options ?? {};
+    this.seed = opts.seed ?? Math.floor(Math.random() * 0x7fffffff);
+    if (opts.roundWind) this.roundWind = opts.roundWind;
+    if (opts.allowBelowMinFan !== undefined) this.allowBelowMinFan = opts.allowBelowMinFan;
+    applyFanGate(this.allowBelowMinFan);
     this.state = this.createInitialState(this.seed);
+    this.syncDerived();
+    this.emitSnapshot();
+  }
+
+  /** 调试/快捷测试：直接载入构造好的规则状态（跳过随机对局） */
+  loadMockState(state: McrRoundState): void {
+    applyFanGate(this.allowBelowMinFan);
+    this.seed = state.initialSeed;
+    this.roundWind = state.roundWind;
+    this.state = state;
     this.syncDerived();
     this.emitSnapshot();
   }
@@ -126,6 +153,8 @@ export class LocalGateway implements GameGateway {
   }
 
   async submit(action: ClientAction): Promise<ActionResult> {
+    // 确保规则库阈值与当前房间设置一致（新建房间后、或跨页面调试后）
+    applyFanGate(this.allowBelowMinFan);
     if (action.roundId !== this.roundId) {
       return {
         clientActionId: action.clientActionId,
@@ -154,6 +183,9 @@ export class LocalGateway implements GameGateway {
     this.state = result.state;
     for (const event of result.events) {
       this.lastEventSeq += 1;
+      if (event.type === 'tile-discarded') {
+        this.lastDiscard = { tileId: event.tileId, playerId: event.playerId };
+      }
       this.emitEvent(event);
     }
     this.emitSnapshot();
@@ -182,6 +214,12 @@ export class LocalGateway implements GameGateway {
       view,
       discardsByPlayer: this.deriveDiscards(),
       initialWallCount: this.initialWallCount,
+      lastDiscard: this.lastDiscard,
+      roomSettings: {
+        allowBelowMinFan: this.allowBelowMinFan,
+        roundWind: this.roundWind,
+        minFan: this.allowBelowMinFan ? RELAXED_MIN_FAN : STANDARD_MIN_FAN,
+      },
     };
   }
 

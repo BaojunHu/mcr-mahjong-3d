@@ -95,13 +95,13 @@ const PIPS: Record<number, Array<[number, number]>> = {
     [0.5, 0.62],
   ],
   7: [
-    [-0.52, -0.62],
-    [0, -0.62],
-    [0.52, -0.62],
-    [-0.5, 0.02],
-    [0.5, 0.02],
-    [-0.5, 0.62],
-    [0.5, 0.62],
+    [-0.5, -0.66],
+    [0, -0.4],
+    [0.5, -0.14],
+    [-0.34, 0.3],
+    [0.34, 0.3],
+    [-0.34, 0.7],
+    [0.34, 0.7],
   ],
   8: [
     [-0.48, -0.66],
@@ -227,7 +227,7 @@ function drawPips(ctx: CanvasRenderingContext2D, num: number, w: number, h: numb
   }
   const rx = 66;
   const ry = 108;
-  const r = num <= 4 ? 32 : num <= 6 ? 28 : 24;
+  const r = num === 7 ? 21 : num <= 4 ? 32 : num <= 6 ? 28 : 24;
   for (const [px, py] of pts) drawDot(ctx, cx + px * rx, cy + py * ry, r, num);
 }
 
@@ -282,12 +282,91 @@ function drawBambooStick(
   ctx.restore();
 }
 
+interface BambooStickSpec {
+  dx: number;
+  dy: number;
+  h: number;
+  w: number;
+  red?: boolean;
+}
+
+/**
+ * 条子牌面布局。
+ * 1 条：幺鸡/凤鸟（保持大竹叶造型）；
+ * 2 条：中列上下两根；3 条：三个竖条排成一行；
+ * 4 条：四角；5 条：四角 + 中短；6 条：两行三列；
+ * 7 条：上 1（红）+ 中 3 + 下 3；8 条：两行四列；9 条：三行三列（中列红）。
+ */
+const BAMBOO_LAYOUTS: Record<number, BambooStickSpec[]> = {
+  1: [],
+  2: [
+    { dx: 0, dy: -54, h: 96, w: 32 },
+    { dx: 0, dy: 54, h: 96, w: 32 },
+  ],
+  3: [
+    { dx: -74, dy: 0, h: 168, w: 32 },
+    { dx: 0, dy: 0, h: 168, w: 32 },
+    { dx: 74, dy: 0, h: 168, w: 32 },
+  ],
+  4: [
+    { dx: -44, dy: -48, h: 88, w: 28 },
+    { dx: 44, dy: -48, h: 88, w: 28 },
+    { dx: -44, dy: 48, h: 88, w: 28 },
+    { dx: 44, dy: 48, h: 88, w: 28 },
+  ],
+  5: [
+    { dx: -50, dy: -50, h: 82, w: 28 },
+    { dx: 50, dy: -50, h: 82, w: 28 },
+    { dx: 0, dy: 0, h: 70, w: 28, red: true },
+    { dx: -50, dy: 50, h: 82, w: 28 },
+    { dx: 50, dy: 50, h: 82, w: 28 },
+  ],
+  6: [
+    { dx: -62, dy: -44, h: 88, w: 27 },
+    { dx: 0, dy: -44, h: 88, w: 27 },
+    { dx: 62, dy: -44, h: 88, w: 27 },
+    { dx: -62, dy: 44, h: 88, w: 27 },
+    { dx: 0, dy: 44, h: 88, w: 27 },
+    { dx: 62, dy: 44, h: 88, w: 27 },
+  ],
+  7: [
+    { dx: 0, dy: -82, h: 48, w: 26, red: true },
+    { dx: -64, dy: -22, h: 84, w: 27 },
+    { dx: 0, dy: -22, h: 84, w: 27 },
+    { dx: 64, dy: -22, h: 84, w: 27 },
+    { dx: -64, dy: 54, h: 68, w: 27 },
+    { dx: 0, dy: 54, h: 68, w: 27 },
+    { dx: 64, dy: 54, h: 68, w: 27 },
+  ],
+  8: [
+    { dx: -78, dy: -42, h: 86, w: 21 },
+    { dx: -26, dy: -42, h: 86, w: 21 },
+    { dx: 26, dy: -42, h: 86, w: 21 },
+    { dx: 78, dy: -42, h: 86, w: 21 },
+    { dx: -78, dy: 42, h: 86, w: 21 },
+    { dx: -26, dy: 42, h: 86, w: 21 },
+    { dx: 26, dy: 42, h: 86, w: 21 },
+    { dx: 78, dy: 42, h: 86, w: 21 },
+  ],
+  9: [
+    { dx: -62, dy: -66, h: 70, w: 24 },
+    { dx: 0, dy: -66, h: 70, w: 24, red: true },
+    { dx: 62, dy: -66, h: 70, w: 24 },
+    { dx: -62, dy: 0, h: 70, w: 24 },
+    { dx: 0, dy: 0, h: 70, w: 24, red: true },
+    { dx: 62, dy: 0, h: 70, w: 24 },
+    { dx: -62, dy: 66, h: 70, w: 24 },
+    { dx: 0, dy: 66, h: 70, w: 24, red: true },
+    { dx: 62, dy: 66, h: 70, w: 24 },
+  ],
+};
+
 function drawBamboo(ctx: CanvasRenderingContext2D, num: number, w: number, h: number): void {
   const cx = w / 2;
   const cy = h / 2 + 2;
   if (num === 1) {
     drawBambooStick(ctx, cx, cy, 188, 46, true);
-    // 小羽饰
+    // 幺鸡的叶饰
     ctx.fillStyle = '#2f8f6b';
     ctx.beginPath();
     ctx.ellipse(cx - 26, cy - 56, 22, 9, -0.5, 0, Math.PI * 2);
@@ -297,15 +376,10 @@ function drawBamboo(ctx: CanvasRenderingContext2D, num: number, w: number, h: nu
     ctx.fill();
     return;
   }
-  const pts = PIPS[num];
-  const rx = 64;
-  const ry = 104;
-  const stickW = num <= 4 ? 26 : num <= 6 ? 23 : 21;
-  const stickH = num <= 4 ? 80 : num <= 6 ? 64 : 54;
-  pts.forEach(([px, py], idx) => {
-    const accented = (num === 5 && idx === 2) || (num === 3 && idx === 1) || (num === 7 && idx === 3) || (num === 9 && idx === 4);
-    drawBambooStick(ctx, cx + px * rx, cy + py * ry, stickH, stickW, accented);
-  });
+  const sticks = BAMBOO_LAYOUTS[num] ?? [];
+  for (const stick of sticks) {
+    drawBambooStick(ctx, cx + stick.dx, cy + stick.dy, stick.h, stick.w, Boolean(stick.red));
+  }
 }
 
 const HONOR_GLYPHS: Record<string, { glyph: string; color: string }> = {
@@ -498,6 +572,8 @@ export interface TileAtlas {
   indexByFace: Map<string, number>;
   cols: number;
   rows: number;
+  /** 每个牌面的 dataURL 缩略图，用于 DOM 提示卡与调试页面 */
+  thumbnails: Map<string, string>;
 }
 
 export function createTileAtlas(): TileAtlas {
@@ -531,7 +607,22 @@ export function createTileAtlas(): TileAtlas {
   texture.minFilter = THREE.LinearMipmapLinearFilter;
   texture.magFilter = THREE.LinearFilter;
   texture.needsUpdate = true;
-  return { texture, indexByFace, cols, rows };
+
+  // 生成缩略图：与 3D 牌面共享同一张图集，保证 UI 与 3D 画面完全一致
+  const thumbW = 192;
+  const thumbH = 256;
+  const thumbCanvas = makeCanvas(thumbW, thumbH);
+  const thumbCtx = thumbCanvas.getContext('2d')!;
+  const thumbnails = new Map<string, string>();
+  ALL_FACE_KEYS.forEach((face, index) => {
+    const col = index % cols;
+    const row = Math.floor(index / cols);
+    thumbCtx.clearRect(0, 0, thumbW, thumbH);
+    thumbCtx.drawImage(canvas, col * cellW, row * cellH, cellW, cellH, 0, 0, thumbW, thumbH);
+    thumbnails.set(face, thumbCanvas.toDataURL('image/png'));
+  });
+
+  return { texture, indexByFace, cols, rows, thumbnails };
 }
 
 export function createWoodTexture(): THREE.CanvasTexture {

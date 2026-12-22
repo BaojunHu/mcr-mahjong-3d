@@ -77,7 +77,7 @@ export class AudioManager {
   }
 
   play(name: SoundName): void {
-    this.unlock();
+    if (!this.ctx) return;
     switch (name) {
       case 'select':
         this.tone(660, 0.07, 'sine', 0.07);

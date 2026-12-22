@@ -7,7 +7,9 @@
     "dev": "vite --host 0.0.0.0",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host 0.0.0.0",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "audit:rules": "node scripts/audit-rules.mjs",
+    "postinstall": "patch-package"
   },
   "dependencies": {
     "miaoda-game-mcr-mahjong-analysis-core": "0.3.1",
@@ -16,6 +18,7 @@
   },
   "devDependencies": {
     "@types/three": "^0.180.0",
+    "patch-package": "^8.0.1",
     "typescript": "^5.9.3",
     "vite": "^7.1.7"
   }

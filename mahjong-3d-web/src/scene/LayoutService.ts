@@ -271,8 +271,9 @@ export function buildRenderModel(snapshot: GameSnapshot, selectedTileId: string 
       meldList.forEach((meld, mi) => {
         if ('tiles' in meld) {
           const hide = meld.exposure === 'concealed' && !isViewer;
+          const tilesForDisplay = meld.kind === 'chow' ? sortTiles(meld.tiles) : meld.tiles;
           groups.push(
-            meld.tiles.map((tile) => ({
+            tilesForDisplay.map((tile) => ({
               id: tile.id,
               faceKey: hide ? 'back' : tile.face,
               faceUp: !hide,

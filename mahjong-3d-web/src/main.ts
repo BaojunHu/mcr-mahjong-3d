@@ -33,6 +33,10 @@ interface MahjongDebugApi {
   getTileClientPosition(tileId: string): { x: number; y: number } | null;
   getTileIds(): string[];
   selectTile(tileId: string): void;
+  startRoom(settings: { allowBelowMinFan: boolean; roundWind: 'E' | 'S' | 'W' | 'N' }): void;
+  loadMock(id: string): void;
+  setBotsPaused(paused: boolean): void;
+  openMock: () => void;
 }
 
 declare global {
@@ -71,13 +75,9 @@ try {
 const audio = new AudioManager();
 const session = new MahjongSession(scene, audio, uiRoot);
 
-window.addEventListener(
-  'pointerdown',
-  () => {
-    audio.unlock();
-  },
-  { once: true },
-);
+window.addEventListener('pointerdown', (ev) => {
+  if (ev.isTrusted) audio.unlock();
+});
 
 window.mahjongPort = {
   protocolVersion: PROTOCOL_VERSION,
@@ -99,6 +99,10 @@ window.__mahjong = {
   discardTile: (tileId) => session.debugDiscard(tileId),
   getTileClientPosition: (tileId) => scene.getTileClientPosition(tileId),
   getTileIds: () => scene.getTileIds(),
+  startRoom: (settings) => session.startRoom(settings),
+  loadMock: (id) => session.loadMock(id),
+  setBotsPaused: (paused) => session.setBotsPaused(paused),
+  openMock: () => session.hud.openMockModal(),
   selectTile: (tileId) => {
     const snap = session.getSnapshot();
     const view = snap?.view;

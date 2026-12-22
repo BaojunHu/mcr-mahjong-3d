@@ -70,6 +70,13 @@ export class GameScene {
   private dropHint: THREE.Mesh;
   private dropHintMat: THREE.MeshBasicMaterial;
 
+  private readonly discardMarker: THREE.Group;
+  private readonly discardCone: THREE.Mesh;
+  private readonly discardRing: THREE.Mesh;
+  private readonly discardRingMat: THREE.MeshBasicMaterial;
+  private markerTileId: string | null = null;
+  private markerPop = 0;
+
   private centerMat: THREE.MeshStandardMaterial;
   private centerKey = '';
   private plaques: THREE.Mesh[] = [];
@@ -161,6 +168,36 @@ export class GameScene {
     this.dropHint.renderOrder = 2;
     this.dropHint.visible = false;
     this.scene.add(this.dropHint);
+
+    // 最近打出牌的悬浮圆锥指针 + 地面光环
+    this.discardMarker = new THREE.Group();
+    this.discardMarker.visible = false;
+    const coneGeo = new THREE.ConeGeometry(0.115, 0.3, 24);
+    coneGeo.rotateX(Math.PI);
+    const coneMat = new THREE.MeshStandardMaterial({
+      color: '#ffb347',
+      emissive: '#ff8a4c',
+      emissiveIntensity: 0.6,
+      roughness: 0.3,
+      metalness: 0.15,
+      envMapIntensity: 0.7,
+    });
+    this.discardCone = new THREE.Mesh(coneGeo, coneMat);
+    this.discardCone.position.y = 0.9;
+    this.discardCone.renderOrder = 5;
+    this.discardRingMat = new THREE.MeshBasicMaterial({
+      map: createGlowTexture(),
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.8,
+      color: '#ffd08a',
+    });
+    this.discardRing = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.92), this.discardRingMat);
+    this.discardRing.rotation.x = -Math.PI / 2;
+    this.discardRing.position.y = 0.021;
+    this.discardRing.renderOrder = 4;
+    this.discardMarker.add(this.discardCone, this.discardRing);
+    this.scene.add(this.discardMarker);
 
     // 中央罗盘
     this.centerMat = new THREE.MeshStandardMaterial({
@@ -345,28 +382,30 @@ export class GameScene {
   };
 
   private fitCamera(): void {
-    const fov = this.camera.aspect < 0.82 ? 38 : 34;
-    const elev = this.camera.aspect < 0.82 ? 1.06 : 0.94;
     const aspect = this.camera.aspect;
+    const portrait = aspect < 0.82;
+    const fov = portrait ? 40 : 34;
+    const elev = portrait ? 1.14 : 0.93;
+    const side = portrait ? TABLE.half - 0.42 : TABLE.half + 0.22;
+    const back = portrait ? TABLE.half - 0.25 : TABLE.half + 0.22;
     const points = [
-      new THREE.Vector3(-TABLE.half - 0.05, 0.05, -TABLE.half - 0.05),
-      new THREE.Vector3(TABLE.half + 0.05, 0.05, -TABLE.half - 0.05),
-      new THREE.Vector3(-TABLE.half - 0.05, 0.05, TABLE.half + 0.05),
-      new THREE.Vector3(TABLE.half + 0.05, 0.05, TABLE.half + 0.05),
-      new THREE.Vector3(-3.25, 0.28, 3.92),
-      new THREE.Vector3(3.25, 0.28, 3.92),
-      new THREE.Vector3(0, 0.4, 4.2),
+      new THREE.Vector3(-side, 0.06, -back),
+      new THREE.Vector3(side, 0.06, -back),
+      new THREE.Vector3(-side, 0.06, TABLE.half + 0.12),
+      new THREE.Vector3(side, 0.06, TABLE.half + 0.12),
+      new THREE.Vector3(-3.3, 0.32, 4.05),
+      new THREE.Vector3(3.3, 0.32, 4.05),
+      new THREE.Vector3(0, 0.42, 4.18),
     ];
-    const target = new THREE.Vector3(0, 0, 0.35);
-    for (let i = 0; i < points.length; i++) target.add(points[i]);
-    target.multiplyScalar(1 / points.length);
-    target.y = 0;
-
+    const target = new THREE.Vector3(0, 0, 0.15);
     const dir = new THREE.Vector3(0, Math.sin(elev), Math.cos(elev));
     const cam = new THREE.PerspectiveCamera(fov, aspect, 0.1, 90);
-    let dist = 11;
     const v = new THREE.Vector3();
-    for (let iter = 0; iter < 16; iter++) {
+    const right = new THREE.Vector3();
+    const up = new THREE.Vector3();
+    let dist = 12;
+
+    for (let iter = 0; iter < 24; iter++) {
       cam.position.copy(target).addScaledVector(dir, dist);
       cam.lookAt(target);
       cam.updateProjectionMatrix();
@@ -382,9 +421,30 @@ export class GameScene {
         minY = Math.min(minY, v.y);
         maxY = Math.max(maxY, v.y);
       }
-      const margin = 0.035;
-      const k = Math.max((maxX - minX) / (2 - 4 * margin), (maxY - minY) / (2 - 4 * margin));
-      dist *= THREE.MathUtils.lerp(1, Math.max(0.2, k), 0.8);
+      const cx = (minX + maxX) / 2;
+      const cy = (minY + maxY) / 2;
+      // 预留 UI 遮挡区：顶部顶栏、底部提示条与左右安全边距
+      const marginLeft = 0.03;
+      const marginRight = 0.03;
+      const marginTop = aspect < 0.82 ? 0.125 : 0.095;
+      const marginBottom = aspect < 0.82 ? 0.08 : 0.06;
+      const safeMinX = -1 + 2 * marginLeft;
+      const safeMaxX = 1 - 2 * marginRight;
+      const safeMinY = -1 + 2 * marginBottom;
+      const safeMaxY = 1 - 2 * marginTop;
+      const k = Math.max(
+        (maxX - minX) / (safeMaxX - safeMinX),
+        (maxY - minY) / (safeMaxY - safeMinY),
+      );
+      const safeCx = (safeMinX + safeMaxX) / 2;
+      const safeCy = (safeMinY + safeMaxY) / 2;
+      const halfH = Math.tan((fov * Math.PI) / 360) * dist;
+      const halfW = halfH * aspect;
+      right.setFromMatrixColumn(cam.matrixWorld, 0);
+      up.setFromMatrixColumn(cam.matrixWorld, 1);
+      target.addScaledVector(right, (cx - safeCx) * halfW);
+      target.addScaledVector(up, (cy - safeCy) * halfH);
+      dist *= THREE.MathUtils.lerp(1, Math.max(0.02, k), 0.85);
     }
 
     cam.position.copy(target).addScaledVector(dir, dist);
@@ -396,6 +456,12 @@ export class GameScene {
     this.camera.far = 90;
     this.camera.updateProjectionMatrix();
     this.camera.updateMatrixWorld();
+
+    // 雾距随相机距离调整：竖屏取景更远时避免整个牌桌被雾洗白
+    if (this.scene.fog instanceof THREE.Fog) {
+      this.scene.fog.near = Math.max(10, dist * 0.96);
+      this.scene.fog.far = Math.max(36, dist * 2.55);
+    }
   }
 
   setCallbacks(callbacks: SceneCallbacks): void {
@@ -474,7 +540,30 @@ export class GameScene {
 
     this.updateCenter(snapshot);
     this.updatePlaques(snapshot);
+    this.updateDiscardMarker(snapshot);
     this.updateSelectionAndHint();
+  }
+
+  private updateDiscardMarker(snapshot: GameSnapshot): void {
+    const last = snapshot.lastDiscard;
+    const finished = Boolean(snapshot.view.winResult || snapshot.view.drawResult);
+    if (!last || finished) {
+      this.discardMarker.visible = false;
+      this.markerTileId = null;
+      return;
+    }
+    const placement = this.placements.get(last.tileId);
+    if (!placement) {
+      this.discardMarker.visible = false;
+      return;
+    }
+    if (this.markerTileId !== last.tileId) {
+      this.markerTileId = last.tileId;
+      this.markerPop = 0;
+    }
+    this.discardMarker.position.set(placement.position.x, 0, placement.position.z);
+    this.discardMarker.rotation.y = playerYaw(snapshot, last.playerId);
+    this.discardMarker.visible = true;
   }
 
   private originFor(p: TilePlacement): THREE.Vector3 {
@@ -766,9 +855,22 @@ export class GameScene {
     if (this.dropHint.visible) {
       this.dropHintMat.opacity = 0.72 + Math.sin(this.elapsed * 3.2) * 0.16;
     }
+    this.updateDiscardMarkerAnimation(dt);
 
     this.renderer.render(this.scene, this.camera);
   };
+
+  private updateDiscardMarkerAnimation(dt: number): void {
+    if (!this.discardMarker.visible) return;
+    this.markerPop = Math.min(1, this.markerPop + dt * 3.2);
+    const drop = 1 - Math.pow(1 - this.markerPop, 3);
+    this.discardCone.position.y = 0.78 + (1 - drop) * 0.6 + Math.sin(this.elapsed * 3) * 0.055;
+    this.discardCone.rotation.z = Math.sin(this.elapsed * 5.2) * 0.2 * (1 - this.markerPop * 0.45);
+    this.discardCone.rotation.y = Math.sin(this.elapsed * 2.7) * 0.45;
+    this.discardRingMat.opacity = 0.58 + Math.sin(this.elapsed * 3.4) * 0.18 + (1 - drop) * 0.22;
+    const s = 0.95 + Math.sin(this.elapsed * 3.4) * 0.055 + (1 - drop) * 0.22;
+    this.discardRing.scale.setScalar(s);
+  }
 
   /** 测试与自动化用的确定性推进 */
   advance(seconds: number, fps = 60): void {
@@ -776,6 +878,7 @@ export class GameScene {
     for (let i = 0; i < steps; i++) {
       for (const view of this.views.values()) view.update(1 / fps);
       this.elapsed += 1 / fps;
+      this.updateDiscardMarkerAnimation(1 / fps);
     }
     this.renderer.render(this.scene, this.camera);
   }
@@ -802,6 +905,21 @@ export class GameScene {
     const view = this.views.get(tileId);
     if (!view) return null;
     const v = view.root.position.clone().project(this.camera);
+    const rect = this.canvas.getBoundingClientRect();
+    return {
+      x: rect.left + ((v.x + 1) / 2) * rect.width,
+      y: rect.top + ((1 - v.y) / 2) * rect.height,
+    };
+  }
+
+  /** 返回某个牌面的 dataURL 缩略图（与 3D 牌面同一张图集） */
+  getFaceThumbnail(face: string): string | undefined {
+    return this.assets.atlas.thumbnails.get(face);
+  }
+
+  /** 自己手牌上方的屏幕锚点，用于悬浮操作卡 */
+  getHandAnchorPosition(): { x: number; y: number } {
+    const v = new THREE.Vector3(0, 0.12, 2.78).project(this.camera);
     const rect = this.canvas.getBoundingClientRect();
     return {
       x: rect.left + ((v.x + 1) / 2) * rect.width,

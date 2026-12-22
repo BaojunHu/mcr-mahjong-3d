@@ -42,6 +42,14 @@ export interface ActionResult {
   eventSeq?: number;
 }
 
+export interface RoomSettingsInfo {
+  /** 是否启用“不足 8 番也可和牌”的宽松规则 */
+  allowBelowMinFan: boolean;
+  roundWind: 'E' | 'S' | 'W' | 'N';
+  /** 当前房间的起胡番数阈值（标准 8，宽松 0） */
+  minFan: number;
+}
+
 export interface PlayerViewPayload {
   roomId: string;
   roundId: string;
@@ -56,6 +64,10 @@ export interface PlayerViewPayload {
   discardsByPlayer: Record<string, McrPhysicalTile[]>;
   /** 牌局开始时的牌墙数量，用于按比例渲染可视化牌墙。 */
   initialWallCount: number;
+  /** 最近一张打出的牌（用于桌面指针标记）。 */
+  lastDiscard?: { tileId: string; playerId: string } | null;
+  /** 房间对局设置（本地模式必填，远程模式由服务端下发） */
+  roomSettings?: RoomSettingsInfo;
 }
 
 export type GameSnapshot = PlayerViewPayload;
