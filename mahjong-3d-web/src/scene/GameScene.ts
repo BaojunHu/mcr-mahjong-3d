@@ -13,6 +13,11 @@ import type { TilePlacement } from './LayoutService';
 import { roundedRectShape, TileAssets, TileView } from './TileView';
 import type { TileTransform } from './TileView';
 import {
+  canvasLocalSize,
+  canvasLocalToViewportPoint,
+  viewportPointToCanvasLocal,
+} from '../ui/screenOrientation';
+import {
   buildEnvironment,
   createCenterTexture,
   createDropZoneTexture,
@@ -651,10 +656,10 @@ export class GameScene {
   }
 
   private clientToNdc(clientX: number, clientY: number): void {
-    const rect = this.canvas.getBoundingClientRect();
+    const local = viewportPointToCanvasLocal(this.canvas, clientX, clientY);
     this.pointer.set(
-      ((clientX - rect.left) / rect.width) * 2 - 1,
-      -((clientY - rect.top) / rect.height) * 2 + 1,
+      (local.x / local.width) * 2 - 1,
+      -(local.y / local.height) * 2 + 1,
     );
   }
 
@@ -688,7 +693,7 @@ export class GameScene {
       }
     }
     // 屏幕空间兜底：触摸时更容易点中小牌
-    const rect = this.canvas.getBoundingClientRect();
+    const localSize = canvasLocalSize(this.canvas);
     let best: string | null = null;
     let bestDist = 34;
     const v = new THREE.Vector3();
@@ -696,9 +701,10 @@ export class GameScene {
       const view = this.views.get(id);
       if (!view) continue;
       v.copy(view.root.position).project(this.camera);
-      const sx = ((v.x + 1) / 2) * rect.width + rect.left;
-      const sy = ((1 - v.y) / 2) * rect.height + rect.top;
-      const d = Math.hypot(sx - clientX, sy - clientY);
+      const localX = ((v.x + 1) / 2) * localSize.width;
+      const localY = ((1 - v.y) / 2) * localSize.height;
+      const point = canvasLocalToViewportPoint(this.canvas, localX, localY);
+      const d = Math.hypot(point.x - clientX, point.y - clientY);
       if (d < bestDist) {
         bestDist = d;
         best = id;
@@ -909,11 +915,12 @@ export class GameScene {
     const view = this.views.get(tileId);
     if (!view) return null;
     const v = view.root.position.clone().project(this.camera);
-    const rect = this.canvas.getBoundingClientRect();
-    return {
-      x: rect.left + ((v.x + 1) / 2) * rect.width,
-      y: rect.top + ((1 - v.y) / 2) * rect.height,
-    };
+    const size = canvasLocalSize(this.canvas);
+    return canvasLocalToViewportPoint(
+      this.canvas,
+      ((v.x + 1) / 2) * size.width,
+      ((1 - v.y) / 2) * size.height,
+    );
   }
 
   /** 返回某个牌面的 dataURL 缩略图（与 3D 牌面同一张图集） */
@@ -924,10 +931,10 @@ export class GameScene {
   /** 自己手牌上方的屏幕锚点，用于悬浮操作卡 */
   getHandAnchorPosition(): { x: number; y: number } {
     const v = new THREE.Vector3(0, 0.12, 2.78).project(this.camera);
-    const rect = this.canvas.getBoundingClientRect();
+    const size = canvasLocalSize(this.canvas);
     return {
-      x: rect.left + ((v.x + 1) / 2) * rect.width,
-      y: rect.top + ((1 - v.y) / 2) * rect.height,
+      x: ((v.x + 1) / 2) * size.width,
+      y: ((1 - v.y) / 2) * size.height,
     };
   }
 

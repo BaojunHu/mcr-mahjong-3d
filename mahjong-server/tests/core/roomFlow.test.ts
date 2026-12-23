@@ -143,6 +143,34 @@ describe('房间与牌局流程', () => {
     expect(['NOT_YOUR_TURN', 'INVALID_ACTION']).toContain(notYourTurn.error?.code);
   });
 
+  it('响应窗口内并发响应不会因他人响应推进序号而被拒绝', () => {
+    const ctx = createTestContext();
+    const setup = startFourPlayerGame(ctx, { seed: 20261222 });
+    const { roomId, identities } = setup;
+    const [p0, p1, p2] = identities;
+    const initial = currentView(p0.conn);
+    const tileId = initial.view.legalActions.discardTileIds[0];
+    const discarded = submitAction(
+      p0.conn,
+      roomId,
+      makeAction(initial, { type: ClientActionType.Discard, tileId }),
+    );
+    expect(discarded.ok).toBe(true);
+
+    // 两人都基于同一个响应窗口快照回应；p1 先回应推进 eventSeq 后，p2 仍应被接受
+    const p1View = currentView(p1.conn);
+    const p2View = currentView(p2.conn);
+    expect(p1View.view.phase).toBe('claim');
+    expect(p2View.view.phase).toBe('claim');
+    expect(p1View.view.legalActions.canPassClaim).toBe(true);
+    expect(p2View.view.legalActions.canPassClaim).toBe(true);
+
+    const pass1 = submitAction(p1.conn, roomId, makeAction(p1View, { type: ClientActionType.PassClaim }));
+    expect(pass1.ok).toBe(true);
+    const pass2 = submitAction(p2.conn, roomId, makeAction(p2View, { type: ClientActionType.PassClaim }));
+    expect(pass2.ok).toBe(true);
+  });
+
   it('事件投影按观看者隐藏私密信息', () => {
     const clock = new FakeClock();
     const game = new GameController(clock);

@@ -15,6 +15,15 @@
   --shadow-soft: 0 14px 36px rgba(86, 60, 34, 0.16), 0 2px 6px rgba(86, 60, 34, 0.08);
   --font-ui: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
   --font-display: "Songti SC", "STSong", "Noto Serif CJK SC", "SimSun", serif;
+  --app-width: 100vw;
+  --app-height: 100vh;
+}
+
+@supports (height: 100dvh) {
+  :root {
+    --app-width: 100dvw;
+    --app-height: 100dvh;
+  }
 }
 
 * {
@@ -42,6 +51,29 @@ body {
   position: fixed;
   inset: 0;
   overflow: hidden;
+}
+
+/* 移动端无法原生锁定横屏时，用 CSS 将整个应用旋转为横屏 */
+html.force-landscape {
+  --app-width: 100vh;
+  --app-height: 100vw;
+}
+
+@supports (height: 100dvh) {
+  html.force-landscape {
+    --app-width: 100dvh;
+    --app-height: 100dvw;
+  }
+}
+
+html.force-landscape #app {
+  inset: auto;
+  top: 0;
+  left: 100vw;
+  width: var(--app-width);
+  height: var(--app-height);
+  transform: rotate(90deg);
+  transform-origin: top left;
 }
 
 #scene {
@@ -81,7 +113,7 @@ body {
   gap: 22px;
   padding: 9px 14px 9px 11px;
   pointer-events: auto;
-  max-width: calc(100vw - 24px);
+  max-width: calc(var(--app-width) - 24px);
   z-index: 12;
 }
 
@@ -406,7 +438,7 @@ body {
   right: calc(18px + env(safe-area-inset-right));
   top: calc(86px + env(safe-area-inset-top));
   width: 318px;
-  max-height: min(560px, calc(100vh - 190px));
+  max-height: min(560px, calc(var(--app-height) - 190px));
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -549,7 +581,7 @@ body {
   flex-direction: column;
   align-items: center;
   gap: 9px;
-  max-width: calc(100vw - 24px);
+  max-width: calc(var(--app-width) - 24px);
   z-index: 11;
   pointer-events: none;
 }
@@ -819,7 +851,7 @@ body {
   border-radius: 16px;
   pointer-events: none;
   z-index: 8;
-  max-width: calc(100vw - 24px);
+  max-width: calc(var(--app-width) - 24px);
   animation: tingIn 0.25s ease both;
 }
 
@@ -3029,7 +3061,7 @@ body {
   left: 50%;
   top: 50%;
   transform: translate(-50%, -50%);
-  max-width: min(480px, calc(100vw - 40px));
+  max-width: min(480px, calc(var(--app-width) - 40px));
   padding: 22px 24px;
   border-radius: 20px;
   background: rgba(255, 250, 241, 0.94);
@@ -3050,7 +3082,7 @@ body {
   .port-panel {
     top: calc(76px + env(safe-area-inset-top));
     width: 290px;
-    max-height: min(430px, calc(100vh - 190px));
+    max-height: min(430px, calc(var(--app-height) - 190px));
   }
 }
 
@@ -3058,7 +3090,7 @@ body {
   .topbar {
     gap: 10px;
     padding: 7px 10px;
-    width: calc(100vw - 20px);
+    width: calc(var(--app-width) - 20px);
     justify-content: space-between;
     flex-wrap: wrap;
     row-gap: 6px;
@@ -3099,7 +3131,7 @@ body {
 
   .port-panel {
     right: 10px;
-    width: min(292px, calc(100vw - 20px));
+    width: min(292px, calc(var(--app-width) - 20px));
     top: calc(68px + env(safe-area-inset-top));
   }
 

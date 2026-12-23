@@ -11,6 +11,7 @@ import {
 } from './net/protocol';
 import type { Transport } from './net/Transport';
 import { GameScene } from './scene/GameScene';
+import { initMobileLandscape } from './ui/screenOrientation';
 
 interface MahjongPortApi {
   protocolVersion: number;
@@ -56,6 +57,8 @@ function showFatal(message: string): void {
   box.textContent = message;
   app.append(box);
 }
+
+initMobileLandscape();
 
 const canvas = document.getElementById('scene') as HTMLCanvasElement | null;
 const uiRoot = document.getElementById('ui') as HTMLElement | null;

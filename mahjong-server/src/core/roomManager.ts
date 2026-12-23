@@ -8,6 +8,7 @@ import { ServiceError } from './errors.js';
 import { decideBotClaim, decideBotTurn } from './bot.js';
 import {
   BotLevel,
+  ClientActionType,
   ErrorCode,
   HandOutcome,
   RoomStatus,
@@ -67,6 +68,8 @@ interface RuntimeGame {
   seed: number;
   state: McrRoundState;
   eventSeq: number;
+  /** 当前响应窗口开启时的事件序号，用于允许同一窗口内的并发响应 */
+  claimWindowStartSeq: number | null;
   lastDiscard: { tileId: string; playerId: string } | null;
   initialWallCount: number;
 }
@@ -90,6 +93,14 @@ interface RoomRuntime {
 
 function emptyScores(): Record<string, number> {
   return { p0: 0, p1: 0, p2: 0, p3: 0 };
+}
+
+function isClaimResponseAction(type: ClientAction['type']): boolean {
+  return (
+    type === ClientActionType.PassClaim ||
+    type === ClientActionType.ClaimDiscard ||
+    type === ClientActionType.ClaimAddedKongWin
+  );
 }
 
 function botDelayFor(level: BotLevel): number {
@@ -359,7 +370,12 @@ export class RoomManager {
       this.sendPlayerView(room, player);
       return { ...base, error: { code: ErrorCode.StaleView, message: '操作所属牌局已过期' } };
     }
-    if (action.baseEventSeq < game.eventSeq) {
+    const claimWindowStaleAllowed =
+      isClaimResponseAction(action.type) &&
+      game.state.phase === RoundPhase.Claim &&
+      game.claimWindowStartSeq !== null &&
+      action.baseEventSeq >= game.claimWindowStartSeq;
+    if (action.baseEventSeq < game.eventSeq && !claimWindowStaleAllowed) {
       this.sendPlayerView(room, player);
       return { ...base, error: { code: ErrorCode.StaleView, message: '操作基于旧版本视图，请重同步' } };
     }
@@ -399,6 +415,9 @@ export class RoomManager {
       if (rawEvent.type === RuleEventType.TileDiscarded) {
         game.lastDiscard = { tileId: rawEvent.tileId, playerId: rawEvent.playerId };
       }
+      if (rawEvent.type === RuleEventType.ClaimWindowOpened) {
+        game.claimWindowStartSeq = game.eventSeq;
+      }
       for (const p of room.players.values()) {
         if (!p.connected) continue;
         const event = this.deps.game.projectEvent(rawEvent, p.id, game.eventSeq);
@@ -407,6 +426,9 @@ export class RoomManager {
           payload: { roomId: room.id, event },
         });
       }
+    }
+    if (game.state.phase !== RoundPhase.Claim) {
+      game.claimWindowStartSeq = null;
     }
 
     const actionResult: ActionResultPayload = {
@@ -504,6 +526,7 @@ export class RoomManager {
       seed: room.seed ?? state.initialSeed,
       state,
       eventSeq: 0,
+      claimWindowStartSeq: null,
       lastDiscard: null,
       initialWallCount: state.wall.length,
     };
@@ -836,6 +859,7 @@ export class RoomManager {
         seed: game.seed,
         state: restored.state,
         eventSeq: game.eventSeq,
+        claimWindowStartSeq: restored.state.phase === RoundPhase.Claim ? game.eventSeq : null,
         lastDiscard: game.lastDiscard,
         initialWallCount: game.initialWallCount,
       };

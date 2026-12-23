@@ -908,9 +908,11 @@ export class Hud {
   }
 
   setActionAnchor(x: number, y: number): void {
-    const maxX = Math.max(60, window.innerWidth - 60);
+    const width = this.root.clientWidth || window.innerWidth;
+    const height = this.root.clientHeight || window.innerHeight;
+    const maxX = Math.max(60, width - 60);
     const clampedX = Math.min(maxX, Math.max(60, x));
-    const clampedY = Math.min(window.innerHeight - 96, Math.max(116, y));
+    const clampedY = Math.min(height - 96, Math.max(116, y));
     this.actionDock.style.left = `${clampedX}px`;
     this.actionDock.style.top = `${clampedY}px`;
   }

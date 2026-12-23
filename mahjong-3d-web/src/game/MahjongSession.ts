@@ -144,6 +144,8 @@ export class MahjongSession {
   private pumping = false;
   private pumpAgain = false;
   private roundToken = 0;
+  /** 已从事件/动作回执观察到的最新事件序号，快照追平前不允许继续排自动动作 */
+  private requiredSnapshotEventSeq = 0;
   private resultTimer: number | null = null;
   private resultRoundId: string | null = null;
   private lastSnapshotRoundId: string | null = null;
@@ -346,6 +348,7 @@ export class MahjongSession {
     this.lobbyState = null;
     this.snapshot = null;
     this.lastSnapshotRoundId = null;
+    this.requiredSnapshotEventSeq = 0;
     this.selectedTileId = null;
     this.pending = false;
     this.roundToken += 1;
@@ -624,6 +627,7 @@ export class MahjongSession {
 
   private onSnapshot(snap: GameSnapshot): void {
     const roundChanged = snap.roundId !== this.lastSnapshotRoundId;
+    if (roundChanged) this.requiredSnapshotEventSeq = 0;
     this.lastSnapshotRoundId = snap.roundId;
     if (roundChanged && this.mode === AppMode.Remote) {
       this.roundToken += 1;
@@ -702,6 +706,9 @@ export class MahjongSession {
   }
 
   private onRuleEvent(event: RuleEvent): void {
+    if (typeof event.eventSeq === 'number') {
+      this.requiredSnapshotEventSeq = Math.max(this.requiredSnapshotEventSeq, event.eventSeq);
+    }
     switch (event.type) {
       case RuleEventType.TileDrawn:
         this.audio.play(AudioCue.Draw);
@@ -751,11 +758,24 @@ export class MahjongSession {
         if (token !== this.roundToken || this.disposed) break;
         if (this.isFinished()) break;
         if (this.pending) break;
+        const plannedSnapshot = this.snapshot;
+        const plannedRoundId = plannedSnapshot?.roundId ?? null;
+        const plannedEventSeq = plannedSnapshot?.lastEventSeq ?? null;
         const step = this.planNextStep();
         if (!step) break;
         if (step.delayMs > 0) await sleep(step.delayMs);
         if (token !== this.roundToken || this.disposed) break;
         if (this.pending) break;
+        const currentSnapshot = this.snapshot;
+        const snapshotChanged =
+          (currentSnapshot?.roundId ?? null) !== plannedRoundId ||
+          (currentSnapshot?.lastEventSeq ?? null) !== plannedEventSeq;
+        const waitingForEventSeq =
+          this.mode === AppMode.Remote &&
+          (!currentSnapshot || currentSnapshot.lastEventSeq < this.requiredSnapshotEventSeq);
+        if (snapshotChanged || waitingForEventSeq) {
+          continue;
+        }
         await this.executeAction(step.input, step.source);
       }
     } finally {
@@ -849,6 +869,7 @@ export class MahjongSession {
   private planRemoteSelfStep(): PlannedStep | null {
     const snap = this.snapshot;
     if (!snap) return null;
+    if (snap.lastEventSeq < this.requiredSnapshotEventSeq) return null;
     const view = snap.view;
     if (view.winResult || view.drawResult || view.phase === RoundPhase.Finished) return null;
     const la = view.legalActions;
@@ -889,6 +910,13 @@ export class MahjongSession {
     const action = makeClientAction(input, this.snapshot);
     this.logAction(action, source);
     const result = await this.gateway.submit(action);
+    if (
+      result.ok &&
+      typeof result.eventSeq === 'number' &&
+      action.roundId === this.snapshot?.roundId
+    ) {
+      this.requiredSnapshotEventSeq = Math.max(this.requiredSnapshotEventSeq, result.eventSeq);
+    }
     if (!result.ok) {
       this.hud.showToast(result.error?.message ? `操作失败：${result.error.message}` : '操作未被规则允许', ToastTone.Error);
       this.audio.play(AudioCue.Error);
@@ -1007,6 +1035,13 @@ export class MahjongSession {
 
   private async submitHumanAction(input: HumanActionInput): Promise<void> {
     if (this.pending || this.isFinished()) return;
+    if (
+      this.mode === AppMode.Remote &&
+      this.snapshot &&
+      this.snapshot.lastEventSeq < this.requiredSnapshotEventSeq
+    ) {
+      return;
+    }
     this.pending = true;
     const wasDiscard =
       input.type === ClientActionType.Discard ||
