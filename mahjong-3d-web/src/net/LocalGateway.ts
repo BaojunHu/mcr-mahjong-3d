@@ -24,19 +24,21 @@ import type {
   RuleEvent,
 } from './protocol';
 import { HUMAN_ID, PLAYER_ORDER } from '../config';
+import { createUuid } from './randomId';
+import { AppMode, BotLevel, ClientActionType, ConnectionStatus, ErrorCode, RuleEventType, Wind } from './enums';
 import { parseTileId } from '../rules/faces';
 import { applyFanGate, RELAXED_MIN_FAN, STANDARD_MIN_FAN } from '../rules/ruleGate';
 
 export interface LocalGatewayOptions {
   seed?: number;
   viewerId?: string;
-  roundWind?: 'E' | 'S' | 'W' | 'N';
+  roundWind?: Wind;
   allowBelowMinFan?: boolean;
 }
 
 export interface NewRoundOptions {
   seed?: number;
-  roundWind?: 'E' | 'S' | 'W' | 'N';
+  roundWind?: Wind;
   allowBelowMinFan?: boolean;
 }
 
@@ -45,7 +47,7 @@ export interface NewRoundOptions {
  * 这里的输出结构（GameSnapshot / ClientAction）就是未来接入服务端时前端要上送/消费的契约。
  */
 export class LocalGateway implements GameGateway {
-  readonly mode = 'local' as const;
+  readonly mode = AppMode.Local;
 
   private state: McrRoundState;
   private snapshot: GameSnapshot | null = null;
@@ -57,7 +59,7 @@ export class LocalGateway implements GameGateway {
   private lastDiscard: { tileId: string; playerId: string } | null = null;
   private seed: number;
   private readonly viewerId: string;
-  private roundWind: 'E' | 'S' | 'W' | 'N';
+  private roundWind: Wind;
   private allowBelowMinFan: boolean;
 
   private readonly snapshotHandlers = new Set<(s: GameSnapshot) => void>();
@@ -67,7 +69,7 @@ export class LocalGateway implements GameGateway {
   constructor(options: LocalGatewayOptions = {}) {
     this.seed = options.seed ?? 20261222;
     this.viewerId = options.viewerId ?? HUMAN_ID;
-    this.roundWind = options.roundWind ?? 'E';
+    this.roundWind = options.roundWind ?? Wind.East;
     this.allowBelowMinFan = options.allowBelowMinFan ?? false;
     applyFanGate(this.allowBelowMinFan);
     this.state = this.createInitialState(this.seed);
@@ -91,7 +93,7 @@ export class LocalGateway implements GameGateway {
   }
 
   async init(): Promise<void> {
-    this.emitConnection({ status: 'connected' });
+    this.emitConnection({ status: ConnectionStatus.Connected });
     this.emitSnapshot();
   }
 
@@ -110,7 +112,7 @@ export class LocalGateway implements GameGateway {
   loadMockState(state: McrRoundState): void {
     applyFanGate(this.allowBelowMinFan);
     this.seed = state.initialSeed;
-    this.roundWind = state.roundWind;
+    this.roundWind = state.roundWind as Wind;
     this.state = state;
     this.syncDerived();
     this.emitSnapshot();
@@ -130,7 +132,7 @@ export class LocalGateway implements GameGateway {
   }
 
   close(): void {
-    this.emitConnection({ status: 'offline' });
+    this.emitConnection({ status: ConnectionStatus.Offline });
   }
 
   onSnapshot(cb: (snapshot: GameSnapshot) => void): () => void {
@@ -159,7 +161,7 @@ export class LocalGateway implements GameGateway {
       return {
         clientActionId: action.clientActionId,
         ok: false,
-        error: { code: 'stale-round', message: '操作所属牌局已过期' },
+        error: { code: ErrorCode.StaleRound, message: '操作所属牌局已过期' },
       };
     }
     let result: { ok: true; state: McrRoundState; events: readonly RuleEvent[] } | { ok: false; rejection: McrRoundRejection };
@@ -169,21 +171,21 @@ export class LocalGateway implements GameGateway {
       return {
         clientActionId: action.clientActionId,
         ok: false,
-        error: { code: 'invalid-action', message: err instanceof Error ? err.message : String(err) },
+        error: { code: ErrorCode.LocalInvalidAction, message: err instanceof Error ? err.message : String(err) },
       };
     }
     if (!result.ok) {
       return {
         clientActionId: action.clientActionId,
         ok: false,
-        error: { code: result.rejection.code, message: result.rejection.message },
+        error: { code: ErrorCode.LocalInvalidAction, message: result.rejection.message },
       };
     }
 
     this.state = result.state;
     for (const event of result.events) {
       this.lastEventSeq += 1;
-      if (event.type === 'tile-discarded') {
+      if (event.type === RuleEventType.TileDiscarded) {
         this.lastDiscard = { tileId: event.tileId, playerId: event.playerId };
       }
       this.emitEvent(event);
@@ -218,6 +220,7 @@ export class LocalGateway implements GameGateway {
       roomSettings: {
         allowBelowMinFan: this.allowBelowMinFan,
         roundWind: this.roundWind,
+        botLevel: BotLevel.Easy,
         minFan: this.allowBelowMinFan ? RELAXED_MIN_FAN : STANDARD_MIN_FAN,
       },
     };
@@ -239,7 +242,7 @@ export class LocalGateway implements GameGateway {
     for (const playerId of this.state.playerOrder) byPlayer[playerId] = [];
 
     for (const action of this.state.actionHistory) {
-      if (action.type !== 'discard') continue;
+      if (action.type !== ClientActionType.Discard) continue;
       if (melded.has(action.tileId)) continue;
       const list = byPlayer[action.playerId] ?? (byPlayer[action.playerId] = []);
       list.push(parseTileId(action.tileId));
@@ -248,29 +251,13 @@ export class LocalGateway implements GameGateway {
   }
 }
 
-/** 局域网 http 页面不是安全上下文，crypto.randomUUID 可能不可用，这里做逐级回退。 */
-function createClientActionId(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID();
-  }
-  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
-    const bytes = new Uint8Array(16);
-    crypto.getRandomValues(bytes);
-    bytes[6] = (bytes[6] & 0x0f) | 0x40;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-  }
-  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}-${Math.random().toString(36).slice(2, 10)}`;
-}
-
 export function makeClientAction(
   input: Omit<ClientAction, 'clientActionId' | 'roundId' | 'baseEventSeq'>,
   snapshot: GameSnapshot,
 ): ClientAction {
   return {
     ...input,
-    clientActionId: createClientActionId(),
+    clientActionId: createUuid(),
     roundId: snapshot.roundId,
     baseEventSeq: snapshot.lastEventSeq,
   };

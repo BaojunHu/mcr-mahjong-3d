@@ -6,22 +6,32 @@ import type {
   McrRoundPlayerEvent,
   McrRoundPlayerView,
 } from 'miaoda-game-mcr-mahjong-rules';
+import {
+  AppMode,
+  BotLevel,
+  ClientActionType,
+  ConnectionStatus,
+  ErrorCode,
+  HandOutcome,
+  RoomStatus,
+  Wind,
+  WinMethod,
+} from './enums';
+
+export {
+  AppMode,
+  BotLevel,
+  ClientActionType,
+  ConnectionStatus,
+  ErrorCode,
+  HandOutcome,
+  RoomStatus,
+  Wind,
+  WinMethod,
+};
 
 export const PROTOCOL_VERSION = 1;
 export const RULES_VERSION = 'miaoda-mcr-0.3.1';
-
-export type ClientActionType =
-  | 'draw'
-  | 'draw-replacement'
-  | 'replace-flower'
-  | 'discard-flower'
-  | 'discard'
-  | 'claim-discard'
-  | 'pass-claim'
-  | 'declare-concealed-kong'
-  | 'declare-added-kong'
-  | 'declare-self-draw'
-  | 'claim-added-kong-win';
 
 /** 前端上送口的动作结构：后续接入服务端时原样序列化即可。 */
 export interface ClientAction {
@@ -39,16 +49,38 @@ export interface ClientAction {
 export interface ActionResult {
   clientActionId: string;
   ok: boolean;
-  error?: { code: string; message: string };
+  error?: { code: ErrorCode; message: string };
   eventSeq?: number;
 }
 
 export interface RoomSettingsInfo {
   /** 是否启用“不足 8 番也可和牌”的宽松规则 */
   allowBelowMinFan: boolean;
-  roundWind: 'E' | 'S' | 'W' | 'N';
+  roundWind: Wind;
+  /** 机器人强度：简单 / 普通 / 困难 */
+  botLevel?: BotLevel;
   /** 当前房间的起胡番数阈值（标准 8，宽松 0） */
   minFan: number;
+}
+
+export interface HandRecord {
+  index: number;
+  endedAt: number;
+  outcome: HandOutcome;
+  winnerId: string | null;
+  discarderId: string | null;
+  winMethod: WinMethod | null;
+  totalFan: number;
+  deltas: Record<string, number>;
+  scoresAfter: Record<string, number>;
+}
+
+export interface ScoreboardState {
+  handNumber: number;
+  scores: Record<string, number>;
+  history: HandRecord[];
+  names: Record<string, string>;
+  bots: string[];
 }
 
 export interface PlayerViewPayload {
@@ -69,6 +101,8 @@ export interface PlayerViewPayload {
   lastDiscard?: { tileId: string; playerId: string } | null;
   /** 房间对局设置（本地模式必填，远程模式由服务端下发） */
   roomSettings?: RoomSettingsInfo;
+  /** 累计记分板与每局历史（远程模式由服务端下发） */
+  scoreboard?: ScoreboardState;
 }
 
 export type GameSnapshot = PlayerViewPayload;
@@ -76,8 +110,6 @@ export type RuleEvent = (McrRoundEvent | McrRoundPlayerEvent) & {
   eventSeq?: number;
   serverTime?: number;
 };
-
-export type RoomStatus = 'waiting' | 'playing' | 'finished';
 
 export interface RoomSummary {
   id: string;
@@ -104,6 +136,8 @@ export interface LobbyState {
   createdAt: number;
   settings: RoomSettingsInfo;
   players: LobbyPlayer[];
+  handNumber?: number;
+  scores?: Record<string, number>;
 }
 
 export interface RoomListPayload {
@@ -145,7 +179,7 @@ export interface ActionResultPayload extends ActionResult {
 }
 
 export interface RemoteErrorPayload {
-  code: string;
+  code: ErrorCode;
   message: string;
   requestType?: string;
 }
@@ -157,14 +191,14 @@ export interface SessionIdentity {
 }
 
 export type ConnectionState =
-  | { status: 'idle' }
-  | { status: 'connecting' }
-  | { status: 'connected'; rttMs?: number }
-  | { status: 'reconnecting'; attempt: number; nextDelayMs: number }
-  | { status: 'offline' };
+  | { status: ConnectionStatus.Idle }
+  | { status: ConnectionStatus.Connecting }
+  | { status: ConnectionStatus.Connected; rttMs?: number }
+  | { status: ConnectionStatus.Reconnecting; attempt: number; nextDelayMs: number }
+  | { status: ConnectionStatus.Offline };
 
 export interface GameGateway {
-  readonly mode: 'local' | 'remote';
+  readonly mode: AppMode;
   init(): Promise<void>;
   getSnapshot(): GameSnapshot | null;
   submit(action: ClientAction): Promise<ActionResult>;
@@ -192,36 +226,41 @@ export interface ServerEnvelope<T = unknown> {
 export function toMcrRoundAction(action: ClientAction): McrRoundAction {
   const playerId = action.playerId;
   switch (action.type) {
-    case 'draw':
-      return { type: 'draw', playerId };
-    case 'draw-replacement':
-      return { type: 'draw-replacement', playerId };
-    case 'replace-flower':
-      return { type: 'replace-flower', playerId };
-    case 'discard-flower':
-      return { type: 'discard-flower', playerId };
-    case 'discard':
+    case ClientActionType.Draw:
+      return { type: ClientActionType.Draw, playerId };
+    case ClientActionType.DrawReplacement:
+      return { type: ClientActionType.DrawReplacement, playerId };
+    case ClientActionType.ReplaceFlower:
+      return { type: ClientActionType.ReplaceFlower, playerId };
+    case ClientActionType.DiscardFlower:
+      return { type: ClientActionType.DiscardFlower, playerId };
+    case ClientActionType.Discard:
       if (!action.tileId) throw new Error('discard 缺少 tileId');
-      return { type: 'discard', playerId, tileId: action.tileId };
-    case 'claim-discard':
+      return { type: ClientActionType.Discard, playerId, tileId: action.tileId };
+    case ClientActionType.ClaimDiscard:
       if (!action.option) throw new Error('claim-discard 缺少 option');
-      return { type: 'claim-discard', playerId, option: action.option };
-    case 'pass-claim':
-      return { type: 'pass-claim', playerId };
-    case 'declare-concealed-kong':
+      return { type: ClientActionType.ClaimDiscard, playerId, option: action.option };
+    case ClientActionType.PassClaim:
+      return { type: ClientActionType.PassClaim, playerId };
+    case ClientActionType.DeclareConcealedKong:
       if (!action.tileIds?.length) throw new Error('declare-concealed-kong 缺少 tileIds');
-      return { type: 'declare-concealed-kong', playerId, tileIds: action.tileIds };
-    case 'declare-added-kong':
+      return { type: ClientActionType.DeclareConcealedKong, playerId, tileIds: action.tileIds };
+    case ClientActionType.DeclareAddedKong:
       if (!action.tileId || action.meldIndex === undefined) {
         throw new Error('declare-added-kong 缺少 meldIndex/tileId');
       }
-      return { type: 'declare-added-kong', playerId, meldIndex: action.meldIndex, tileId: action.tileId };
-    case 'declare-self-draw':
-      return { type: 'declare-self-draw', playerId };
-    case 'claim-added-kong-win':
+      return {
+        type: ClientActionType.DeclareAddedKong,
+        playerId,
+        meldIndex: action.meldIndex,
+        tileId: action.tileId,
+      };
+    case ClientActionType.DeclareSelfDraw:
+      return { type: ClientActionType.DeclareSelfDraw, playerId };
+    case ClientActionType.ClaimAddedKongWin:
       if (!action.option) throw new Error('claim-added-kong-win 缺少 option');
       return {
-        type: 'claim-added-kong-win',
+        type: ClientActionType.ClaimAddedKongWin,
         playerId,
         option: action.option as Extract<McrClaimOption, { kind: 'win' }>,
       };

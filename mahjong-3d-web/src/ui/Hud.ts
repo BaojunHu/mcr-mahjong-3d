@@ -1,6 +1,19 @@
 import { WIND_CHARS } from '../config';
 import { MOCK_SCENARIOS } from '../debug/mockScenarios';
-import type { GameSnapshot, LobbyState, RoomSummary } from '../net/protocol';
+import type { GameSnapshot, HandRecord, LobbyState, RoomSummary, ScoreboardState } from '../net/protocol';
+import {
+  ActionTone,
+  AppMode,
+  AppRoute,
+  BotLevel,
+  ConnectionStatus,
+  HandOutcome,
+  RoomStatus,
+  RoundPhase,
+  ToastTone,
+  Wind,
+  WinMethod,
+} from '../net/enums';
 import { faceLabel, normalizeFanName } from '../rules/faces';
 
 export interface ActionTileIcon {
@@ -13,7 +26,7 @@ export interface ActionButton {
   label: string;
   sublabel?: string;
   tiles?: ActionTileIcon[];
-  tone?: 'primary' | 'ghost' | 'success' | 'amber' | 'danger' | 'win';
+  tone?: ActionTone;
   disabled?: boolean;
   title?: string;
   onClick: () => void;
@@ -46,11 +59,12 @@ export interface PortEntry {
   json: string;
 }
 
-export type RoomWind = 'E' | 'S' | 'W' | 'N';
+export type RoomWind = Wind;
 
 export interface RoomFormSettings {
   allowBelowMinFan: boolean;
-  roundWind: RoomWind;
+  roundWind: Wind;
+  botLevel?: BotLevel;
 }
 
 export interface HudCallbacks {
@@ -67,6 +81,7 @@ export interface HudCallbacks {
   onRefreshRooms: () => void;
   onJoinRoom: (roomId: string) => void;
   onReadyRoom: () => void;
+  onStartGame: () => void;
   onLeaveRoom: () => void;
   onPlayerNameChange: (name: string) => void;
 }
@@ -83,6 +98,11 @@ function el<K extends keyof HTMLElementTagNameMap>(
 }
 
 const ROLE_BY_INDEX = ['你', '下家', '对家', '上家'];
+const BOT_LEVEL_LABELS: Record<BotLevel, string> = {
+  [BotLevel.Easy]: '简单',
+  [BotLevel.Normal]: '普通',
+  [BotLevel.Hard]: '困难',
+};
 
 export class Hud {
   private readonly root: HTMLElement;
@@ -130,11 +150,20 @@ export class Hud {
   private readonly lobbySeats: HTMLElement[] = [];
   private readonly lobbyRoomHint: HTMLElement;
   private readonly lobbyReadyBtn: HTMLButtonElement;
+  private readonly lobbyStartBtn: HTMLButtonElement;
+  private readonly scoreModal: HTMLElement;
+  private readonly scoreSubtitle: HTMLElement;
+  private readonly scoreTotals: HTMLElement;
+  private readonly scoreHistory: HTMLElement;
+  private lastSnapshot: GameSnapshot | null = null;
   private readonly mockModal: HTMLElement;
   private readonly pauseChip: HTMLButtonElement;
   private readonly roomBelowMin: HTMLInputElement;
   private readonly roomWindButtons: HTMLButtonElement[] = [];
-  private roomWind: RoomWind = 'E';
+  private readonly roomBotLevelButtons: HTMLButtonElement[] = [];
+  private roomWind: Wind = Wind.East;
+  private roomBotLevel: BotLevel = BotLevel.Easy;
+  private hasRoomCode = false;
   private toastTimer: number | null = null;
   private portOpen = window.innerWidth >= 1500;
   private readonly playerRows = new Map<string, HTMLElement>();
@@ -206,7 +235,14 @@ export class Hud {
 
     // 左侧座位面板
     const players = el('aside', 'players panel');
-    players.append(el('div', 'panel-title', '座位'));
+    const playersHead = el('div', 'panel-title players-head');
+    playersHead.append(el('span', 'players-title', '座位'));
+    const scoreBtn = el('button', 'btn ghost tiny score-toggle', '记分板');
+    scoreBtn.type = 'button';
+    scoreBtn.title = '查看累计得分与每局记录';
+    scoreBtn.addEventListener('click', () => this.openScoreboard());
+    playersHead.append(scoreBtn);
+    players.append(playersHead);
     this.playerList = el('div', 'player-list');
     players.append(this.playerList);
     this.root.append(players);
@@ -300,11 +336,11 @@ export class Hud {
       el('span', 'setting-desc', '本局圈风，影响圈风刻等番种。'),
     );
     const windGroup = el('div', 'segmented');
-    const winds: Array<[RoomWind, string]> = [
-      ['E', '东'],
-      ['S', '南'],
-      ['W', '西'],
-      ['N', '北'],
+    const winds: Array<[Wind, string]> = [
+      [Wind.East, '东'],
+      [Wind.South, '南'],
+      [Wind.West, '西'],
+      [Wind.North, '北'],
     ];
     for (const [value, label] of winds) {
       const btn = el('button', 'segmented-item', label);
@@ -319,7 +355,32 @@ export class Hud {
     }
     windRow.append(windInfo, windGroup);
 
-    settingList.append(ruleRow, windRow);
+    const botRow = el('div', 'setting-row');
+    const botInfo = el('div', 'setting-info');
+    botInfo.append(
+      el('span', 'setting-name', '机器人等级'),
+      el('span', 'setting-desc', '人数不足时用机器人补齐空位；默认最低等级。'),
+    );
+    const botGroup = el('div', 'segmented');
+    const botLevels: Array<[BotLevel, string]> = [
+      [BotLevel.Easy, '简单'],
+      [BotLevel.Normal, '普通'],
+      [BotLevel.Hard, '困难'],
+    ];
+    for (const [value, label] of botLevels) {
+      const btn = el('button', 'segmented-item', label);
+      btn.type = 'button';
+      btn.dataset.botLevel = value;
+      btn.addEventListener('click', () => {
+        this.roomBotLevel = value;
+        this.syncRoomBotLevelButtons();
+      });
+      this.roomBotLevelButtons.push(btn);
+      botGroup.append(btn);
+    }
+    botRow.append(botInfo, botGroup);
+
+    settingList.append(ruleRow, windRow, botRow);
 
     const roomActions = el('div', 'room-actions');
     const roomCancel = el('button', 'btn ghost', '取消');
@@ -334,6 +395,7 @@ export class Hud {
       const settings: RoomFormSettings = {
         allowBelowMinFan: this.roomBelowMin.checked,
         roundWind: this.roomWind,
+        botLevel: this.roomBotLevel,
       };
       this.hideRoomSettings();
       this.callbacks.onStartRoom(settings);
@@ -426,13 +488,17 @@ export class Hud {
     const waitFooter = el('div', 'lobby-wait-footer');
     this.lobbyRoomHint = el('p', 'lobby-room-hint', '');
     const waitActions = el('div', 'lobby-room-actions');
+    this.lobbyStartBtn = el('button', 'btn primary lobby-start-btn hidden', '开始对局');
+    this.lobbyStartBtn.type = 'button';
+    this.lobbyStartBtn.title = '空位由机器人补齐';
+    this.lobbyStartBtn.addEventListener('click', () => this.callbacks.onStartGame());
     this.lobbyReadyBtn = el('button', 'btn primary lobby-ready-btn', '准备');
     this.lobbyReadyBtn.type = 'button';
     this.lobbyReadyBtn.addEventListener('click', () => this.callbacks.onReadyRoom());
     const leaveBtn = el('button', 'btn ghost', '离开房间');
     leaveBtn.type = 'button';
     leaveBtn.addEventListener('click', () => this.callbacks.onLeaveRoom());
-    waitActions.append(this.lobbyReadyBtn, leaveBtn);
+    waitActions.append(this.lobbyStartBtn, this.lobbyReadyBtn, leaveBtn);
     waitFooter.append(this.lobbyRoomHint, waitActions);
     waitCard.append(table, waitFooter);
     roomView.append(waitCard);
@@ -441,6 +507,30 @@ export class Hud {
     lobbyShell.append(lobbyTop, this.lobbyListView, this.lobbyRoomView);
     this.lobbyModal.append(lobbyShell);
     this.root.append(this.lobbyModal);
+
+    // 累计记分板弹窗
+    this.scoreModal = el('div', 'modal-backdrop hidden score-modal');
+    const scoreCard = el('div', 'result-card score-card panel');
+    const scoreHead = el('div', 'score-head');
+    scoreHead.append(el('h2', 'score-title', '记分板'));
+    this.scoreSubtitle = el('p', 'score-subtitle', '');
+    scoreHead.append(this.scoreSubtitle);
+    this.scoreTotals = el('div', 'score-totals');
+    this.scoreHistory = el('div', 'score-history');
+    const scoreActions = el('div', 'room-actions score-actions');
+    const scoreClose = el('button', 'btn ghost', '关闭');
+    scoreClose.type = 'button';
+    scoreClose.addEventListener('click', () => this.hideScoreboard());
+    scoreActions.append(scoreClose);
+    scoreCard.append(
+      scoreHead,
+      this.scoreTotals,
+      el('h3', 'score-section-title', '每局记录'),
+      this.scoreHistory,
+      scoreActions,
+    );
+    this.scoreModal.append(scoreCard);
+    this.root.append(this.scoreModal);
 
     // 快捷测试（Mock 交互场景）弹窗
     this.mockModal = el('div', 'modal-backdrop hidden mock-modal');
@@ -508,10 +598,18 @@ export class Hud {
     }
   }
 
+  private syncRoomBotLevelButtons(): void {
+    for (const btn of this.roomBotLevelButtons) {
+      btn.classList.toggle('active', btn.dataset.botLevel === this.roomBotLevel);
+    }
+  }
+
   openRoomSettings(settings: RoomFormSettings): void {
     this.roomWind = settings.roundWind;
+    this.roomBotLevel = settings.botLevel ?? BotLevel.Easy;
     this.roomBelowMin.checked = settings.allowBelowMinFan;
     this.syncRoomWindButtons();
+    this.syncRoomBotLevelButtons();
     this.roomModal.classList.remove('hidden');
   }
 
@@ -523,8 +621,8 @@ export class Hud {
     return !this.roomModal.classList.contains('hidden');
   }
 
-  configureRoomModal(mode: 'local' | 'remote'): void {
-    if (mode === 'remote') {
+  configureRoomModal(mode: AppMode): void {
+    if (mode === AppMode.Remote) {
       this.roomTitle.textContent = '创建联机房间';
       this.roomSub.textContent = '配置对局设置并创建房间，其他设备可在房间列表中选择加入';
       this.roomStartBtn.textContent = '创建房间';
@@ -543,10 +641,10 @@ export class Hud {
     return this.lobbyNameInput.value.trim();
   }
 
-  setLobbyConnection(text: string, state: 'connected' | 'reconnecting' | 'offline' = 'offline'): void {
+  setLobbyConnection(text: string, state: ConnectionStatus = ConnectionStatus.Offline): void {
     this.lobbyStatus.textContent = text;
-    this.lobbyStatus.classList.toggle('connected', state === 'connected');
-    this.lobbyStatus.classList.toggle('offline', state === 'offline');
+    this.lobbyStatus.classList.toggle('connected', state === ConnectionStatus.Connected);
+    this.lobbyStatus.classList.toggle('offline', state === ConnectionStatus.Offline);
   }
 
   setLobbyRooms(rooms: RoomSummary[]): void {
@@ -565,7 +663,12 @@ export class Hud {
       const card = el('article', 'lobby-room-card');
       const head = el('div', 'lobby-room-card-head');
       head.append(el('h4', 'lobby-room-name', room.name));
-      const statusText = room.status === 'playing' ? '对局中' : room.status === 'finished' ? '已结束' : '等待中';
+      const statusText =
+        room.status === RoomStatus.Playing
+          ? '对局中'
+          : room.status === RoomStatus.Finished
+            ? '已结束'
+            : '等待中';
       head.append(el('span', `lobby-room-badge ${room.status}`, statusText));
 
       const codeRow = el('div', 'lobby-room-code-row');
@@ -583,10 +686,14 @@ export class Hud {
 
       const joinBtn = el('button', 'btn primary lobby-join-btn', '加入牌桌');
       joinBtn.type = 'button';
-      const joinable = room.status === 'waiting' && room.playerCount < room.maxPlayers;
+      const joinable = room.status === RoomStatus.Waiting && room.playerCount < room.maxPlayers;
       joinBtn.disabled = !joinable;
       joinBtn.textContent =
-        room.status === 'playing' ? '对局中' : room.playerCount >= room.maxPlayers ? '已满员' : '加入牌桌';
+        room.status === RoomStatus.Playing
+          ? '对局中'
+          : room.playerCount >= room.maxPlayers
+            ? '已满员'
+            : '加入牌桌';
       joinBtn.addEventListener('click', () => this.callbacks.onJoinRoom(room.id));
 
       card.append(head, codeRow, occupancy, joinBtn);
@@ -596,7 +703,7 @@ export class Hud {
 
   private copyRoomCode(): void {
     const code = this.lobbyRoomCode.textContent?.trim() ?? '';
-    if (!code || code === '----') return;
+    if (!this.hasRoomCode || !code) return;
     const done = (): void => this.showToast(`已复制房间号 ${code}`);
     if (navigator.clipboard?.writeText) {
       navigator.clipboard
@@ -608,9 +715,9 @@ export class Hud {
     }
   }
 
-  setRoute(route: 'lobby' | 'game'): void {
-    this.root.classList.toggle('route-lobby', route === 'lobby');
-    document.getElementById('app')?.classList.toggle('route-lobby', route === 'lobby');
+  setRoute(route: AppRoute): void {
+    this.root.classList.toggle('route-lobby', route === AppRoute.Lobby);
+    document.getElementById('app')?.classList.toggle('route-lobby', route === AppRoute.Lobby);
   }
 
   setLobbyCloseVisible(visible: boolean): void {
@@ -618,12 +725,14 @@ export class Hud {
   }
 
   openLobby(): void {
+    this.hasRoomCode = false;
     this.lobbyModal.classList.remove('hidden');
     this.lobbyListView.classList.remove('hidden');
     this.lobbyRoomView.classList.add('hidden');
   }
 
   showLobbyRoom(state: LobbyState, selfId: string | null): void {
+    this.hasRoomCode = true;
     this.lobbyModal.classList.remove('hidden');
     this.lobbyListView.classList.add('hidden');
     this.lobbyRoomView.classList.remove('hidden');
@@ -651,7 +760,16 @@ export class Hud {
     }
 
     const self = selfId ? state.players.find((player) => player.id === selfId) : undefined;
-    if (state.status === 'playing') {
+    const isHost = Boolean(self && self.id === state.hostPlayerId);
+    const botLabel = BOT_LEVEL_LABELS[state.settings.botLevel ?? BotLevel.Easy];
+    const canStart = isHost && state.status !== RoomStatus.Playing;
+    this.lobbyStartBtn.classList.toggle('hidden', !canStart);
+    if (canStart) {
+      this.lobbyStartBtn.textContent =
+        state.status === RoomStatus.Finished ? '开始下一局（补机器人）' : '开始对局（补机器人）';
+      this.lobbyStartBtn.disabled = false;
+    }
+    if (state.status === RoomStatus.Playing) {
       this.lobbyReadyBtn.disabled = true;
       this.lobbyReadyBtn.textContent = '对局中';
       this.lobbyRoomHint.textContent = '对局进行中，点击右上角「返回牌桌」查看牌局。';
@@ -663,14 +781,16 @@ export class Hud {
       this.lobbyReadyBtn.disabled = true;
       this.lobbyReadyBtn.textContent = '已准备';
       this.lobbyRoomHint.textContent =
-        state.status === 'finished' ? '等待其他玩家准备下一局…' : '等待其他玩家准备…';
+        state.status === RoomStatus.Finished
+          ? `等待开始下一局…（人数不足时由机器人 · ${botLabel} 补齐）`
+          : `等待其他玩家准备…（人数不足时由房主开始对局，机器人 · ${botLabel} 补齐）`;
     } else {
       this.lobbyReadyBtn.disabled = false;
       this.lobbyReadyBtn.textContent = '准备';
       this.lobbyRoomHint.textContent =
-        state.status === 'finished'
-          ? `本局已结束，已入座 ${state.players.length}/4，全部准备后开始下一局`
-          : `已入座 ${state.players.length}/4，全部准备后自动开局`;
+        state.status === RoomStatus.Finished
+          ? `本局已结束，已入座 ${state.players.length}/4；房主可开始下一局，空位由机器人 · ${botLabel} 补齐`
+          : `已入座 ${state.players.length}/4；4 人全部准备自动开局，人数不足时房主可点「开始对局」由机器人（${botLabel}）补齐`;
     }
   }
 
@@ -682,9 +802,82 @@ export class Hud {
     return !this.lobbyModal.classList.contains('hidden');
   }
 
+  openScoreboard(): void {
+    const snap = this.lastSnapshot;
+    if (!snap || !snap.scoreboard) {
+      this.showToast('记分板将在联机对局开始后显示', ToastTone.Info);
+      return;
+    }
+    this.renderScoreboard(snap);
+    this.scoreModal.classList.remove('hidden');
+  }
+
+  hideScoreboard(): void {
+    this.scoreModal.classList.add('hidden');
+  }
+
+  private renderScoreboard(snap: GameSnapshot): void {
+    const sb: ScoreboardState | undefined = snap.scoreboard;
+    if (!sb) return;
+    const order = ['p0', 'p1', 'p2', 'p3'];
+    const displayName = (id: string | null): string => {
+      if (!id) return '—';
+      return sb.names[id] ?? id;
+    };
+    this.scoreSubtitle.textContent = `第 ${Math.max(1, sb.handNumber)} 局 · 累计得分`;
+    this.scoreTotals.innerHTML = '';
+    for (const id of order) {
+      const score = sb.scores[id] ?? 0;
+      const item = el('div', 'score-total-item');
+      const name = `${displayName(id)}${sb.bots.includes(id) ? '（电脑）' : ''}${id === snap.viewerId ? ' · 你' : ''}`;
+      const valueClass = score > 0 ? 'plus' : score < 0 ? 'minus' : 'zero';
+      item.append(
+        el('span', 'score-total-name', name),
+        el('span', `score-total-value ${valueClass}`, score > 0 ? `+${score}` : `${score}`),
+      );
+      this.scoreTotals.append(item);
+    }
+
+    this.scoreHistory.innerHTML = '';
+    if (sb.history.length === 0) {
+      this.scoreHistory.append(el('div', 'score-empty', '还没有已结算的牌局'));
+      return;
+    }
+    for (const record of [...sb.history].reverse()) {
+      const row = el('div', 'score-hand');
+      const head = el('div', 'score-hand-head');
+      const outcome = this.describeHandRecord(record, displayName);
+      head.append(
+        el('span', 'score-hand-index', `第 ${record.index} 局`),
+        el('span', 'score-hand-result', outcome),
+      );
+      const deltas = el('div', 'score-hand-deltas');
+      for (const id of order) {
+        const delta = record.deltas[id] ?? 0;
+        const tone = delta > 0 ? 'plus' : delta < 0 ? 'minus' : 'zero';
+        const valueText = delta > 0 ? `+${delta}` : delta < 0 ? `${delta}` : '不输不赢';
+        const chip = el('span', `score-delta ${tone}`);
+        chip.append(el('strong', 'score-delta-name', displayName(id)), el('span', 'score-delta-value', valueText));
+        deltas.append(chip);
+      }
+      row.append(head, deltas);
+      this.scoreHistory.append(row);
+    }
+  }
+
+  private describeHandRecord(record: HandRecord, nameOf: (id: string | null) => string): string {
+    if (record.outcome === HandOutcome.Draw) return '流局 · 四家不输不赢';
+    const winner = nameOf(record.winnerId);
+    if (record.winMethod === WinMethod.SelfDraw) return `${winner} 自摸 · ${record.totalFan} 番`;
+    const discarder = record.discarderId ? ` · ${nameOf(record.discarderId)} 出牌` : '';
+    return `${winner} 点和${discarder} · ${record.totalFan} 番`;
+  }
+
   update(update: HudUpdate): void {
     const snap = update.snapshot;
     if (!snap) return;
+    this.lastSnapshot = snap;
+    if (!this.scoreModal.classList.contains('hidden')) this.renderScoreboard(snap);
     const view = snap.view;
     this.pillRound.textContent = `圈风 ${WIND_CHARS[view.roundWind] ?? '东'}`;
     this.pillWall.textContent = `牌墙 ${view.wallCount}`;
@@ -727,7 +920,7 @@ export class Hud {
     const order = view.playerOrder;
     const dealerIdx = Math.max(0, order.indexOf(view.dealerId));
     const viewerIdx = Math.max(0, order.indexOf(view.viewerId));
-    const winds = ['E', 'S', 'W', 'N'];
+    const winds = [Wind.East, Wind.South, Wind.West, Wind.North];
     if (this.playerRows.size === 0) {
       order.forEach((pid) => {
         const row = el('div', 'player-row');
@@ -759,17 +952,23 @@ export class Hud {
       const pieces = [`手牌 ${handCount}`, `副露 ${meldCount}`];
       if (flowerCount > 0) pieces.push(`花 ${flowerCount}`);
       meta.textContent = pieces.join(' · ');
-      const active = pid === view.activePlayerId && view.phase !== 'finished';
+      const active = pid === view.activePlayerId && view.phase !== RoundPhase.Finished;
       row.classList.toggle('active', active);
       badge.classList.toggle('viewer', isViewer);
       const scoreEl = row.querySelector('.player-score') as HTMLElement;
-      const delta = view.winResult?.settlement.deltas[pid];
-      if (typeof delta === 'number') {
-        scoreEl.textContent = delta > 0 ? `+${delta}` : `${delta}`;
-        scoreEl.className = `player-score ${delta > 0 ? 'plus' : delta < 0 ? 'minus' : ''}`;
+      const totalScore = snap.scoreboard?.scores[pid];
+      if (typeof totalScore === 'number') {
+        scoreEl.textContent = totalScore > 0 ? `+${totalScore}` : `${totalScore}`;
+        scoreEl.className = `player-score ${totalScore > 0 ? 'plus' : totalScore < 0 ? 'minus' : ''}`;
       } else {
-        scoreEl.textContent = '';
-        scoreEl.className = 'player-score';
+        const delta = view.winResult?.settlement.deltas[pid];
+        if (typeof delta === 'number') {
+          scoreEl.textContent = delta > 0 ? `+${delta}` : `${delta}`;
+          scoreEl.className = `player-score ${delta > 0 ? 'plus' : delta < 0 ? 'minus' : ''}`;
+        } else {
+          scoreEl.textContent = '';
+          scoreEl.className = 'player-score';
+        }
       }
     });
   }
@@ -785,7 +984,7 @@ export class Hud {
       return;
     }
     for (const b of buttons) {
-      const btn = el('button', `btn ${b.tone ?? 'ghost'} action-btn${b.tiles?.length ? ' has-tiles' : ''}`);
+      const btn = el('button', `btn ${b.tone ?? ActionTone.Ghost} action-btn${b.tiles?.length ? ' has-tiles' : ''}`);
       btn.type = 'button';
       if (b.title) btn.title = b.title;
       if (b.tiles?.length) {
@@ -878,9 +1077,9 @@ export class Hud {
     this.portStatus.textContent = text;
   }
 
-  showToast(message: string, tone: 'info' | 'error' = 'info'): void {
+  showToast(message: string, tone: ToastTone = ToastTone.Info): void {
     this.toast.textContent = message;
-    this.toast.classList.toggle('error', tone === 'error');
+    this.toast.classList.toggle('error', tone === ToastTone.Error);
     this.toast.classList.add('show');
     if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
     this.toastTimer = window.setTimeout(() => {
@@ -911,7 +1110,7 @@ export class Hud {
             ? '你'
             : ROLE_BY_INDEX[(order.indexOf(win.discarderId) - viewerIdx + 4) % 4];
       this.modalTitle.textContent = `${winnerRole} 和牌`;
-      const methodText = win.winMethod === 'self-draw' ? '自摸' : discarderRole ? `点和 · ${discarderRole} 出牌` : '点和';
+      const methodText = win.winMethod === WinMethod.SelfDraw ? '自摸' : discarderRole ? `点和 · ${discarderRole} 出牌` : '点和';
       const analysis = win.analysis as unknown as {
         total?: number;
         nonFlowerTotal?: number;
@@ -966,7 +1165,10 @@ export class Hud {
         const row = el('div', 'settle-item');
         const role = pid === view.viewerId ? '你' : ROLE_BY_INDEX[(order.indexOf(pid) - viewerIdx + 4) % 4];
         row.append(el('span', 'settle-name', role));
-        row.append(el('span', `settle-value ${delta > 0 ? 'plus' : delta < 0 ? 'minus' : ''}`, delta > 0 ? `+${delta}` : `${delta}`));
+        const valueText = delta > 0 ? `+${delta}` : delta < 0 ? `${delta}` : '不输不赢';
+        row.append(
+          el('span', `settle-value ${delta > 0 ? 'plus' : delta < 0 ? 'minus' : 'zero'}`, valueText),
+        );
         this.settleList.append(row);
       }
     }

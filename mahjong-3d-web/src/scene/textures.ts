@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { ALL_FACE_KEYS, FLOWER_KEYS, isFlowerFace } from '../rules/faces';
+import { FlowerFace, HonorFace, TileSpecialFace, TileSuit } from '../net/enums';
 import {
   BAMBOO_REF_H,
   BAMBOO_REF_W,
@@ -321,7 +322,11 @@ const BAMBOO_RED = '#d11228';
 const BAMBOO_BLUE = '#1f489b';
 const BAMBOO_INK = '#221815';
 
-type StickTemplate = 'large' | 'small' | 'eight';
+enum StickTemplate {
+  Large = 'large',
+  Small = 'small',
+  Eight = 'eight',
+}
 
 interface BambooStickSpec {
   x: number;
@@ -331,14 +336,14 @@ interface BambooStickSpec {
 }
 
 const STICK_PATHS: Record<StickTemplate, Path2D> = {
-  large: new Path2D(STICK_LARGE),
-  small: new Path2D(STICK_SMALL),
-  eight: new Path2D(STICK_EIGHT),
+  [StickTemplate.Large]: new Path2D(STICK_LARGE),
+  [StickTemplate.Small]: new Path2D(STICK_SMALL),
+  [StickTemplate.Eight]: new Path2D(STICK_EIGHT),
 };
 const EIGHT_LINK_PATHS = [new Path2D(EIGHT_LINK_A), new Path2D(EIGHT_LINK_B)];
 const ROOSTER_PATHS = ROOSTER_PARTS.map((part) => ({ color: part.color, path: new Path2D(part.d) }));
 
-function stick(x: number, y: number, color = BAMBOO_GREEN, kind: StickTemplate = 'large'): BambooStickSpec {
+function stick(x: number, y: number, color = BAMBOO_GREEN, kind: StickTemplate = StickTemplate.Large): BambooStickSpec {
   return { x, y, color, kind };
 }
 
@@ -389,18 +394,18 @@ const BAMBOO_LAYOUTS: Record<number, BambooStickSpec[]> = {
     stick(largeColumn(0.272), 0.805),
   ],
   7: [
-    stick(SMALL_COLS[1], SMALL_ROWS[0], BAMBOO_RED, 'small'),
+    stick(SMALL_COLS[1], SMALL_ROWS[0], BAMBOO_RED, StickTemplate.Small),
     ...SMALL_ROWS.slice(1).flatMap((y) => [
-      stick(SMALL_COLS[0], y, BAMBOO_GREEN, 'small'),
-      stick(SMALL_COLS[1], y, BAMBOO_BLUE, 'small'),
-      stick(SMALL_COLS[2], y, BAMBOO_GREEN, 'small'),
+      stick(SMALL_COLS[0], y, BAMBOO_GREEN, StickTemplate.Small),
+      stick(SMALL_COLS[1], y, BAMBOO_BLUE, StickTemplate.Small),
+      stick(SMALL_COLS[2], y, BAMBOO_GREEN, StickTemplate.Small),
     ]),
   ],
   8: [],
   9: SMALL_ROWS.flatMap((y) => [
-    stick(SMALL_COLS[0], y, BAMBOO_GREEN, 'small'),
-    stick(SMALL_COLS[1], y, BAMBOO_RED, 'small'),
-    stick(SMALL_COLS[2], y, BAMBOO_GREEN, 'small'),
+    stick(SMALL_COLS[0], y, BAMBOO_GREEN, StickTemplate.Small),
+    stick(SMALL_COLS[1], y, BAMBOO_RED, StickTemplate.Small),
+    stick(SMALL_COLS[2], y, BAMBOO_GREEN, StickTemplate.Small),
   ]),
 };
 
@@ -446,8 +451,8 @@ function drawBamboo(ctx: CanvasRenderingContext2D, num: number, w: number, h: nu
     const left = BAMBOO_CX - side - STICK_EIGHT_W / 2;
     const right = BAMBOO_CX + side - STICK_EIGHT_W / 2;
     for (const y of [0.163, 0.806]) {
-      drawBambooStick(ctx, stick(left, y, BAMBOO_GREEN, 'eight'));
-      drawBambooStick(ctx, stick(right, y, BAMBOO_GREEN, 'eight'));
+      drawBambooStick(ctx, stick(left, y, BAMBOO_GREEN, StickTemplate.Eight));
+      drawBambooStick(ctx, stick(right, y, BAMBOO_GREEN, StickTemplate.Eight));
     }
     ctx.restore();
     return;
@@ -459,7 +464,7 @@ function drawBamboo(ctx: CanvasRenderingContext2D, num: number, w: number, h: nu
 
 function drawHonor(ctx: CanvasRenderingContext2D, face: string, w: number, h: number): void {
   withSuitFrame(ctx, w, h, () => {
-    if (face === 'P') {
+    if (face === HonorFace.White) {
       for (const part of WHITE_DRAGON_2D) drawGlyphPart(ctx, part.path, part.color);
       return;
     }
@@ -469,14 +474,14 @@ function drawHonor(ctx: CanvasRenderingContext2D, face: string, w: number, h: nu
 }
 
 const FLOWER_INFO: Record<string, { glyph: string; color: string; index: number }> = {
-  spring: { glyph: '春', color: '#b85a6c', index: 1 },
-  summer: { glyph: '夏', color: '#2f8f6b', index: 2 },
-  autumn: { glyph: '秋', color: '#b5792f', index: 3 },
-  winter: { glyph: '冬', color: '#346b95', index: 4 },
-  plum: { glyph: '梅', color: '#b84658', index: 5 },
-  orchid: { glyph: '蘭', color: '#4c7f6f', index: 6 },
-  chrysanthemum: { glyph: '菊', color: '#b78a2f', index: 7 },
-  bamboo: { glyph: '竹', color: '#2f8f6b', index: 8 },
+  [FlowerFace.Spring]: { glyph: '春', color: '#b85a6c', index: 1 },
+  [FlowerFace.Summer]: { glyph: '夏', color: '#2f8f6b', index: 2 },
+  [FlowerFace.Autumn]: { glyph: '秋', color: '#b5792f', index: 3 },
+  [FlowerFace.Winter]: { glyph: '冬', color: '#346b95', index: 4 },
+  [FlowerFace.Plum]: { glyph: '梅', color: '#b84658', index: 5 },
+  [FlowerFace.Orchid]: { glyph: '蘭', color: '#4c7f6f', index: 6 },
+  [FlowerFace.Chrysanthemum]: { glyph: '菊', color: '#b78a2f', index: 7 },
+  [FlowerFace.Bamboo]: { glyph: '竹', color: '#2f8f6b', index: 8 },
 };
 
 function drawFlower(ctx: CanvasRenderingContext2D, face: string, w: number, h: number): void {
@@ -576,9 +581,11 @@ function drawBack(ctx: CanvasRenderingContext2D, w: number, h: number): void {
   }
 }
 
+const HONOR_FACE_SET = new Set<string>(Object.values(HonorFace));
+
 function drawFaceCell(ctx: CanvasRenderingContext2D, face: string, w: number, h: number): void {
   drawTileBase(ctx, w, h);
-  if (face === 'back') {
+  if (face === TileSpecialFace.Back) {
     drawBack(ctx, w, h);
     return;
   }
@@ -586,15 +593,15 @@ function drawFaceCell(ctx: CanvasRenderingContext2D, face: string, w: number, h:
     drawFlower(ctx, face, w, h);
     return;
   }
-  if (face === 'E' || face === 'S' || face === 'W' || face === 'N' || face === 'C' || face === 'F' || face === 'P') {
+  if (HONOR_FACE_SET.has(face)) {
     drawHonor(ctx, face, w, h);
     return;
   }
   const suit = face.slice(-1);
   const num = Number(face.slice(0, -1));
-  if (suit === 'm') drawWan(ctx, num, w, h);
-  else if (suit === 'p') drawPips(ctx, num, w, h);
-  else if (suit === 's') drawBamboo(ctx, num, w, h);
+  if (suit === TileSuit.Characters) drawWan(ctx, num, w, h);
+  else if (suit === TileSuit.Dots) drawPips(ctx, num, w, h);
+  else if (suit === TileSuit.Bamboo) drawBamboo(ctx, num, w, h);
 }
 
 export interface TileAtlas {

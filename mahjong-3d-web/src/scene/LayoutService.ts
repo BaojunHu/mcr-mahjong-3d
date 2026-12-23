@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import { TILE } from '../config';
+import { FlowerFace, MeldExposure, MeldKind, TileSpecialFace, TileZone } from '../net/enums';
 import type { GameSnapshot } from '../net/protocol';
 import { sortTiles } from '../rules/faces';
 import type { TileTransform } from './TileView';
 
-export type TileZone = 'hand' | 'river' | 'meld' | 'flower' | 'otherHand' | 'wall';
+export { TileZone };
 
 export interface TilePlacement extends TileTransform {
   id: string;
@@ -149,7 +150,7 @@ export function buildRenderModel(snapshot: GameSnapshot, selectedTileId: string 
           tile.id,
           tile.face,
           true,
-          'hand',
+          TileZone.Hand,
           playerId,
           yaw,
           localX,
@@ -169,9 +170,9 @@ export function buildRenderModel(snapshot: GameSnapshot, selectedTileId: string 
         placements.push(
           placement(
             `other:${playerId}:${i}`,
-            'back',
+            TileSpecialFace.Back,
             false,
-            'otherHand',
+            TileZone.OtherHand,
             playerId,
             yaw,
             startX + i * spacing,
@@ -187,17 +188,8 @@ export function buildRenderModel(snapshot: GameSnapshot, selectedTileId: string 
     // 花牌区
     if (isViewer) {
       const flowers = [...view.ownFlowers].sort((a, b) => {
-        const orderList = [
-          'spring',
-          'summer',
-          'autumn',
-          'winter',
-          'plum',
-          'orchid',
-          'chrysanthemum',
-          'bamboo',
-        ];
-        return orderList.indexOf(a.face) - orderList.indexOf(b.face);
+        const orderList = Object.values(FlowerFace);
+        return orderList.indexOf(a.face as FlowerFace) - orderList.indexOf(b.face as FlowerFace);
       });
       const y = flatFaceUpY(FLOWER_SCALE);
       flowers.forEach((flower, i) => {
@@ -206,7 +198,7 @@ export function buildRenderModel(snapshot: GameSnapshot, selectedTileId: string 
             flower.id,
             flower.face,
             true,
-            'flower',
+            TileZone.Flower,
             playerId,
             yaw,
             -3.98 + i * 0.35,
@@ -224,9 +216,9 @@ export function buildRenderModel(snapshot: GameSnapshot, selectedTileId: string 
         placements.push(
           placement(
             `otherflower:${playerId}:${i}`,
-            'back',
+            TileSpecialFace.Back,
             false,
-            'flower',
+            TileZone.Flower,
             playerId,
             yaw,
             -3.98 + i * 0.35,
@@ -252,7 +244,7 @@ export function buildRenderModel(snapshot: GameSnapshot, selectedTileId: string 
           tile.id,
           tile.face,
           true,
-          'river',
+          TileZone.River,
           playerId,
           yaw,
           localX,
@@ -270,19 +262,19 @@ export function buildRenderModel(snapshot: GameSnapshot, selectedTileId: string 
       const groups: Array<Array<{ id: string; faceKey: string; faceUp: boolean }>> = [];
       meldList.forEach((meld, mi) => {
         if ('tiles' in meld) {
-          const hide = meld.exposure === 'concealed' && !isViewer;
-          const tilesForDisplay = meld.kind === 'chow' ? sortTiles(meld.tiles) : meld.tiles;
+          const hide = meld.exposure === MeldExposure.Concealed && !isViewer;
+          const tilesForDisplay = meld.kind === MeldKind.Chow ? sortTiles(meld.tiles) : meld.tiles;
           groups.push(
             tilesForDisplay.map((tile) => ({
               id: tile.id,
-              faceKey: hide ? 'back' : tile.face,
+              faceKey: hide ? TileSpecialFace.Back : tile.face,
               faceUp: !hide,
             })),
           );
         } else {
           const specs: Array<{ id: string; faceKey: string; faceUp: boolean }> = [];
           for (let k = 0; k < meld.tileCount; k++) {
-            specs.push({ id: `ck:${playerId}:${mi}:${k}`, faceKey: 'back', faceUp: false });
+            specs.push({ id: `ck:${playerId}:${mi}:${k}`, faceKey: TileSpecialFace.Back, faceUp: false });
           }
           groups.push(specs);
         }
@@ -302,7 +294,7 @@ export function buildRenderModel(snapshot: GameSnapshot, selectedTileId: string 
               spec.id,
               spec.faceKey,
               spec.faceUp,
-              'meld',
+              TileZone.Meld,
               playerId,
               yaw,
               localX,
@@ -335,9 +327,9 @@ export function buildRenderModel(snapshot: GameSnapshot, selectedTileId: string 
     placements.push(
       placement(
         `wall:${s}`,
-        'back',
+        TileSpecialFace.Back,
         false,
-        'wall',
+        TileZone.Wall,
         'wall',
         yaw,
         localX,

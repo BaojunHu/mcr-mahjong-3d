@@ -11,10 +11,12 @@ import type {
 } from 'miaoda-game-mcr-mahjong-rules';
 import type { Clock } from '../ports/clock.js';
 import { applyFanGate } from './fanGate.js';
+import { ClientActionType, ErrorCode, RejectionCode } from './enums.js';
 import { RULES_VERSION, toMcrRoundAction } from './protocol.js';
 import type { ClientAction, PlayerViewPayload, ProjectedRuleEvent } from './protocol.js';
 import { SEAT_IDS } from './types.js';
-import type { RoomSettings } from './types.js';
+import type { McrRoundPlayerView } from 'miaoda-game-mcr-mahjong-rules';
+import type { RoomSettings, ScoreboardState } from './types.js';
 
 export interface ViewMeta {
   roomId: string;
@@ -22,6 +24,7 @@ export interface ViewMeta {
   eventSeq: number;
   initialWallCount: number;
   lastDiscard: { tileId: string; playerId: string } | null;
+  scoreboard: ScoreboardState;
 }
 
 export interface ApplyActionSuccess {
@@ -32,7 +35,7 @@ export interface ApplyActionSuccess {
 
 export interface ApplyActionFailure {
   ok: false;
-  code: 'NOT_YOUR_TURN' | 'INVALID_ACTION';
+  code: ErrorCode;
   message: string;
 }
 
@@ -59,12 +62,15 @@ export class GameController {
     } catch (err) {
       return {
         ok: false,
-        code: 'INVALID_ACTION',
+        code: ErrorCode.InvalidAction,
         message: err instanceof Error ? err.message : String(err),
       };
     }
     if (!result.ok) {
-      const code = result.rejection.code === 'not-active-player' ? 'NOT_YOUR_TURN' : 'INVALID_ACTION';
+      const code =
+        result.rejection.code === RejectionCode.NotActivePlayer
+          ? ErrorCode.NotYourTurn
+          : ErrorCode.InvalidAction;
       return { ok: false, code, message: result.rejection.message };
     }
     return { ok: true, state: result.state, events: result.events };
@@ -78,6 +84,12 @@ export class GameController {
       eventSeq,
       serverTime: this.clock.now(),
     };
+  }
+
+  /** 供服务端机器人读取某个座位的合法动作安全视图。 */
+  playerView(state: McrRoundState, viewerId: string, settings: RoomSettings): McrRoundPlayerView {
+    applyFanGate(settings.allowBelowMinFan);
+    return createMcrRoundPlayerView(state, viewerId);
   }
 
   buildView(
@@ -105,8 +117,10 @@ export class GameController {
       roomSettings: {
         allowBelowMinFan: settings.allowBelowMinFan,
         roundWind: settings.roundWind,
+        botLevel: settings.botLevel,
         minFan: settings.allowBelowMinFan ? 0 : 8,
       },
+      scoreboard: meta.scoreboard,
     };
   }
 }
@@ -126,7 +140,7 @@ export function deriveDiscards(state: McrRoundState): Record<string, McrPhysical
   const byPlayer: Record<string, McrPhysicalTile[]> = {};
   for (const playerId of state.playerOrder) byPlayer[playerId] = [];
   for (const action of state.actionHistory) {
-    if (action.type !== 'discard') continue;
+    if (action.type !== ClientActionType.Discard) continue;
     if (melded.has(action.tileId)) continue;
     const list = byPlayer[action.playerId] ?? (byPlayer[action.playerId] = []);
     list.push(parseTileIdSafe(action.tileId));

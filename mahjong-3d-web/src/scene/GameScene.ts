@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { COLORS, TABLE, WIND_CHARS } from '../config';
+import { RoundPhase, TileZone, Wind } from '../net/enums';
 import type { GameSnapshot } from '../net/protocol';
 import {
   buildRenderModel,
@@ -492,7 +493,7 @@ export class GameScene {
         this.views.set(p.id, view);
         this.tilesGroup.add(view.root);
         const origin = this.originFor(p);
-        if (animate && p.zone !== 'wall') {
+        if (animate && p.zone !== TileZone.Wall) {
           view.root.position.copy(origin);
           view.root.quaternion.copy(p.quaternion);
           view.root.scale.setScalar(p.scale * 0.74);
@@ -500,7 +501,7 @@ export class GameScene {
           view.animateTo(target, {
             duration: 0.36,
             arc: THREE.MathUtils.clamp(dist * 0.13, 0.18, 0.58),
-            delay: p.zone === 'river' ? 0.02 : 0,
+            delay: p.zone === TileZone.River ? 0.02 : 0,
           });
         } else {
           view.snap(target);
@@ -517,7 +518,7 @@ export class GameScene {
           if (animate) {
             const dist = view.root.position.distanceTo(target.position);
             view.animateTo(target, {
-              duration: p.zone === 'hand' ? 0.26 : 0.34,
+              duration: p.zone === TileZone.Hand ? 0.26 : 0.34,
               arc: THREE.MathUtils.clamp(dist * 0.1, 0.08, 0.4),
             });
           } else {
@@ -567,13 +568,13 @@ export class GameScene {
   }
 
   private originFor(p: TilePlacement): THREE.Vector3 {
-    if (p.zone === 'hand') return wallDrawOrigin();
-    if (p.zone === 'otherHand') return wallDrawOrigin();
-    if (p.zone === 'flower') return wallDrawOrigin();
-    if (p.zone === 'river' && this.snapshot) {
+    if (p.zone === TileZone.Hand) return wallDrawOrigin();
+    if (p.zone === TileZone.OtherHand) return wallDrawOrigin();
+    if (p.zone === TileZone.Flower) return wallDrawOrigin();
+    if (p.zone === TileZone.River && this.snapshot) {
       return seatHandOrigin(this.snapshot, p.ownerId);
     }
-    if (p.zone === 'meld' && this.snapshot) {
+    if (p.zone === TileZone.Meld && this.snapshot) {
       return seatHandOrigin(this.snapshot, p.ownerId);
     }
     return p.position.clone();
@@ -597,7 +598,7 @@ export class GameScene {
     const dealerIdx = Math.max(0, order.indexOf(view.dealerId));
     const viewerIdx = Math.max(0, order.indexOf(view.viewerId));
     const roleByRel = ['你', '下家', '对家', '上家'];
-    const winds = ['E', 'S', 'W', 'N'];
+    const winds = [Wind.East, Wind.South, Wind.West, Wind.North];
     for (let i = 0; i < 4; i++) {
       const pid = order[i];
       const mesh = this.plaques[i];
@@ -624,7 +625,7 @@ export class GameScene {
       const wz = Math.cos(yaw) * localZ;
       mesh.position.set(wx, 0.03, wz);
       mesh.quaternion.copy(makeQuat(yaw, -Math.PI / 2));
-      const active = pid === view.activePlayerId && view.phase !== 'finished';
+      const active = pid === view.activePlayerId && view.phase !== RoundPhase.Finished;
       mesh.scale.setScalar(active ? 1.04 : 0.95);
       const mat = mesh.material as THREE.MeshBasicMaterial;
       mat.color.set(active ? '#ffffff' : '#d2c1ab');

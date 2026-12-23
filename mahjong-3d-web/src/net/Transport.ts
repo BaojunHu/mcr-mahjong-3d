@@ -1,3 +1,5 @@
+import { TransportState } from './enums';
+
 export interface Transport {
   connect(url: string): Promise<void>;
   close(code?: number, reason?: string): void;
@@ -6,7 +8,7 @@ export interface Transport {
   onMessage(cb: (raw: string) => void): () => void;
   onClose(cb: (info: { code: number; reason: string; wasClean: boolean }) => void): () => void;
   onError(cb: (err: unknown) => void): () => void;
-  readonly state: 'closed' | 'connecting' | 'open' | 'closing';
+  readonly state: TransportState;
 }
 
 /**
@@ -14,7 +16,7 @@ export interface Transport {
  * 不需要任何服务端实现。外部可通过 receive() 注入服务端回包来驱动 RemoteGateway。
  */
 export class PortTransport implements Transport {
-  state: 'closed' | 'connecting' | 'open' | 'closing' = 'open';
+  state: TransportState = TransportState.Open;
 
   private readonly openHandlers = new Set<() => void>();
   private readonly messageHandlers = new Set<(raw: string) => void>();
@@ -23,12 +25,12 @@ export class PortTransport implements Transport {
   private readonly sentHandlers = new Set<(raw: string) => void>();
 
   async connect(_url: string): Promise<void> {
-    this.state = 'open';
+    this.state = TransportState.Open;
     this.openHandlers.forEach((cb) => cb());
   }
 
   close(code = 1000, reason = ''): void {
-    this.state = 'closed';
+    this.state = TransportState.Closed;
     this.closeHandlers.forEach((cb) => cb({ code, reason, wasClean: true }));
   }
 
@@ -72,7 +74,7 @@ export class PortTransport implements Transport {
 
 /** 真实 WebSocket 传输。 */
 export class WebSocketTransport implements Transport {
-  state: 'closed' | 'connecting' | 'open' | 'closing' = 'closed';
+  state: TransportState = TransportState.Closed;
 
   private socket: WebSocket | null = null;
   private readonly openHandlers = new Set<() => void>();
@@ -82,14 +84,14 @@ export class WebSocketTransport implements Transport {
 
   connect(url: string): Promise<void> {
     this.disposeSocket();
-    this.state = 'connecting';
+    this.state = TransportState.Connecting;
     return new Promise((resolve, reject) => {
       let settled = false;
       const socket = new WebSocket(url);
       this.socket = socket;
       socket.onopen = () => {
         if (this.socket !== socket) return;
-        this.state = 'open';
+        this.state = TransportState.Open;
         this.openHandlers.forEach((cb) => cb());
         if (!settled) {
           settled = true;
@@ -111,7 +113,7 @@ export class WebSocketTransport implements Transport {
       socket.onclose = (ev) => {
         if (this.socket !== socket) return;
         this.socket = null;
-        this.state = 'closed';
+        this.state = TransportState.Closed;
         this.closeHandlers.forEach((cb) => cb({ code: ev.code, reason: ev.reason, wasClean: ev.wasClean }));
         if (!settled) {
           settled = true;
@@ -123,11 +125,11 @@ export class WebSocketTransport implements Transport {
 
   close(code = 1000, reason = ''): void {
     this.disposeSocket(code, reason);
-    this.state = 'closed';
+    this.state = TransportState.Closed;
   }
 
   send(raw: string): void {
-    if (this.socket && this.state === 'open') this.socket.send(raw);
+    if (this.socket && this.state === TransportState.Open) this.socket.send(raw);
   }
 
   onOpen(cb: () => void): () => void {

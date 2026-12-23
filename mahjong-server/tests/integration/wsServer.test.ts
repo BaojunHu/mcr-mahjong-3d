@@ -9,8 +9,8 @@ import {
   type RoomCreatedPayload,
   type RoomJoinedPayload,
   type ServerEnvelope,
-  type ServerMessageType,
 } from '../../src/core/protocol.js';
+import { ServerMode } from '../../src/core/enums.js';
 import { silentLogger } from '../../src/ports/logger.js';
 import { createMahjongServer, type MahjongServer } from '../../src/runtime/createMahjongServer.js';
 
@@ -47,7 +47,7 @@ class WsTestClient {
     this.ws.send(JSON.stringify({ v: PROTOCOL_VERSION, type, seq: this.seq, payload }));
   }
 
-  waitFor<K extends ServerMessageType>(
+  waitFor<K extends string>(
     type: K,
     predicate?: (envelope: ServerEnvelope) => boolean,
     timeoutMs = 4000,
@@ -111,7 +111,7 @@ describe('WebSocket 集成', () => {
 
   it('真实 ws：4 人建房、加入、准备、开局并完成一次出牌', async () => {
     server = createMahjongServer({
-      mode: 'remote',
+      mode: ServerMode.Remote,
       host: '127.0.0.1',
       port: 0,
       snapshotStore: new MemorySnapshotStore(),

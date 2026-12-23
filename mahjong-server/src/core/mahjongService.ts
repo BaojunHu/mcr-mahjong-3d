@@ -3,6 +3,7 @@ import type { Connection, ConnectionHandler } from '../ports/connection.js';
 import type { Logger } from '../ports/logger.js';
 import type { SnapshotStore } from '../ports/snapshotStore.js';
 import { ServiceError, toErrorPayload } from './errors.js';
+import { ClientMessageType, ErrorCode, ServerMessageType } from './enums.js';
 import { GameController } from './gameController.js';
 import {
   PROTOCOL_VERSION,
@@ -11,7 +12,6 @@ import {
   type ErrorMessagePayload,
   type RoomJoinedPayload,
   type ServerEnvelope,
-  type ServerMessageType,
 } from './protocol.js';
 import { RoomManager, type OutboundMessage } from './roomManager.js';
 import type { LobbyState, PlayerRecord, RoomSummary, SeatPlayerId } from './types.js';
@@ -30,6 +30,7 @@ interface Session {
 
 interface ConnectionRecord {
   conn: Connection;
+  userId: string | null;
   session: Session | null;
 }
 
@@ -76,12 +77,12 @@ export class MahjongService implements ConnectionHandler {
   // ---------- ConnectionHandler ----------
 
   onConnection(conn: Connection): void {
-    const record: ConnectionRecord = { conn, session: null };
+    const record: ConnectionRecord = { conn, userId: null, session: null };
     this.connections.set(conn.id, record);
     conn.onMessage((raw) => this.handleRawMessage(conn.id, raw));
     conn.onClose(() => this.handleDisconnect(conn.id));
     this.sendOutbound(record, {
-      type: 'room_list',
+      type: ServerMessageType.RoomList,
       payload: { rooms: this.roomManager.listRooms() },
     });
   }
@@ -128,85 +129,94 @@ export class MahjongService implements ConnectionHandler {
 
   private dispatch(record: ConnectionRecord, message: ClientMessage): void {
     switch (message.type) {
-      case 'create_room': {
+      case ClientMessageType.Identify: {
+        const userId = message.payload.userId;
+        if (record.userId && record.userId !== userId) {
+          throw new ServiceError(ErrorCode.InvalidAction, '身份标识不一致');
+        }
+        record.userId = userId;
+        const found = this.roomManager.findSeatByUserId(userId);
+        if (found) {
+          const res = this.roomManager.reconnect(found.roomId, found.player.id, found.player.token);
+          this.resumeSeat(record, found.roomId, res);
+        }
+        return;
+      }
+      case ClientMessageType.CreateRoom: {
         this.assertNoSession(record);
-        const res = this.roomManager.createRoom(message.payload);
+        const userId = message.payload.userId ?? record.userId ?? undefined;
+        if (userId) record.userId = userId;
+        const res = this.roomManager.createRoom({
+          ...message.payload,
+          userId,
+        });
         this.bind(record, res.roomId, res.playerId);
-        this.sendOutbound(record, { type: 'room_created', payload: res });
+        this.sendOutbound(record, { type: ServerMessageType.RoomCreated, payload: res });
         this.sendOutbound(record, {
-          type: 'room_state',
+          type: ServerMessageType.RoomState,
           payload: { roomId: res.roomId, state: res.state },
         });
         return;
       }
-      case 'join_room': {
+      case ClientMessageType.JoinRoom: {
         this.assertNoSession(record);
-        const res = this.roomManager.joinRoom(message.payload.roomId, message.payload.playerName);
+        const userId = message.payload.userId ?? record.userId ?? undefined;
+        if (userId) record.userId = userId;
+        const res = this.roomManager.joinRoom(
+          message.payload.roomId,
+          message.payload.playerName,
+          userId,
+        );
         this.bind(record, message.payload.roomId, res.player.id);
         this.sendOutbound(record, {
-          type: 'room_joined',
+          type: ServerMessageType.RoomJoined,
           payload: this.buildJoinedPayload(message.payload.roomId, res.player, res.state, res.room),
         });
         this.sendOutbound(record, {
-          type: 'room_state',
+          type: ServerMessageType.RoomState,
           payload: { roomId: message.payload.roomId, state: res.state },
         });
         return;
       }
-      case 'reconnect': {
+      case ClientMessageType.Reconnect: {
         const res = this.roomManager.reconnect(
           message.payload.roomId,
           message.payload.playerId,
           message.payload.token,
         );
-        const targetKey = this.playerKey(message.payload.roomId, res.player.id);
-        const oldConnId = this.playerConnections.get(targetKey);
-        if (oldConnId && oldConnId !== record.conn.id) {
-          const old = this.connections.get(oldConnId);
-          if (old) {
-            old.session = null;
-            old.conn.close(4001, 'session replaced');
-          }
-        }
-        if (record.session) {
-          if (
-            record.session.roomId !== message.payload.roomId ||
-            record.session.playerId !== res.player.id
-          ) {
-            throw new ServiceError('ALREADY_IN_ROOM', '当前连接已绑定其他房间身份');
-          }
-        } else {
-          this.bind(record, message.payload.roomId, res.player.id);
-        }
-        this.sendOutbound(record, {
-          type: 'room_joined',
-          payload: this.buildJoinedPayload(message.payload.roomId, res.player, res.state, res.room),
-        });
-        this.roomManager.pushState(message.payload.roomId, res.player.id);
+        this.resumeSeat(record, message.payload.roomId, res);
         return;
       }
-      case 'leave_room': {
+      case ClientMessageType.LeaveRoom: {
         const session = this.requireSession(record);
         if (session.roomId !== message.payload.roomId) {
-          throw new ServiceError('NOT_IN_ROOM', '你不在该房间中');
+          throw new ServiceError(ErrorCode.NotInRoom, '你不在该房间中');
         }
         this.roomManager.leaveRoom(session.roomId, session.playerId);
         this.unbind(record);
-        this.sendOutbound(record, { type: 'room_left', payload: { roomId: message.payload.roomId } });
+        this.sendOutbound(record, { type: ServerMessageType.RoomLeft, payload: { roomId: message.payload.roomId } });
         return;
       }
-      case 'ready': {
+      case ClientMessageType.Ready: {
         const session = this.requireSession(record);
         if (session.roomId !== message.payload.roomId) {
-          throw new ServiceError('NOT_IN_ROOM', '你不在该房间中');
+          throw new ServiceError(ErrorCode.NotInRoom, '你不在该房间中');
         }
         this.roomManager.setReady(session.roomId, session.playerId, message.payload.ready ?? true);
         return;
       }
-      case 'action': {
+      case ClientMessageType.StartGame: {
         const session = this.requireSession(record);
         if (session.roomId !== message.payload.roomId) {
-          throw new ServiceError('NOT_IN_ROOM', '你不在该房间中');
+          throw new ServiceError(ErrorCode.NotInRoom, '你不在该房间中');
+        }
+        this.roomManager.startGameByHost(session.roomId, session.playerId);
+        return;
+      }
+      case ClientMessageType.Action: {
+        const session = this.requireSession(record);
+        if (session.roomId !== message.payload.roomId) {
+          throw new ServiceError(ErrorCode.NotInRoom, '你不在该房间中');
         }
         let acceptedSent = false;
         const result = this.roomManager.submitAction(
@@ -215,33 +225,33 @@ export class MahjongService implements ConnectionHandler {
           message.payload.action,
           (accepted) => {
             acceptedSent = true;
-            this.sendOutbound(record, { type: 'action_result', payload: accepted });
+            this.sendOutbound(record, { type: ServerMessageType.ActionResult, payload: accepted });
           },
         );
         if (!acceptedSent) {
-          this.sendOutbound(record, { type: 'action_result', payload: result });
+          this.sendOutbound(record, { type: ServerMessageType.ActionResult, payload: result });
         }
         return;
       }
-      case 'list_rooms':
-      case 'discover': {
+      case ClientMessageType.ListRooms:
+      case ClientMessageType.Discover: {
         this.sendOutbound(record, {
-          type: 'room_list',
+          type: ServerMessageType.RoomList,
           payload: { rooms: this.roomManager.listRooms() },
         });
         return;
       }
-      case 'resync': {
+      case ClientMessageType.Resync: {
         const session = this.requireSession(record);
         if (session.roomId !== message.payload.roomId) {
-          throw new ServiceError('NOT_IN_ROOM', '你不在该房间中');
+          throw new ServiceError(ErrorCode.NotInRoom, '你不在该房间中');
         }
         this.roomManager.resync(session.roomId, session.playerId);
         return;
       }
       default: {
         const exhaustive: never = message;
-        throw new ServiceError('BAD_MESSAGE', `未知消息类型：${String(exhaustive)}`);
+        throw new ServiceError(ErrorCode.BadMessage, `未知消息类型：${String(exhaustive)}`);
       }
     }
   }
@@ -259,6 +269,34 @@ export class MahjongService implements ConnectionHandler {
   }
 
   // ---------- 会话绑定 ----------
+
+  private resumeSeat(
+    record: ConnectionRecord,
+    roomId: string,
+    res: { player: PlayerRecord; state: LobbyState; room: RoomSummary },
+  ): void {
+    const targetKey = this.playerKey(roomId, res.player.id);
+    const oldConnId = this.playerConnections.get(targetKey);
+    if (oldConnId && oldConnId !== record.conn.id) {
+      const old = this.connections.get(oldConnId);
+      if (old) {
+        old.session = null;
+        old.conn.close(4001, 'session replaced');
+      }
+    }
+    if (record.session) {
+      if (record.session.roomId !== roomId || record.session.playerId !== res.player.id) {
+        throw new ServiceError(ErrorCode.AlreadyInRoom, '当前连接已绑定其他房间身份');
+      }
+    } else {
+      this.bind(record, roomId, res.player.id);
+    }
+    this.sendOutbound(record, {
+      type: ServerMessageType.RoomJoined,
+      payload: this.buildJoinedPayload(roomId, res.player, res.state, res.room),
+    });
+    this.roomManager.pushState(roomId, res.player.id);
+  }
 
   private bind(record: ConnectionRecord, roomId: string, playerId: SeatPlayerId): void {
     record.session = { roomId, playerId };
@@ -280,11 +318,11 @@ export class MahjongService implements ConnectionHandler {
   }
 
   private assertNoSession(record: ConnectionRecord): void {
-    if (record.session) throw new ServiceError('ALREADY_IN_ROOM', '你已经在房间中，请先离开');
+    if (record.session) throw new ServiceError(ErrorCode.AlreadyInRoom, '你已经在房间中，请先离开');
   }
 
   private requireSession(record: ConnectionRecord): Session {
-    if (!record.session) throw new ServiceError('NOT_IN_ROOM', '你还没有加入任何房间');
+    if (!record.session) throw new ServiceError(ErrorCode.NotInRoom, '你还没有加入任何房间');
     return record.session;
   }
 
@@ -302,7 +340,7 @@ export class MahjongService implements ConnectionHandler {
   }
 
   private sendError(record: ConnectionRecord, payload: ErrorMessagePayload): void {
-    this.sendOutbound(record, { type: 'error', payload });
+    this.sendOutbound(record, { type: ServerMessageType.Error, payload });
   }
 
   private sendToPlayer<K extends ServerMessageType>(
@@ -320,7 +358,7 @@ export class MahjongService implements ConnectionHandler {
   private broadcastRoomList(): void {
     const rooms = this.roomManager.listRooms();
     for (const record of this.connections.values()) {
-      this.sendOutbound(record, { type: 'room_list', payload: { rooms } });
+      this.sendOutbound(record, { type: ServerMessageType.RoomList, payload: { rooms } });
     }
   }
 

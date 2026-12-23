@@ -1,4 +1,4 @@
-import type { ClientEnvelope, ServerEnvelope, ServerMessageType } from '../../core/protocol.js';
+import type { ClientEnvelope, ServerEnvelope } from '../../core/protocol.js';
 import type { Connection, ConnectionHandler } from '../../ports/connection.js';
 
 let connectionCounter = 0;
@@ -55,11 +55,11 @@ export class MemoryConnection implements Connection {
     this.sendRaw(JSON.stringify(envelope));
   }
 
-  messagesOfType<K extends ServerMessageType>(type: K): ServerEnvelope[] {
+  messagesOfType(type: string): ServerEnvelope[] {
     return this.sent.filter((envelope) => envelope.type === type);
   }
 
-  lastOfType<K extends ServerMessageType>(type: K): ServerEnvelope | undefined {
+  lastOfType(type: string): ServerEnvelope | undefined {
     const all = this.messagesOfType(type);
     return all[all.length - 1];
   }

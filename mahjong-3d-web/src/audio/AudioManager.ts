@@ -1,4 +1,6 @@
-export type SoundName = 'select' | 'draw' | 'discard' | 'meld' | 'win' | 'pass' | 'error' | 'deal';
+import { AudioContextState, AudioCue, AudioFilterType, AudioWave } from '../net/enums';
+
+export type SoundName = AudioCue;
 
 /** 轻量 WebAudio 音效：不加载任何外部音频文件，首次交互解锁。 */
 export class AudioManager {
@@ -8,7 +10,7 @@ export class AudioManager {
 
   unlock(): void {
     if (this.ctx) {
-      if (this.ctx.state === 'suspended') void this.ctx.resume();
+      if (this.ctx.state === AudioContextState.Suspended) void this.ctx.resume();
       return;
     }
     const Ctor = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -35,7 +37,7 @@ export class AudioManager {
     return this.muted;
   }
 
-  private tone(freq: number, dur: number, type: OscillatorType, gainValue: number, delay = 0, glideTo?: number): void {
+  private tone(freq: number, dur: number, type: AudioWave, gainValue: number, delay = 0, glideTo?: number): void {
     if (!this.ctx || !this.master || this.muted) return;
     const t0 = this.ctx.currentTime + delay;
     const osc = this.ctx.createOscillator();
@@ -63,7 +65,7 @@ export class AudioManager {
     const src = this.ctx.createBufferSource();
     src.buffer = buffer;
     const filter = this.ctx.createBiquadFilter();
-    filter.type = 'bandpass';
+    filter.type = AudioFilterType.Bandpass;
     filter.frequency.value = filterFreq;
     filter.Q.value = q;
     const gain = this.ctx.createGain();
@@ -76,36 +78,38 @@ export class AudioManager {
     src.stop(t0 + dur + 0.02);
   }
 
-  play(name: SoundName): void {
+  play(name: AudioCue): void {
     if (!this.ctx) return;
     switch (name) {
-      case 'select':
-        this.tone(660, 0.07, 'sine', 0.07);
+      case AudioCue.Select:
+        this.tone(660, 0.07, AudioWave.Sine, 0.07);
         break;
-      case 'draw':
+      case AudioCue.Draw:
         this.noise(0.13, 1800, 0.09);
-        this.tone(420, 0.08, 'sine', 0.035, 0.01, 520);
+        this.tone(420, 0.08, AudioWave.Sine, 0.035, 0.01, 520);
         break;
-      case 'discard':
+      case AudioCue.Discard:
         this.noise(0.09, 1400, 0.18, 0, 1.2);
-        this.tone(180, 0.1, 'triangle', 0.12, 0, 120);
+        this.tone(180, 0.1, AudioWave.Triangle, 0.12, 0, 120);
         break;
-      case 'meld':
+      case AudioCue.Meld:
         this.noise(0.11, 1000, 0.16);
-        this.tone(220, 0.12, 'triangle', 0.1, 0.01, 140);
-        this.tone(330, 0.1, 'sine', 0.05, 0.05);
+        this.tone(220, 0.12, AudioWave.Triangle, 0.1, 0.01, 140);
+        this.tone(330, 0.1, AudioWave.Sine, 0.05, 0.05);
         break;
-      case 'win':
-        [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => this.tone(f, 0.35, 'sine', 0.08, i * 0.09));
-        this.tone(523.25, 0.6, 'triangle', 0.035, 0.36);
+      case AudioCue.Win:
+        [523.25, 659.25, 783.99, 1046.5].forEach((f, i) =>
+          this.tone(f, 0.35, AudioWave.Sine, 0.08, i * 0.09),
+        );
+        this.tone(523.25, 0.6, AudioWave.Triangle, 0.035, 0.36);
         break;
-      case 'pass':
-        this.tone(300, 0.06, 'sine', 0.03);
+      case AudioCue.Pass:
+        this.tone(300, 0.06, AudioWave.Sine, 0.03);
         break;
-      case 'error':
-        this.tone(170, 0.16, 'sawtooth', 0.05, 0, 120);
+      case AudioCue.Error:
+        this.tone(170, 0.16, AudioWave.Sawtooth, 0.05, 0, 120);
         break;
-      case 'deal':
+      case AudioCue.Deal:
         this.noise(0.08, 1600, 0.06);
         break;
     }

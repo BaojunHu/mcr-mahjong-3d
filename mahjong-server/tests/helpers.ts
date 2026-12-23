@@ -7,12 +7,12 @@ import { PROTOCOL_VERSION } from '../src/core/protocol.js';
 import type {
   ActionResultPayload,
   ClientAction,
+  ClientActionType,
   ClientEnvelope,
   PlayerViewPayload,
   RoomCreatedPayload,
   RoomJoinedPayload,
   ServerMessagePayloads,
-  ServerMessageType,
 } from '../src/core/protocol.js';
 import type { RoomSummary } from '../src/core/types.js';
 import { silentLogger } from '../src/ports/logger.js';
@@ -25,20 +25,22 @@ export function send(conn: MemoryConnection, type: string, payload: unknown): vo
   conn.sendEnvelope(envelope);
 }
 
-export function payloadOf<K extends ServerMessageType>(
+export function payloadOf<K extends keyof ServerMessagePayloads>(
   conn: MemoryConnection,
   type: K,
 ): ServerMessagePayloads[K] {
-  const envelope = conn.lastOfType(type);
-  if (!envelope) throw new Error(`connection ${conn.id} has no ${type} message`);
+  const envelope = conn.lastOfType(type as string);
+  if (!envelope) throw new Error(`connection ${conn.id} has no ${String(type)} message`);
   return envelope.payload as ServerMessagePayloads[K];
 }
 
-export function allPayloadsOf<K extends ServerMessageType>(
+export function allPayloadsOf<K extends keyof ServerMessagePayloads>(
   conn: MemoryConnection,
   type: K,
 ): ServerMessagePayloads[K][] {
-  return conn.messagesOfType(type).map((envelope) => envelope.payload as ServerMessagePayloads[K]);
+  return conn
+    .messagesOfType(type as string)
+    .map((envelope) => envelope.payload as ServerMessagePayloads[K]);
 }
 
 export interface TestContext {
@@ -129,7 +131,8 @@ export function currentView(conn: MemoryConnection): PlayerViewPayload {
 
 export function makeAction(
   view: PlayerViewPayload,
-  input: Omit<ClientAction, 'clientActionId' | 'roundId' | 'playerId' | 'baseEventSeq'> & {
+  input: Omit<ClientAction, 'clientActionId' | 'roundId' | 'playerId' | 'baseEventSeq' | 'type'> & {
+    type: ClientActionType | `${ClientActionType}` | string;
     clientActionId?: string;
     roundId?: string;
     playerId?: string;
@@ -141,7 +144,7 @@ export function makeAction(
     roundId: input.roundId ?? view.roundId,
     playerId: input.playerId ?? view.viewerId,
     baseEventSeq: input.baseEventSeq ?? view.lastEventSeq,
-    type: input.type,
+    type: input.type as ClientActionType,
     tileId: input.tileId,
     tileIds: input.tileIds,
     meldIndex: input.meldIndex,

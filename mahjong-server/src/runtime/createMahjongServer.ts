@@ -2,6 +2,7 @@ import { FileSnapshotStore } from '../adapters/fsSnapshotStore.js';
 import { UdpDiscovery } from '../adapters/udpDiscovery.js';
 import { WsServer } from '../adapters/wsServer.js';
 import { MahjongService } from '../core/mahjongService.js';
+import { ServerMode } from '../core/enums.js';
 import { createSystemClock } from '../ports/clock.js';
 import type { Clock } from '../ports/clock.js';
 import type { Discovery } from '../ports/discovery.js';
@@ -10,7 +11,7 @@ import type { Logger } from '../ports/logger.js';
 import type { SnapshotStore } from '../ports/snapshotStore.js';
 
 export interface MahjongServerConfig {
-  mode: 'lan' | 'remote';
+  mode: ServerMode;
   host: string;
   port: number;
   snapshotDir?: string;
@@ -72,7 +73,7 @@ export function createMahjongServer(config: MahjongServerConfig): MahjongServer 
         throw err;
       }
       started = true;
-      if (config.mode === 'lan') {
+      if (config.mode === ServerMode.Lan) {
         discovery =
           config.discovery ??
           new UdpDiscovery(logger, config.discoveryPort ?? 41234);

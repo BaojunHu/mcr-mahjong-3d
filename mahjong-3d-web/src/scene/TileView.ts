@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { TILE } from '../config';
+import { TileSpecialFace } from '../net/enums';
 import type { TileAtlas } from './textures';
 
 export interface TileTransform {
@@ -64,7 +65,7 @@ export function createTileBodyGeometry(): THREE.BufferGeometry {
 
 function makeFaceGeometry(atlas: TileAtlas, face: string): THREE.BufferGeometry {
   const geo = new THREE.PlaneGeometry(TILE.w - 0.018, TILE.h - 0.018);
-  const index = atlas.indexByFace.get(face) ?? atlas.indexByFace.get('back') ?? 0;
+  const index = atlas.indexByFace.get(face) ?? atlas.indexByFace.get(TileSpecialFace.Back) ?? 0;
   const col = index % atlas.cols;
   const row = Math.floor(index / atlas.cols);
   const u0 = col / atlas.cols;
@@ -104,7 +105,7 @@ export class TileAssets {
       metalness: 0.0,
       envMapIntensity: 0.32,
     });
-    this.backGeometry = makeFaceGeometry(atlas, 'back');
+    this.backGeometry = makeFaceGeometry(atlas, TileSpecialFace.Back);
     this.backGeometry.rotateY(Math.PI);
     this.shadowGeometry = new THREE.PlaneGeometry(TILE.w * 1.38, TILE.h * 1.38);
     this.shadowGeometry.rotateX(-Math.PI / 2);

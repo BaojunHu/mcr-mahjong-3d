@@ -2,37 +2,46 @@ import { MCR_RULESET_ID } from 'miaoda-game-mcr-mahjong-rules';
 import type { McrPhysicalTile } from 'miaoda-game-mcr-mahjong-analysis-core';
 import type {
   McrClaimOption,
+  McrRoundAction,
   McrRoundPlayerEvent,
   McrRoundPlayerView,
   McrWind,
 } from 'miaoda-game-mcr-mahjong-rules';
 import { z } from 'zod';
-import type { ErrorCode } from './errors.js';
+import {
+  BotLevel,
+  ClaimKind,
+  ClientActionType,
+  ClientMessageType,
+  ErrorCode,
+  MeldKind,
+  ServerMessageType,
+  Wind,
+} from './enums.js';
 import type {
   LobbyState,
   PlayerPublic,
   RoomSettings,
   RoomSettingsInfo,
   RoomSummary,
+  ScoreboardState,
   SeatIndex,
   SeatPlayerId,
 } from './types.js';
 
+export {
+  BotLevel,
+  ClaimKind,
+  ClientActionType,
+  ClientMessageType,
+  ErrorCode,
+  MeldKind,
+  ServerMessageType,
+  Wind,
+};
+
 export const PROTOCOL_VERSION = 1;
 export const RULES_VERSION = 'miaoda-mcr-0.3.1';
-
-export type ClientActionType =
-  | 'draw'
-  | 'draw-replacement'
-  | 'replace-flower'
-  | 'discard-flower'
-  | 'discard'
-  | 'claim-discard'
-  | 'pass-claim'
-  | 'declare-concealed-kong'
-  | 'declare-added-kong'
-  | 'declare-self-draw'
-  | 'claim-added-kong-win';
 
 /** 与 web 端 src/net/protocol.ts 的 ClientAction 完全一致。 */
 export interface ClientAction {
@@ -50,7 +59,7 @@ export interface ClientAction {
 export interface ActionResult {
   clientActionId: string;
   ok: boolean;
-  error?: { code: string; message: string };
+  error?: { code: ErrorCode; message: string };
   eventSeq?: number;
 }
 
@@ -69,6 +78,7 @@ export interface PlayerViewPayload {
   initialWallCount: number;
   lastDiscard: { tileId: string; playerId: string } | null;
   roomSettings: RoomSettingsInfoPayload;
+  scoreboard: ScoreboardState;
 }
 
 /** 已按观看者裁剪的规则事件（隐藏信息置 null），附带牌局级递增序号。 */
@@ -82,11 +92,22 @@ export interface CreateRoomPayload {
   playerName: string;
   settings?: Partial<RoomSettings>;
   seed?: number;
+  userId?: string;
 }
 
 export interface JoinRoomPayload {
   roomId: string;
   playerName: string;
+  userId?: string;
+}
+
+export interface IdentifyPayload {
+  userId: string;
+  lastEventSeq?: number;
+}
+
+export interface StartGamePayload {
+  roomId: string;
 }
 
 export interface ReconnectPayload {
@@ -115,15 +136,17 @@ export interface ResyncPayload {
 }
 
 export type ClientMessage =
-  | { type: 'create_room'; payload: CreateRoomPayload }
-  | { type: 'join_room'; payload: JoinRoomPayload }
-  | { type: 'reconnect'; payload: ReconnectPayload }
-  | { type: 'leave_room'; payload: LeaveRoomPayload }
-  | { type: 'ready'; payload: ReadyPayload }
-  | { type: 'action'; payload: ActionPayload }
-  | { type: 'list_rooms'; payload: Record<string, never> }
-  | { type: 'discover'; payload: Record<string, never> }
-  | { type: 'resync'; payload: ResyncPayload };
+  | { type: ClientMessageType.Identify; payload: IdentifyPayload }
+  | { type: ClientMessageType.CreateRoom; payload: CreateRoomPayload }
+  | { type: ClientMessageType.JoinRoom; payload: JoinRoomPayload }
+  | { type: ClientMessageType.Reconnect; payload: ReconnectPayload }
+  | { type: ClientMessageType.LeaveRoom; payload: LeaveRoomPayload }
+  | { type: ClientMessageType.Ready; payload: ReadyPayload }
+  | { type: ClientMessageType.StartGame; payload: StartGamePayload }
+  | { type: ClientMessageType.Action; payload: ActionPayload }
+  | { type: ClientMessageType.ListRooms; payload: Record<string, never> }
+  | { type: ClientMessageType.Discover; payload: Record<string, never> }
+  | { type: ClientMessageType.Resync; payload: ResyncPayload };
 
 export interface ClientEnvelope<T = unknown> {
   v: number;
@@ -196,16 +219,16 @@ export interface ServerMessagePayloads {
   error: ErrorMessagePayload;
 }
 
-export type ServerMessageType = keyof ServerMessagePayloads;
-
 // ---------- zod 校验（只做入站边界校验） ----------
 
-const windSchema = z.enum(['E', 'S', 'W', 'N']) satisfies z.ZodType<McrWind>;
+const windSchema = z.nativeEnum(Wind) satisfies z.ZodType<McrWind>;
+const botLevelSchema = z.nativeEnum(BotLevel) satisfies z.ZodType<BotLevel>;
 
 const roomSettingsSchema = z
   .object({
     allowBelowMinFan: z.boolean().optional(),
     roundWind: windSchema.optional(),
+    botLevel: botLevelSchema.optional(),
   })
   .strict();
 
@@ -216,12 +239,12 @@ const roundIdSchema = z.string().min(1).max(128);
 const clientActionIdSchema = z.string().min(1).max(128);
 
 const meldClaimOptionSchema = z.object({
-  kind: z.enum(['chow', 'pung', 'kong']),
+  kind: z.enum([ClaimKind.Chow, ClaimKind.Pung, ClaimKind.Kong]),
   handTileIds: z.array(z.string()).min(1),
 });
 
 const winClaimOptionSchema = z.object({
-  kind: z.literal('win'),
+  kind: z.literal(ClaimKind.Win),
   handTileIds: z.array(z.string()).length(0),
   analysis: z.unknown(),
 });
@@ -238,28 +261,28 @@ const actionBase = {
 const simpleAction = (type: ClientActionType) => z.object({ ...actionBase, type: z.literal(type) });
 
 const clientActionSchema = z.union([
-  simpleAction('draw'),
-  simpleAction('draw-replacement'),
-  simpleAction('replace-flower'),
-  simpleAction('discard-flower'),
-  simpleAction('pass-claim'),
-  simpleAction('declare-self-draw'),
-  z.object({ ...actionBase, type: z.literal('discard'), tileId: z.string().min(1) }),
-  z.object({ ...actionBase, type: z.literal('claim-discard'), option: claimOptionSchema }),
+  simpleAction(ClientActionType.Draw),
+  simpleAction(ClientActionType.DrawReplacement),
+  simpleAction(ClientActionType.ReplaceFlower),
+  simpleAction(ClientActionType.DiscardFlower),
+  simpleAction(ClientActionType.PassClaim),
+  simpleAction(ClientActionType.DeclareSelfDraw),
+  z.object({ ...actionBase, type: z.literal(ClientActionType.Discard), tileId: z.string().min(1) }),
+  z.object({ ...actionBase, type: z.literal(ClientActionType.ClaimDiscard), option: claimOptionSchema }),
   z.object({
     ...actionBase,
-    type: z.literal('declare-concealed-kong'),
+    type: z.literal(ClientActionType.DeclareConcealedKong),
     tileIds: z.array(z.string().min(1)).min(1),
   }),
   z.object({
     ...actionBase,
-    type: z.literal('declare-added-kong'),
+    type: z.literal(ClientActionType.DeclareAddedKong),
     tileId: z.string().min(1),
     meldIndex: z.number().int().nonnegative(),
   }),
   z.object({
     ...actionBase,
-    type: z.literal('claim-added-kong-win'),
+    type: z.literal(ClientActionType.ClaimAddedKongWin),
     option: winClaimOptionSchema,
   }),
 ]);
@@ -267,35 +290,44 @@ const clientActionSchema = z.union([
 const emptyPayload = z.object({}).strict().optional().default({});
 
 const payloadSchemas = {
-  create_room: z.object({
+  [ClientMessageType.Identify]: z.object({
+    userId: z.string().min(1).max(64),
+    lastEventSeq: z.number().int().nonnegative().optional(),
+  }),
+  [ClientMessageType.CreateRoom]: z.object({
     name: z.string().trim().max(48).optional(),
     playerName: z.string().trim().min(1).max(24),
     settings: roomSettingsSchema.optional(),
     seed: z.number().finite().optional(),
+    userId: z.string().min(1).max(64).optional(),
   }),
-  join_room: z.object({
+  [ClientMessageType.JoinRoom]: z.object({
     roomId: roomIdSchema,
     playerName: z.string().trim().min(1).max(24),
+    userId: z.string().min(1).max(64).optional(),
   }),
-  reconnect: z.object({
+  [ClientMessageType.Reconnect]: z.object({
     roomId: roomIdSchema,
     playerId: playerIdSchema,
     token: tokenSchema,
     lastEventSeq: z.number().int().nonnegative().optional(),
   }),
-  leave_room: z.object({ roomId: roomIdSchema }),
-  ready: z.object({
+  [ClientMessageType.LeaveRoom]: z.object({ roomId: roomIdSchema }),
+  [ClientMessageType.Ready]: z.object({
     roomId: roomIdSchema,
     ready: z.boolean().optional(),
   }),
-  action: z.object({
+  [ClientMessageType.StartGame]: z.object({ roomId: roomIdSchema }),
+  [ClientMessageType.Action]: z.object({
     roomId: roomIdSchema,
     action: clientActionSchema,
   }),
-  list_rooms: emptyPayload,
-  discover: emptyPayload,
-  resync: z.object({ roomId: roomIdSchema }),
+  [ClientMessageType.ListRooms]: emptyPayload,
+  [ClientMessageType.Discover]: emptyPayload,
+  [ClientMessageType.Resync]: z.object({ roomId: roomIdSchema }),
 } as const;
+
+const payloadSchemaMap: Record<string, z.ZodTypeAny> = payloadSchemas;
 
 const envelopeSchema = z.object({
   v: z.number().int(),
@@ -313,29 +345,29 @@ export function parseClientMessage(raw: string): ParseClientMessageResult {
   try {
     json = JSON.parse(raw);
   } catch {
-    return { ok: false, code: 'BAD_MESSAGE', message: '消息不是合法 JSON' };
+    return { ok: false, code: ErrorCode.BadMessage, message: '消息不是合法 JSON' };
   }
 
   const envelope = envelopeSchema.safeParse(json);
   if (!envelope.success) {
-    return { ok: false, code: 'BAD_MESSAGE', message: '消息信封格式不正确' };
+    return { ok: false, code: ErrorCode.BadMessage, message: '消息信封格式不正确' };
   }
 
   const { v, type, seq, payload } = envelope.data;
   if (v !== PROTOCOL_VERSION) {
     return {
       ok: false,
-      code: 'VERSION_MISMATCH',
+      code: ErrorCode.VersionMismatch,
       message: `协议版本不匹配：服务端 v${PROTOCOL_VERSION}，客户端 v${v}`,
       requestType: type,
     };
   }
 
-  const schema = payloadSchemas[type as keyof typeof payloadSchemas];
+  const schema = payloadSchemaMap[type];
   if (!schema) {
     return {
       ok: false,
-      code: 'BAD_MESSAGE',
+      code: ErrorCode.BadMessage,
       message: `未知消息类型：${type}`,
       requestType: type,
     };
@@ -347,7 +379,7 @@ export function parseClientMessage(raw: string): ParseClientMessageResult {
     const where = issue?.path.length ? ` (${issue.path.join('.')})` : '';
     return {
       ok: false,
-      code: 'BAD_MESSAGE',
+      code: ErrorCode.BadMessage,
       message: `消息载荷不合法${where}：${issue?.message ?? 'unknown'}`,
       requestType: type,
     };
@@ -364,44 +396,44 @@ export function parseClientMessage(raw: string): ParseClientMessageResult {
 }
 
 /** 将前端 ClientAction 转为规则引擎要求的 McrRoundAction。 */
-export function toMcrRoundAction(action: ClientAction) {
+export function toMcrRoundAction(action: ClientAction): McrRoundAction {
   const playerId = action.playerId;
   switch (action.type) {
-    case 'draw':
-      return { type: 'draw' as const, playerId };
-    case 'draw-replacement':
-      return { type: 'draw-replacement' as const, playerId };
-    case 'replace-flower':
-      return { type: 'replace-flower' as const, playerId };
-    case 'discard-flower':
-      return { type: 'discard-flower' as const, playerId };
-    case 'discard':
+    case ClientActionType.Draw:
+      return { type: ClientActionType.Draw, playerId };
+    case ClientActionType.DrawReplacement:
+      return { type: ClientActionType.DrawReplacement, playerId };
+    case ClientActionType.ReplaceFlower:
+      return { type: ClientActionType.ReplaceFlower, playerId };
+    case ClientActionType.DiscardFlower:
+      return { type: ClientActionType.DiscardFlower, playerId };
+    case ClientActionType.Discard:
       if (!action.tileId) throw new Error('discard 缺少 tileId');
-      return { type: 'discard' as const, playerId, tileId: action.tileId };
-    case 'claim-discard':
+      return { type: ClientActionType.Discard, playerId, tileId: action.tileId };
+    case ClientActionType.ClaimDiscard:
       if (!action.option) throw new Error('claim-discard 缺少 option');
-      return { type: 'claim-discard' as const, playerId, option: action.option };
-    case 'pass-claim':
-      return { type: 'pass-claim' as const, playerId };
-    case 'declare-concealed-kong':
+      return { type: ClientActionType.ClaimDiscard, playerId, option: action.option };
+    case ClientActionType.PassClaim:
+      return { type: ClientActionType.PassClaim, playerId };
+    case ClientActionType.DeclareConcealedKong:
       if (!action.tileIds?.length) throw new Error('declare-concealed-kong 缺少 tileIds');
-      return { type: 'declare-concealed-kong' as const, playerId, tileIds: action.tileIds };
-    case 'declare-added-kong':
+      return { type: ClientActionType.DeclareConcealedKong, playerId, tileIds: action.tileIds };
+    case ClientActionType.DeclareAddedKong:
       if (!action.tileId || action.meldIndex === undefined) {
         throw new Error('declare-added-kong 缺少 meldIndex/tileId');
       }
       return {
-        type: 'declare-added-kong' as const,
+        type: ClientActionType.DeclareAddedKong,
         playerId,
         meldIndex: action.meldIndex,
         tileId: action.tileId,
       };
-    case 'declare-self-draw':
-      return { type: 'declare-self-draw' as const, playerId };
-    case 'claim-added-kong-win':
+    case ClientActionType.DeclareSelfDraw:
+      return { type: ClientActionType.DeclareSelfDraw, playerId };
+    case ClientActionType.ClaimAddedKongWin:
       if (!action.option) throw new Error('claim-added-kong-win 缺少 option');
       return {
-        type: 'claim-added-kong-win' as const,
+        type: ClientActionType.ClaimAddedKongWin,
         playerId,
         option: action.option as Extract<McrClaimOption, { kind: 'win' }>,
       };

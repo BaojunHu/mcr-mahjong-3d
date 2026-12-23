@@ -1,5 +1,6 @@
 import path from 'node:path';
 import process from 'node:process';
+import { ServerMode } from '../core/enums.js';
 import { createConsoleLogger } from '../ports/logger.js';
 import { createMahjongServer } from '../runtime/createMahjongServer.js';
 
@@ -9,7 +10,7 @@ const port = Number(process.env.MAHJONG_PORT ?? process.env.PORT ?? 8080);
 const snapshotDir = path.resolve(process.env.MAHJONG_DATA_DIR ?? './data/rooms');
 
 const server = createMahjongServer({
-  mode: 'remote',
+  mode: ServerMode.Remote,
   host,
   port,
   snapshotDir,

@@ -2,6 +2,7 @@ import dgram from 'node:dgram';
 import os from 'node:os';
 import type { Discovery } from '../ports/discovery.js';
 import type { Logger } from '../ports/logger.js';
+import { DiscoveryCommand } from '../core/enums.js';
 
 export const DEFAULT_DISCOVERY_PORT = 41234;
 
@@ -23,7 +24,7 @@ export class UdpDiscovery implements Discovery {
         reject(err);
       });
       socket.on('message', (msg, rinfo) => {
-        if (msg.toString('utf8').trim() !== 'MAHJONG_DISCOVER') return;
+        if (msg.toString('utf8').trim() !== DiscoveryCommand.Discover) return;
         const reply = JSON.stringify({ wsPort: info.port, name: info.name });
         socket.send(reply, rinfo.port, rinfo.address);
       });

@@ -1,4 +1,5 @@
-import type { McrRoundState, McrWind } from 'miaoda-game-mcr-mahjong-rules';
+import type { McrRoundState } from 'miaoda-game-mcr-mahjong-rules';
+import { BotLevel, HandOutcome, RoomStatus, WinMethod, Wind } from './enums.js';
 
 export type SeatIndex = 0 | 1 | 2 | 3;
 export const SEAT_IDS = ['p0', 'p1', 'p2', 'p3'] as const;
@@ -7,7 +8,8 @@ export const MAX_PLAYERS = 4;
 
 export interface RoomSettings {
   allowBelowMinFan: boolean;
-  roundWind: McrWind;
+  roundWind: Wind;
+  botLevel: BotLevel;
 }
 
 export interface RoomSettingsInfo extends RoomSettings {
@@ -16,14 +18,14 @@ export interface RoomSettingsInfo extends RoomSettings {
 
 export const DEFAULT_ROOM_SETTINGS: RoomSettings = {
   allowBelowMinFan: false,
-  roundWind: 'E',
+  roundWind: Wind.East,
+  botLevel: BotLevel.Easy,
 };
-
-export type RoomStatus = 'waiting' | 'playing' | 'finished';
 
 export interface PlayerRecord {
   id: SeatPlayerId;
   name: string;
+  userId: string;
   token: string;
   seat: SeatIndex;
   connected: boolean;
@@ -33,9 +35,30 @@ export interface PlayerRecord {
 export interface PersistedPlayer {
   id: SeatPlayerId;
   name: string;
+  userId?: string;
   token: string;
   seat: SeatIndex;
   ready: boolean;
+}
+
+export interface HandRecord {
+  index: number;
+  endedAt: number;
+  outcome: HandOutcome;
+  winnerId: string | null;
+  discarderId: string | null;
+  winMethod: WinMethod | null;
+  totalFan: number;
+  deltas: Record<string, number>;
+  scoresAfter: Record<string, number>;
+}
+
+export interface ScoreboardState {
+  handNumber: number;
+  scores: Record<string, number>;
+  history: HandRecord[];
+  names: Record<string, string>;
+  bots: string[];
 }
 
 export interface PersistedGame {
@@ -57,6 +80,9 @@ export interface RoomSnapshot {
     status: RoomStatus;
     settings: RoomSettings;
     seed: number | null;
+    handNumber?: number;
+    scores?: Record<string, number>;
+    history?: HandRecord[];
   };
   players: PersistedPlayer[];
   game: PersistedGame | null;
@@ -78,6 +104,8 @@ export interface LobbyState {
   createdAt: number;
   settings: RoomSettingsInfo;
   players: PlayerPublic[];
+  handNumber: number;
+  scores: Record<string, number>;
 }
 
 export interface RoomSummary {
@@ -88,3 +116,6 @@ export interface RoomSummary {
   status: RoomStatus;
   createdAt: number;
 }
+
+export { BotLevel, RoomStatus, Wind };
+

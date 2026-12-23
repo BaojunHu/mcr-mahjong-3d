@@ -5,16 +5,27 @@ import type { Clock, TimerHandle } from '../ports/clock.js';
 import type { Logger } from '../ports/logger.js';
 import type { SnapshotStore } from '../ports/snapshotStore.js';
 import { ServiceError } from './errors.js';
+import { decideBotClaim, decideBotTurn } from './bot.js';
+import {
+  BotLevel,
+  ErrorCode,
+  HandOutcome,
+  RoomStatus,
+  RoundPhase,
+  RuleEventType,
+  ServerMessageType,
+  WinMethod,
+} from './enums.js';
 import { GameController } from './gameController.js';
 import type {
   ActionResultPayload,
   ClientAction,
   RoomCreatedPayload,
   ServerMessagePayloads,
-  ServerMessageType,
 } from './protocol.js';
 import { DEFAULT_ROOM_SETTINGS, MAX_PLAYERS, SEAT_IDS } from './types.js';
 import type {
+  HandRecord,
   LobbyState,
   PersistedGame,
   PlayerPublic,
@@ -22,8 +33,8 @@ import type {
   RoomSettings,
   RoomSettingsInfo,
   RoomSnapshot,
-  RoomStatus,
   RoomSummary,
+  ScoreboardState,
   SeatIndex,
   SeatPlayerId,
 } from './types.js';
@@ -71,6 +82,20 @@ interface RoomRuntime {
   players: Map<SeatPlayerId, PlayerRecord>;
   game: RuntimeGame | null;
   processedActions: Map<string, ActionResultPayload>;
+  handNumber: number;
+  scores: Record<string, number>;
+  history: HandRecord[];
+  botTimer: TimerHandle | null;
+}
+
+function emptyScores(): Record<string, number> {
+  return { p0: 0, p1: 0, p2: 0, p3: 0 };
+}
+
+function botDelayFor(level: BotLevel): number {
+  if (level === BotLevel.Hard) return 320;
+  if (level === BotLevel.Normal) return 480;
+  return 680;
 }
 
 const ROOM_ID_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -103,12 +128,19 @@ export class RoomManager {
       const snapshot = await this.deps.snapshots.load(id);
       if (!snapshot) continue;
       const room = this.restoreRoom(snapshot);
-      if (room) this.rooms.set(room.id, room);
+      if (room) {
+        this.rooms.set(room.id, room);
+        // 服务端重启后所有连接都已断开，给离线玩家一个重连宽限，超时则清理空房
+        for (const player of room.players.values()) {
+          this.scheduleDisconnectExpiry(room.id, player.id);
+        }
+      }
     }
   }
 
   async shutdown(): Promise<void> {
     for (const room of this.rooms.values()) {
+      this.clearBotTimer(room);
       for (const player of room.players.values()) {
         this.cancelDisconnectTimer(room.id, player.id);
       }
@@ -129,15 +161,20 @@ export class RoomManager {
     playerName: string;
     settings?: Partial<RoomSettings>;
     seed?: number;
+    userId?: string;
   }): RoomCreatedPayload {
     const id = this.generateRoomId();
     const settings: RoomSettings = {
       allowBelowMinFan: input.settings?.allowBelowMinFan ?? DEFAULT_ROOM_SETTINGS.allowBelowMinFan,
       roundWind: input.settings?.roundWind ?? DEFAULT_ROOM_SETTINGS.roundWind,
+      botLevel: input.settings?.botLevel ?? DEFAULT_ROOM_SETTINGS.botLevel,
     };
+    const userId = input.userId ?? `user-${randomUUID()}`;
+    this.assertUserNotInRoom(userId);
     const player: PlayerRecord = {
       id: 'p0',
       name: input.playerName,
+      userId,
       token: randomBytes(16).toString('hex'),
       seat: 0,
       connected: true,
@@ -148,12 +185,16 @@ export class RoomManager {
       name: input.name?.trim() || `房间 ${id}`,
       hostPlayerId: 'p0',
       createdAt: this.deps.clock.now(),
-      status: 'waiting',
+      status: RoomStatus.Waiting,
       settings,
       seed: typeof input.seed === 'number' && Number.isFinite(input.seed) ? input.seed : null,
       players: new Map([['p0', player]]),
       game: null,
       processedActions: new Map(),
+      handNumber: 0,
+      scores: emptyScores(),
+      history: [],
+      botTimer: null,
     };
     this.rooms.set(id, room);
     this.enqueuePersist(room);
@@ -168,19 +209,22 @@ export class RoomManager {
     };
   }
 
-  joinRoom(roomId: string, playerName: string): JoinRoomResult {
+  joinRoom(roomId: string, playerName: string, userIdInput?: string): JoinRoomResult {
     const room = this.requireRoom(roomId);
-    if (room.status !== 'waiting') {
-      throw new ServiceError('ROOM_IN_PROGRESS', '房间正在对局中，无法加入');
+    if (room.status !== RoomStatus.Waiting) {
+      throw new ServiceError(ErrorCode.RoomInProgress, '房间正在对局中，无法加入');
     }
     if (room.players.size >= MAX_PLAYERS) {
-      throw new ServiceError('ROOM_FULL', '房间已满');
+      throw new ServiceError(ErrorCode.RoomFull, '房间已满');
     }
+    const userId = userIdInput ?? `user-${randomUUID()}`;
+    this.assertUserNotInRoom(userId);
     const seat = this.pickFreeSeat(room);
-    if (seat === null) throw new ServiceError('ROOM_FULL', '房间已满');
+    if (seat === null) throw new ServiceError(ErrorCode.RoomFull, '房间已满');
     const player: PlayerRecord = {
       id: SEAT_IDS[seat],
       name: playerName,
+      userId,
       token: randomBytes(16).toString('hex'),
       seat,
       connected: true,
@@ -197,7 +241,7 @@ export class RoomManager {
     const room = this.requireRoom(roomId);
     const player = room.players.get(playerId as SeatPlayerId);
     if (!player || player.token !== token) {
-      throw new ServiceError('INVALID_CREDENTIALS', '身份凭证无效');
+      throw new ServiceError(ErrorCode.InvalidCredentials, '身份凭证无效');
     }
     this.cancelDisconnectTimer(room.id, player.id);
     player.connected = true;
@@ -206,10 +250,38 @@ export class RoomManager {
     return { room: this.toSummary(room), state: this.toLobbyState(room), player };
   }
 
+  findSeatByUserId(userId: string): { roomId: string; player: PlayerRecord } | null {
+    for (const room of this.rooms.values()) {
+      for (const player of room.players.values()) {
+        if (player.userId === userId) return { roomId: room.id, player };
+      }
+    }
+    return null;
+  }
+
+  /** 房主在人数不足 4 人时主动开局，空座位由机器人补齐。 */
+  startGameByHost(roomId: string, playerId: string): void {
+    const room = this.requireRoom(roomId);
+    const player = this.requirePlayer(room, playerId);
+    if (room.hostPlayerId !== player.id) {
+      throw new ServiceError(ErrorCode.NotHost, '只有房主可以开始对局');
+    }
+    if (room.status === RoomStatus.Playing) {
+      throw new ServiceError(ErrorCode.AlreadyStarted, '牌局已经开始');
+    }
+    for (const other of room.players.values()) {
+      if (other.id === room.hostPlayerId) continue;
+      if (!other.ready) {
+        throw new ServiceError(ErrorCode.PlayersNotReady, '还有玩家未准备');
+      }
+    }
+    this.startRound(room);
+  }
+
   leaveRoom(roomId: string, playerId: string): void {
     const room = this.requireRoom(roomId);
     const player = room.players.get(playerId as SeatPlayerId);
-    if (!player) throw new ServiceError('NOT_IN_ROOM', '你不在该房间中');
+    if (!player) throw new ServiceError(ErrorCode.NotInRoom, '你不在该房间中');
     this.removePlayer(room, player.id);
   }
 
@@ -225,8 +297,8 @@ export class RoomManager {
 
   setReady(roomId: string, playerId: string, ready: boolean): void {
     const room = this.requireRoom(roomId);
-    if (room.status === 'playing') {
-      throw new ServiceError('ALREADY_STARTED', '牌局已经开始');
+    if (room.status === RoomStatus.Playing) {
+      throw new ServiceError(ErrorCode.AlreadyStarted, '牌局已经开始');
     }
     const player = this.requirePlayer(room, playerId);
     player.ready = ready;
@@ -249,7 +321,7 @@ export class RoomManager {
 
   listRooms(): RoomSummary[] {
     return Array.from(this.rooms.values())
-      .filter((room) => room.status !== 'finished')
+      .filter((room) => room.status !== RoomStatus.Finished)
       .sort((a, b) => a.createdAt - b.createdAt)
       .map((room) => this.toSummary(room));
   }
@@ -274,24 +346,47 @@ export class RoomManager {
     if (cached) return cached;
 
     if (action.playerId !== player.id) {
-      return { ...base, error: { code: 'PLAYER_MISMATCH', message: '动作玩家与当前会话不一致' } };
+      return {
+        ...base,
+        error: { code: ErrorCode.PlayerMismatch, message: '动作玩家与当前会话不一致' },
+      };
     }
     const game = room.game;
     if (!game) {
-      return { ...base, error: { code: 'GAME_NOT_STARTED', message: '牌局尚未开始' } };
+      return { ...base, error: { code: ErrorCode.GameNotStarted, message: '牌局尚未开始' } };
     }
     if (action.roundId !== game.roundId) {
       this.sendPlayerView(room, player);
-      return { ...base, error: { code: 'STALE_VIEW', message: '操作所属牌局已过期' } };
+      return { ...base, error: { code: ErrorCode.StaleView, message: '操作所属牌局已过期' } };
     }
     if (action.baseEventSeq < game.eventSeq) {
       this.sendPlayerView(room, player);
-      return { ...base, error: { code: 'STALE_VIEW', message: '操作基于旧版本视图，请重同步' } };
+      return { ...base, error: { code: ErrorCode.StaleView, message: '操作基于旧版本视图，请重同步' } };
     }
     if (action.baseEventSeq > game.eventSeq) {
-      return { ...base, error: { code: 'INVALID_ACTION', message: '操作版本超前于当前牌局' } };
+      return { ...base, error: { code: ErrorCode.InvalidAction, message: '操作版本超前于当前牌局' } };
     }
+    if (room.status !== RoomStatus.Playing) {
+      return { ...base, error: { code: ErrorCode.InvalidAction, message: '牌局已结束' } };
+    }
+    return this.applyValidatedAction(room, action, onAccepted);
+  }
 
+  /** 应用一个已通过会话与基础校验的动作（真人动作与机器人动作共用同一路径）。 */
+  private applyValidatedAction(
+    room: RoomRuntime,
+    action: ClientAction,
+    onAccepted?: (result: ActionResultPayload) => void,
+  ): ActionResultPayload {
+    const game = room.game;
+    const base: ActionResultPayload = {
+      roomId: room.id,
+      clientActionId: action.clientActionId,
+      ok: false,
+    };
+    if (!game) {
+      return { ...base, error: { code: ErrorCode.GameNotStarted, message: '牌局尚未开始' } };
+    }
     const result = this.deps.game.applyAction(game.state, room.settings, action);
     if (!result.ok) {
       return { ...base, error: { code: result.code, message: result.message } };
@@ -301,14 +396,14 @@ export class RoomManager {
     const rawEvents: readonly McrRoundEvent[] = result.events;
     for (const rawEvent of rawEvents) {
       game.eventSeq += 1;
-      if (rawEvent.type === 'tile-discarded') {
+      if (rawEvent.type === RuleEventType.TileDiscarded) {
         game.lastDiscard = { tileId: rawEvent.tileId, playerId: rawEvent.playerId };
       }
       for (const p of room.players.values()) {
         if (!p.connected) continue;
         const event = this.deps.game.projectEvent(rawEvent, p.id, game.eventSeq);
         this.deps.notifier.send(room.id, p.id, {
-          type: 'game_event',
+          type: ServerMessageType.GameEvent,
           payload: { roomId: room.id, event },
         });
       }
@@ -328,26 +423,68 @@ export class RoomManager {
     // 先给操作者回执，再广播事件与视图
     onAccepted?.(actionResult);
 
-    if (game.state.phase === 'finished') {
-      room.status = 'finished';
+    if (game.state.phase === RoundPhase.Finished) {
+      room.status = RoomStatus.Finished;
       for (const p of room.players.values()) p.ready = false;
+      this.recordHandResult(room);
     }
 
     for (const p of room.players.values()) {
       if (p.connected) this.sendPlayerView(room, p);
     }
-    if (room.status === 'finished') {
+    if (room.status === RoomStatus.Finished) {
       this.broadcastRoomState(room);
       this.deps.notifier.roomListChanged();
+    } else if (room.players.size < MAX_PLAYERS) {
+      this.scheduleBotStep(room);
     }
     this.enqueuePersist(room);
     return actionResult;
   }
 
-  // ---------- 内部：开局 ----------
+  private recordHandResult(room: RoomRuntime): void {
+    const game = room.game;
+    if (!game) return;
+    const deltas = emptyScores();
+    const win = game.state.winResult;
+    if (win) {
+      for (const id of SEAT_IDS) {
+        const delta = win.settlement.deltas[id];
+        deltas[id] = typeof delta === 'number' ? delta : 0;
+      }
+      for (const id of SEAT_IDS) {
+        room.scores[id] = (room.scores[id] ?? 0) + deltas[id];
+      }
+      room.history.push({
+        index: room.handNumber,
+        endedAt: this.deps.clock.now(),
+        outcome: HandOutcome.Win,
+        winnerId: win.winnerId,
+        discarderId: win.discarderId,
+        winMethod: win.winMethod as WinMethod,
+        totalFan: win.settlement.totalFan,
+        deltas,
+        scoresAfter: { ...room.scores },
+      });
+      return;
+    }
+    room.history.push({
+      index: room.handNumber,
+      endedAt: this.deps.clock.now(),
+      outcome: HandOutcome.Draw,
+      winnerId: null,
+      discarderId: null,
+      winMethod: null,
+      totalFan: 0,
+      deltas,
+      scoresAfter: { ...room.scores },
+    });
+  }
+
+  // ---------- 内部：开局与机器人 ----------
 
   private tryStartRound(room: RoomRuntime): void {
-    if (room.status === 'playing') return;
+    if (room.status === RoomStatus.Playing) return;
     if (room.players.size !== MAX_PLAYERS) return;
     for (const player of room.players.values()) {
       if (!player.ready) return;
@@ -356,10 +493,12 @@ export class RoomManager {
   }
 
   private startRound(room: RoomRuntime): void {
+    this.clearBotTimer(room);
     for (const player of room.players.values()) player.ready = false;
     room.processedActions.clear();
+    room.handNumber = room.history.length + 1;
     const state = this.deps.game.createRound(room.settings, room.seed ?? undefined);
-    room.status = 'playing';
+    room.status = RoomStatus.Playing;
     room.game = {
       roundId: `round-${randomUUID()}`,
       seed: room.seed ?? state.initialSeed,
@@ -374,6 +513,80 @@ export class RoomManager {
     for (const player of room.players.values()) {
       if (player.connected) this.sendPlayerView(room, player);
     }
+    if (room.players.size < MAX_PLAYERS) this.scheduleBotStep(room);
+  }
+
+  private clearBotTimer(room: RoomRuntime): void {
+    if (!room.botTimer) return;
+    this.deps.clock.clearTimeout(room.botTimer);
+    room.botTimer = null;
+  }
+
+  private scheduleBotStep(room: RoomRuntime): void {
+    if (!room.game || room.status !== RoomStatus.Playing) return;
+    if (room.players.size >= MAX_PLAYERS) return;
+    if (room.botTimer) return;
+    const delay = botDelayFor(room.settings.botLevel);
+    room.botTimer = this.deps.clock.setTimeout(() => {
+      room.botTimer = null;
+      this.runBotStep(room);
+    }, delay);
+  }
+
+  private runBotStep(room: RoomRuntime): void {
+    if (!room.game || room.status !== RoomStatus.Playing) return;
+    const game = room.game;
+    const state = game.state;
+    const botSeats = SEAT_IDS.filter((id) => !room.players.has(id));
+    if (botSeats.length === 0) return;
+
+    let action: ClientAction | null = null;
+    if (state.phase === RoundPhase.Claim) {
+      for (const botId of botSeats) {
+        const view = this.deps.game.playerView(state, botId, room.settings);
+        if (view.phase !== RoundPhase.Claim) continue;
+        const la = view.legalActions;
+        if (la.claimOptions.length === 0 && !la.canPassClaim) continue;
+        const decision = decideBotClaim(view, room.settings.botLevel);
+        if (!decision) continue;
+        action = this.buildBotAction(room, botId, decision);
+        break;
+      }
+    } else if (botSeats.includes(state.activePlayerId as SeatPlayerId)) {
+      const botId = state.activePlayerId as SeatPlayerId;
+      const view = this.deps.game.playerView(state, botId, room.settings);
+      const decision = decideBotTurn(view, room.settings.botLevel);
+      if (decision) action = this.buildBotAction(room, botId, decision);
+    }
+
+    if (!action) return;
+    this.applyValidatedAction(room, action);
+  }
+
+  private buildBotAction(
+    room: RoomRuntime,
+    botId: SeatPlayerId,
+    decision: {
+      type: ClientAction['type'];
+      tileId?: string;
+      tileIds?: string[];
+      meldIndex?: number;
+      option?: ClientAction['option'];
+    },
+  ): ClientAction {
+    const game = room.game;
+    if (!game) throw new ServiceError(ErrorCode.InternalError, '牌局不存在');
+    return {
+      clientActionId: `bot-${randomUUID()}`,
+      roundId: game.roundId,
+      playerId: botId,
+      baseEventSeq: game.eventSeq,
+      type: decision.type,
+      tileId: decision.tileId,
+      tileIds: decision.tileIds,
+      meldIndex: decision.meldIndex,
+      option: decision.option,
+    };
   }
 
   // ---------- 内部：玩家移除与清理 ----------
@@ -413,11 +626,12 @@ export class RoomManager {
       return;
     }
 
-    if (room.game && room.status !== 'waiting') {
+    if (room.game && room.status !== RoomStatus.Waiting) {
       // 对局中有人离场：中止当前牌局，房间回到等待状态，剩余玩家可重新准备。
+      this.clearBotTimer(room);
       room.game = null;
       room.processedActions.clear();
-      room.status = 'waiting';
+      room.status = RoomStatus.Waiting;
       for (const p of room.players.values()) p.ready = false;
     }
     if (!room.players.has(room.hostPlayerId)) {
@@ -431,6 +645,7 @@ export class RoomManager {
 
   private destroyRoom(room: RoomRuntime): void {
     this.rooms.delete(room.id);
+    this.clearBotTimer(room);
     for (const player of room.players.values()) {
       this.cancelDisconnectTimer(room.id, player.id);
     }
@@ -447,7 +662,7 @@ export class RoomManager {
     for (const player of room.players.values()) {
       if (!first || player.seat < first.seat) first = player;
     }
-    if (!first) throw new ServiceError('INTERNAL_ERROR', '房间内没有玩家');
+    if (!first) throw new ServiceError(ErrorCode.InternalError, '房间内没有玩家');
     return first;
   }
 
@@ -472,8 +687,33 @@ export class RoomManager {
       eventSeq: game.eventSeq,
       initialWallCount: game.initialWallCount,
       lastDiscard: game.lastDiscard,
+      scoreboard: this.toScoreboard(room),
     });
-    this.deps.notifier.send(room.id, player.id, { type: 'player_view', payload: view });
+    this.deps.notifier.send(room.id, player.id, {
+      type: ServerMessageType.PlayerView,
+      payload: view,
+    });
+  }
+
+  private toScoreboard(room: RoomRuntime): ScoreboardState {
+    const names: Record<string, string> = {};
+    const bots: string[] = [];
+    SEAT_IDS.forEach((id, seat) => {
+      const human = room.players.get(id);
+      if (human) {
+        names[id] = human.name;
+      } else {
+        names[id] = `电脑${seat + 1}`;
+        bots.push(id);
+      }
+    });
+    return {
+      handNumber: room.handNumber,
+      scores: { ...room.scores },
+      history: structuredClone(room.history),
+      names,
+      bots,
+    };
   }
 
   private broadcastRoomState(room: RoomRuntime): void {
@@ -484,7 +724,7 @@ export class RoomManager {
 
   private sendRoomState(room: RoomRuntime, player: PlayerRecord): void {
     this.deps.notifier.send(room.id, player.id, {
-      type: 'room_state',
+      type: ServerMessageType.RoomState,
       payload: { roomId: room.id, state: this.toLobbyState(room) },
     });
   }
@@ -511,6 +751,8 @@ export class RoomManager {
       players: Array.from(room.players.values())
         .sort((a, b) => a.seat - b.seat)
         .map((player) => this.toPublicPlayer(player)),
+      handNumber: room.handNumber,
+      scores: { ...room.scores },
     };
   }
 
@@ -558,10 +800,14 @@ export class RoomManager {
         status: room.status,
         settings: room.settings,
         seed: room.seed,
+        handNumber: room.handNumber,
+        scores: { ...room.scores },
+        history: structuredClone(room.history),
       },
       players: Array.from(room.players.values()).map((player) => ({
         id: player.id,
         name: player.name,
+        userId: player.userId,
         token: player.token,
         seat: player.seat,
         ready: player.ready,
@@ -602,6 +848,7 @@ export class RoomManager {
       playerMap.set(p.id, {
         id: p.id,
         name: p.name,
+        userId: p.userId ?? `legacy-${meta.id}-${p.id}`,
         token: p.token,
         seat: p.seat,
         connected: false,
@@ -610,6 +857,11 @@ export class RoomManager {
     }
     if (playerMap.size === 0) return null;
     const fallbackHost = this.firstPlayerIdOf(playerMap);
+    const restoredScores = emptyScores();
+    for (const id of SEAT_IDS) {
+      const value = meta.scores?.[id];
+      if (typeof value === 'number' && Number.isFinite(value)) restoredScores[id] = value;
+    }
 
     return {
       id: meta.id,
@@ -617,23 +869,38 @@ export class RoomManager {
       hostPlayerId: playerMap.has(meta.hostPlayerId) ? meta.hostPlayerId : fallbackHost,
       createdAt: meta.createdAt,
       status: meta.status,
-      settings: meta.settings,
+      settings: {
+        allowBelowMinFan: meta.settings.allowBelowMinFan,
+        roundWind: meta.settings.roundWind,
+        botLevel: meta.settings.botLevel ?? DEFAULT_ROOM_SETTINGS.botLevel,
+      },
       seed: meta.seed,
       players: playerMap,
       game: restoredGame,
       processedActions: new Map(),
+      handNumber: meta.handNumber ?? 0,
+      scores: restoredScores,
+      history: Array.isArray(meta.history) ? meta.history : [],
+      botTimer: null,
     };
+  }
+
+  private assertUserNotInRoom(userId: string): void {
+    const existing = this.findSeatByUserId(userId);
+    if (existing) {
+      throw new ServiceError(ErrorCode.AlreadyInRoom, `该用户已在房间 ${existing.roomId} 中`);
+    }
   }
 
   private requireRoom(roomId: string): RoomRuntime {
     const room = this.rooms.get(roomId);
-    if (!room) throw new ServiceError('ROOM_NOT_FOUND', '房间不存在或已销毁');
+    if (!room) throw new ServiceError(ErrorCode.RoomNotFound, '房间不存在或已销毁');
     return room;
   }
 
   private requirePlayer(room: RoomRuntime, playerId: string): PlayerRecord {
     const player = room.players.get(playerId as SeatPlayerId);
-    if (!player) throw new ServiceError('NOT_IN_ROOM', '你不在该房间中');
+    if (!player) throw new ServiceError(ErrorCode.NotInRoom, '你不在该房间中');
     return player;
   }
 
@@ -653,6 +920,6 @@ export class RoomManager {
       }
       if (!this.rooms.has(id)) return id;
     }
-    throw new ServiceError('INTERNAL_ERROR', '无法生成唯一房间号');
+    throw new ServiceError(ErrorCode.InternalError, '无法生成唯一房间号');
   }
 }

@@ -1,3 +1,5 @@
+import { Wind } from './net/enums';
+
 export const COLORS = {
   horizon: '#e9f6f0',
   zenith: '#74bfe8',
@@ -37,10 +39,10 @@ export const PLAYER_NAMES: Record<string, string> = {
 };
 
 export const WIND_CHARS: Record<string, string> = {
-  E: '东',
-  S: '南',
-  W: '西',
-  N: '北',
+  [Wind.East]: '东',
+  [Wind.South]: '南',
+  [Wind.West]: '西',
+  [Wind.North]: '北',
 };
 
 export const HUMAN_ID = 'p0';

@@ -3,6 +3,7 @@ import path from 'node:path';
 import writeFileAtomic from 'write-file-atomic';
 import type { SnapshotStore } from '../ports/snapshotStore.js';
 import type { RoomSnapshot } from '../core/types.js';
+import { FsErrorCode } from '../core/enums.js';
 
 /** 本地文件快照：write-file-atomic 内部即临时文件 + fsync + rename。 */
 export class FileSnapshotStore implements SnapshotStore {
@@ -14,7 +15,7 @@ export class FileSnapshotStore implements SnapshotStore {
     try {
       text = await fs.readFile(target, 'utf8');
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      if ((err as NodeJS.ErrnoException).code === FsErrorCode.NotExist) return null;
       throw err;
     }
     try {
@@ -44,7 +45,7 @@ export class FileSnapshotStore implements SnapshotStore {
     try {
       entries = await fs.readdir(this.dir);
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      if ((err as NodeJS.ErrnoException).code === FsErrorCode.NotExist) return [];
       throw err;
     }
     return entries

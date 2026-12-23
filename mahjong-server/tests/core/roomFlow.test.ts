@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { FakeClock } from '../../src/adapters/memory/fakeClock.js';
 import { MemorySnapshotStore } from '../../src/adapters/memory/memorySnapshotStore.js';
 import { GameController } from '../../src/core/gameController.js';
+import { ClientActionType } from '../../src/core/enums.js';
 import { PROTOCOL_VERSION } from '../../src/core/protocol.js';
 import type { RoomJoinedPayload } from '../../src/core/protocol.js';
 import {
@@ -31,7 +32,12 @@ describe('房间与牌局流程', () => {
       expect(views[i].viewerId).toBe(identities[i].playerId);
       expect(views[i].roomId).toBe(roomId);
       expect(views[i].view.rulesetId).toBe('mcr-single-hand-v1');
-      expect(views[i].roomSettings).toEqual({ allowBelowMinFan: false, roundWind: 'E', minFan: 8 });
+      expect(views[i].roomSettings).toEqual({
+        allowBelowMinFan: false,
+        roundWind: 'E',
+        botLevel: 'easy',
+        minFan: 8,
+      });
       expect([...views[i].view.playerOrder]).toEqual(['p0', 'p1', 'p2', 'p3']);
     }
 
@@ -318,7 +324,7 @@ describe('协议边界与错误码', () => {
     const result = submitAction(conn, created.roomId, {
       clientActionId: 'a-1',
       roundId: 'round-x',
-      type: 'draw',
+      type: ClientActionType.Draw,
       playerId: created.playerId,
       baseEventSeq: 0,
     });

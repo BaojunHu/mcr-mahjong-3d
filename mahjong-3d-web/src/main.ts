@@ -1,6 +1,7 @@
 import './styles.css';
 import { AudioManager } from './audio/AudioManager';
 import { MahjongSession } from './game/MahjongSession';
+import { AppMode, RoundPhase, Wind } from './net/enums';
 import {
   PROTOCOL_VERSION,
   RULES_VERSION,
@@ -14,7 +15,7 @@ import { GameScene } from './scene/GameScene';
 interface MahjongPortApi {
   protocolVersion: number;
   rulesVersion: string;
-  mode: 'local' | 'remote';
+  mode: AppMode;
   onSend(callback: (envelope: ClientEnvelope) => void): () => void;
   getOutbox(): readonly ClientEnvelope[];
   getSnapshot(): GameSnapshot | null;
@@ -33,7 +34,7 @@ interface MahjongDebugApi {
   getTileClientPosition(tileId: string): { x: number; y: number } | null;
   getTileIds(): string[];
   selectTile(tileId: string): void;
-  startRoom(settings: { allowBelowMinFan: boolean; roundWind: 'E' | 'S' | 'W' | 'N' }): void;
+  startRoom(settings: { allowBelowMinFan: boolean; roundWind: Wind }): void;
   loadMock(id: string): void;
   setBotsPaused(paused: boolean): void;
   openMock: () => void;
@@ -108,7 +109,7 @@ window.__mahjong = {
     const view = snap?.view;
     if (!view) return;
     const discardable = view.legalActions.discardTileIds;
-    if (view.phase === 'discard' && view.activePlayerId === view.viewerId && discardable.includes(tileId)) {
+    if (view.phase === RoundPhase.Discard && view.activePlayerId === view.viewerId && discardable.includes(tileId)) {
       const pos = scene.getTileClientPosition(tileId);
       if (pos) {
         canvas.dispatchEvent(
