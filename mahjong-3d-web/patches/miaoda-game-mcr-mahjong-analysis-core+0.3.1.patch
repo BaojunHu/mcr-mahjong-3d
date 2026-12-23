@@ -13,15 +13,43 @@ index 8063f57..4ae0c2f 100644
      const occurrences = [...nonFlowerOccurrences, ...flowerOccurrences];
      return {
 diff --git a/node_modules/miaoda-game-mcr-mahjong-analysis-core/dist/settlement-research.js b/node_modules/miaoda-game-mcr-mahjong-analysis-core/dist/settlement-research.js
-index edc1c6d..2c471f5 100644
+index edc1c6d..74f8b46 100644
 --- a/node_modules/miaoda-game-mcr-mahjong-analysis-core/dist/settlement-research.js
 +++ b/node_modules/miaoda-game-mcr-mahjong-analysis-core/dist/settlement-research.js
-@@ -2,7 +2,7 @@
+@@ -1,8 +1,9 @@
+ /** Compute the authorized four-player zero-sum payment after the eight-point gate. */
  export function settleMcrWinResearch(input) {
++    const minFanThreshold = Number(globalThis.__MCR_MIN_FAN_THRESHOLD__ ?? 8);
      if (!isSeat(input.winner) || !isNonNegativeInteger(input.nonFlowerFan) ||
          !isNonNegativeInteger(input.flowerPoints) || input.flowerPoints > 8 ||
 -        input.nonFlowerFan < 8 ||
-+        input.nonFlowerFan < Number(globalThis.__MCR_MIN_FAN_THRESHOLD__ ?? 8) ||
++        input.nonFlowerFan < minFanThreshold ||
          (input.winMethod !== 'self-draw' && input.winMethod !== 'discard'))
          return null;
      if (input.winMethod === 'self-draw' && input.discarder !== null)
+@@ -13,20 +14,22 @@ export function settleMcrWinResearch(input) {
+     const totalFan = input.nonFlowerFan + input.flowerPoints;
+     if (!Number.isSafeInteger(totalFan))
+         return null;
++    // 8 番起胡（阈值 8）按国标在番数外另收 8 分底分；放宽起胡（阈值 0）只按番数结算，不加底分。
++    const basePoints = minFanThreshold > 0 ? 8 : 0;
+     const payments = [0, 0, 0, 0];
+     for (let seat = 0; seat < 4; seat++) {
+         if (seat === input.winner)
+             continue;
+         payments[seat] = input.winMethod === 'self-draw' || seat === input.discarder
+-            ? 8 + totalFan
+-            : 8;
++            ? basePoints + totalFan
++            : basePoints;
+         if (!Number.isSafeInteger(payments[seat]))
+             return null;
+     }
+     const received = payments.reduce((sum, payment) => sum + payment, 0);
+     if (!Number.isSafeInteger(received))
+         return null;
+-    const deltas = payments.map((payment, seat) => seat === input.winner ? received : -payment);
++    const deltas = payments.map((payment, seat) => seat === input.winner ? received : (payment === 0 ? 0 : -payment));
+     return { totalFan, deltas, payments };
+ }
+ function isSeat(value) {

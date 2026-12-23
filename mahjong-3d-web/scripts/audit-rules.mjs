@@ -20,6 +20,10 @@ function parseId(id) {
   return { face: idx >= 0 ? id.slice(0, idx) : id, copy: Number(idx >= 0 ? id.slice(idx + 1) : 0) };
 }
 
+function sameDeltas(actual, expected) {
+  return Array.isArray(actual) && actual.length === expected.length && actual.every((v, i) => v === expected[i]);
+}
+
 function faceRank(face) {
   const suit = face.slice(-1);
   if (suit === 'm') return Number(face[0]);
@@ -116,7 +120,11 @@ function runKnownRegression() {
     if (!settle || settle.totalFan !== 4) {
       throw new Error('relaxed-gate: 放宽门槛后 4 番手牌应能正常结算');
     }
-    console.log('[known-case] 放宽 8 番门槛（娱乐规则）：同一手牌返回可和 4 番，结算正常');
+    // 放弃 8 分底分后，4 番点炮：仅点炮者付 4 分，其余两家不输不赢
+    if (!sameDeltas(settle.deltas, [4, -4, 0, 0])) {
+      throw new Error(`relaxed-gate: 4 番点炮结算不应含 8 分底分，实际 deltas=${JSON.stringify(settle.deltas)}`);
+    }
+    console.log('[known-case] 放宽 8 番门槛（4 番可胡、不计 8 分底分）：点炮结算 +4 / -4 / 0 / 0');
   } finally {
     globalThis.__MCR_MIN_FAN_THRESHOLD__ = 8;
   }

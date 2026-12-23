@@ -83,7 +83,7 @@ export interface FourPlayerSetup {
 
 export function createAndJoinFour(
   ctx: TestContext,
-  options?: { seed?: number; allowBelowMinFan?: boolean; roomName?: string },
+  options?: { seed?: number; requireEightFan?: boolean; roomName?: string },
 ): FourPlayerSetup {
   const connections = [0, 1, 2, 3].map((i) => ctx.pool.connect(`client-${i + 1}`));
   const host = connections[0];
@@ -91,7 +91,7 @@ export function createAndJoinFour(
     name: options?.roomName,
     playerName: '玩家1',
     seed: options?.seed ?? 20261222,
-    settings: { allowBelowMinFan: options?.allowBelowMinFan ?? false, roundWind: 'E' },
+    settings: { requireEightFan: options?.requireEightFan ?? false, roundWind: 'E' },
   });
   const created = payloadOf(host, 'room_created') as RoomCreatedPayload;
   const roomId = created.roomId;
@@ -116,7 +116,7 @@ export function createAndJoinFour(
 
 export function startFourPlayerGame(
   ctx: TestContext,
-  options?: { seed?: number; allowBelowMinFan?: boolean },
+  options?: { seed?: number; requireEightFan?: boolean },
 ): FourPlayerSetup {
   const setup = createAndJoinFour(ctx, options);
   for (const conn of setup.connections) {

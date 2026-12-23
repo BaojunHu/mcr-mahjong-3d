@@ -54,12 +54,12 @@ export interface ActionResult {
 }
 
 export interface RoomSettingsInfo {
-  /** 是否启用“不足 8 番也可和牌”的宽松规则 */
-  allowBelowMinFan: boolean;
+  /** 是否启用 8 番起胡（默认关闭：不足 8 番也可和牌，且结算不计 8 分底分） */
+  requireEightFan: boolean;
   roundWind: Wind;
   /** 机器人强度：简单 / 普通 / 困难 */
   botLevel?: BotLevel;
-  /** 当前房间的起胡番数阈值（标准 8，宽松 0） */
+  /** 当前房间的起胡番数阈值（8 番起胡为 8，否则为 0） */
   minFan: number;
 }
 
@@ -83,6 +83,14 @@ export interface ScoreboardState {
   bots: string[];
 }
 
+/** 结算时公开的和牌者牌组（暗手含和牌张）。 */
+export interface WinningHandInfo {
+  concealed: McrPhysicalTile[];
+  winningTileId: string;
+  melds: Array<{ kind: string; tiles: McrPhysicalTile[] }>;
+  flowers?: McrPhysicalTile[];
+}
+
 export interface PlayerViewPayload {
   roomId: string;
   roundId: string;
@@ -103,6 +111,8 @@ export interface PlayerViewPayload {
   roomSettings?: RoomSettingsInfo;
   /** 累计记分板与每局历史（远程模式由服务端下发） */
   scoreboard?: ScoreboardState;
+  /** 仅结算时提供：和牌者完整牌组（暗手、副露、花牌） */
+  winningHand?: WinningHandInfo | null;
 }
 
 export type GameSnapshot = PlayerViewPayload;

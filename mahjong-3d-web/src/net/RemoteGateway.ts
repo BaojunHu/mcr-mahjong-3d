@@ -99,7 +99,7 @@ export class RemoteGateway implements GameGateway {
   createRoom(input: {
     playerName: string;
     settings: {
-      allowBelowMinFan: boolean;
+      requireEightFan: boolean;
       roundWind: Wind;
       botLevel?: BotLevel;
     };

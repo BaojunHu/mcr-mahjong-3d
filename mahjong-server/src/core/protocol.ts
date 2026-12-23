@@ -27,6 +27,7 @@ import type {
   ScoreboardState,
   SeatIndex,
   SeatPlayerId,
+  WinningHandInfo,
 } from './types.js';
 
 export {
@@ -79,6 +80,8 @@ export interface PlayerViewPayload {
   lastDiscard: { tileId: string; playerId: string } | null;
   roomSettings: RoomSettingsInfoPayload;
   scoreboard: ScoreboardState;
+  /** 仅结算时提供：和牌者的完整牌组（暗手、副露、花牌）。 */
+  winningHand?: WinningHandInfo | null;
 }
 
 /** 已按观看者裁剪的规则事件（隐藏信息置 null），附带牌局级递增序号。 */
@@ -226,7 +229,7 @@ const botLevelSchema = z.nativeEnum(BotLevel) satisfies z.ZodType<BotLevel>;
 
 const roomSettingsSchema = z
   .object({
-    allowBelowMinFan: z.boolean().optional(),
+    requireEightFan: z.boolean().optional(),
     roundWind: windSchema.optional(),
     botLevel: botLevelSchema.optional(),
   })

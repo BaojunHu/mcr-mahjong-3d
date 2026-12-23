@@ -2,6 +2,7 @@ import {
   analyzeMcrHand,
   analyzeMcrHandProgress,
   type McrDeclaredMeld,
+  type McrPhysicalTile,
   type McrStructureTile,
 } from 'miaoda-game-mcr-mahjong-analysis-core';
 import type { McrClaimOption } from 'miaoda-game-mcr-mahjong-rules';
@@ -50,12 +51,19 @@ import { decideBotClaim, decideBotTurn, describeDecision } from '../rules/bot';
 import { describeClaimOption, faceLabel, isFlowerFace, parseTileId, sortTiles } from '../rules/faces';
 import { GameScene } from '../scene/GameScene';
 import { buildMockScenario, findMockScenario } from '../debug/mockScenarios';
-import { Hud, type ActionButton, type HudUpdate, type RoomFormSettings, type TingHintView } from '../ui/Hud';
+import {
+  Hud,
+  type ActionButton,
+  type HudUpdate,
+  type ResultHandGroup,
+  type RoomFormSettings,
+  type TingHintView,
+} from '../ui/Hud';
 
 type HumanActionInput = Omit<ClientAction, 'clientActionId' | 'roundId' | 'baseEventSeq'>;
 
 interface RoomSettingsState {
-  allowBelowMinFan: boolean;
+  requireEightFan: boolean;
   roundWind: Wind;
   botLevel: BotLevel;
 }
@@ -128,7 +136,7 @@ function roleLabel(snapshot: GameSnapshot, playerId: string): string {
   const playerName = snapshot.scoreboard?.names[playerId]?.trim();
   if (playerId === view.viewerId) return playerName ? `${playerName}（你）` : '你';
   const role = ROLE_BY_REL[rel] ?? `玩家${rel}`;
-  return playerName ? `${role}·${playerName}` : role;
+  return playerName && playerName !== role ? `${playerName}（${role}）` : role;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -178,7 +186,7 @@ export class MahjongSession {
       const local = new LocalGateway({
         seed: Math.floor(Math.random() * 0x7fffffff),
         roundWind: this.settings.roundWind,
-        allowBelowMinFan: this.settings.allowBelowMinFan,
+        requireEightFan: this.settings.requireEightFan,
       });
       this.localGateway = local;
       this.gateway = local;
@@ -211,7 +219,7 @@ export class MahjongSession {
       onJoinRoom: (roomId) => this.joinRoom(roomId),
       onReadyRoom: () => this.remoteGateway?.setReady(true),
       onStartGame: () => this.remoteGateway?.startGame(),
-      onLeaveRoom: () => this.remoteGateway?.leaveRoom(),
+      onLeaveRoom: () => this.requestLeaveRoom(),
       onPlayerNameChange: (name) => this.onPlayerNameChange(name),
     });
     this.hud.configureRoomModal(this.mode);
@@ -233,7 +241,21 @@ export class MahjongSession {
   }
 
   private handleRouteEvent = (): void => {
-    this.applyRoute(parseRoute());
+    const target = parseRoute();
+    if (
+      this.mode === AppMode.Remote &&
+      this.remoteGateway?.roomId &&
+      this.currentRoute === AppRoute.Game &&
+      target === AppRoute.Lobby
+    ) {
+      // 浏览器返回键：对局中退回大厅视为“离开对局”，先恢复地址再做二次确认
+      if (window.location.hash !== routeHash(AppRoute.Game)) {
+        window.history.pushState(null, '', routeHash(AppRoute.Game));
+      }
+      this.requestLeaveRoom();
+      return;
+    }
+    this.applyRoute(target);
   };
 
   private goRoute(route: AppRoute, replace = false): void {
@@ -249,6 +271,7 @@ export class MahjongSession {
     if (this.mode === AppMode.Local) {
       this.currentRoute = AppRoute.Game;
       this.hud.setRoute(AppRoute.Game);
+      this.hud.setLeaveMatchVisible(false);
       return;
     }
     if (route === AppRoute.Game && !this.snapshot) {
@@ -258,6 +281,7 @@ export class MahjongSession {
     }
     this.currentRoute = route;
     this.hud.setRoute(route);
+    this.hud.setLeaveMatchVisible(route === AppRoute.Game && Boolean(this.remoteGateway?.roomId));
     if (route === AppRoute.Game) {
       this.hud.hideLobby();
       return;
@@ -273,6 +297,28 @@ export class MahjongSession {
 
   private closeLobby(): void {
     if (this.mode === AppMode.Remote && this.snapshot) this.goRoute(AppRoute.Game);
+  }
+
+  /** 离开房间/对局统一入口：先二次确认，再真正发送离开请求。 */
+  private requestLeaveRoom(): void {
+    const gateway = this.remoteGateway;
+    if (this.mode !== AppMode.Remote || !gateway || !gateway.roomId) return;
+    const status = this.lobbyState?.status;
+    const playing = status ? status === RoomStatus.Playing : this.currentRoute === AppRoute.Game;
+    this.hud.showConfirm({
+      title: playing ? '离开对局？' : '离开房间？',
+      message: playing
+        ? '确认离开当前对局吗？离开后将退出房间并结束当前牌局；如果房间内没有其他真人，房间会被销毁。'
+        : '确认离开当前房间吗？如果房间内没有其他玩家，房间会被销毁。',
+      confirmLabel: playing ? '确认离开对局' : '确认离开',
+      cancelLabel: '取消',
+      danger: true,
+      onConfirm: () => this.leaveRemoteRoom(),
+    });
+  }
+
+  private leaveRemoteRoom(): void {
+    this.remoteGateway?.leaveRoom();
   }
 
   private handleRoomSettingsCancelled(): void {
@@ -375,6 +421,7 @@ export class MahjongSession {
       window.clearTimeout(this.resultTimer);
       this.resultTimer = null;
     }
+    this.hud.hideConfirm();
     this.hud.hideResult();
     this.goRoute(AppRoute.Lobby);
     this.remoteGateway?.listRooms();
@@ -456,15 +503,15 @@ export class MahjongSession {
     try {
       const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
       if (raw) {
-        const parsed = JSON.parse(raw) as { allowBelowMinFan?: unknown; roundWind?: unknown; botLevel?: unknown };
+        const parsed = JSON.parse(raw) as { requireEightFan?: unknown; roundWind?: unknown; botLevel?: unknown };
         const roundWind = isWind(parsed.roundWind) ? parsed.roundWind : Wind.East;
         const botLevel: BotLevel = isBotLevel(parsed.botLevel) ? parsed.botLevel : BotLevel.Easy;
-        return { allowBelowMinFan: Boolean(parsed.allowBelowMinFan), roundWind, botLevel };
+        return { requireEightFan: Boolean(parsed.requireEightFan), roundWind, botLevel };
       }
     } catch {
       // ignore storage errors
     }
-    return { allowBelowMinFan: false, roundWind: Wind.East, botLevel: BotLevel.Easy };
+    return { requireEightFan: false, roundWind: Wind.East, botLevel: BotLevel.Easy };
   }
 
   private saveSettings(): void {
@@ -485,7 +532,7 @@ export class MahjongSession {
 
   private handleStartRoom(settings: RoomFormSettings): void {
     this.settings = {
-      allowBelowMinFan: settings.allowBelowMinFan,
+      requireEightFan: settings.requireEightFan,
       roundWind: settings.roundWind,
       botLevel: settings.botLevel ?? BotLevel.Easy,
     };
@@ -496,7 +543,7 @@ export class MahjongSession {
         this.remoteGateway?.createRoom({
           playerName,
           settings: {
-            allowBelowMinFan: settings.allowBelowMinFan,
+            requireEightFan: settings.requireEightFan,
             roundWind: settings.roundWind,
             botLevel: settings.botLevel ?? BotLevel.Easy,
           },
@@ -575,7 +622,7 @@ export class MahjongSession {
     local.newRound({
       seed,
       roundWind: settings.roundWind,
-      allowBelowMinFan: settings.allowBelowMinFan,
+      requireEightFan: settings.requireEightFan,
     });
     this.logRoundInit();
     this.queuePump();
@@ -629,7 +676,7 @@ export class MahjongSession {
   private logRoundInit(): void {
     const snap = this.snapshot;
     if (!snap) return;
-    const allowBelow = Boolean(snap.roomSettings?.allowBelowMinFan);
+    const requireEight = Boolean(snap.roomSettings?.requireEightFan);
     const env = this.port.emit('round_init', {
       roomId: snap.roomId,
       roundId: snap.roundId,
@@ -641,7 +688,7 @@ export class MahjongSession {
     this.hud.appendPortEntry({
       seq: env.seq,
       type: 'round_init',
-      summary: `新开牌局 · ${snap.viewerId} 视角 · ${snap.rulesetId} · ${allowBelow ? '不足8番可胡' : '8番起胡'}`,
+      summary: `新开牌局 · ${snap.viewerId} 视角 · ${snap.rulesetId} · ${requireEight ? '8番起胡' : '不足8番可胡'}`,
       json: JSON.stringify({ v: env.v, type: env.type, seq: env.seq, payload: env.payload }),
     });
   }
@@ -721,9 +768,41 @@ export class MahjongSession {
       this.resultTimer = null;
       if (this.snapshot?.roundId === snap.roundId) {
         const winTileFace = snap.view.winResult?.winningTile.face;
-        this.hud.showResult(snap, winTileFace ? this.thumbForFace(winTileFace) : undefined);
+        this.hud.showResult(
+          snap,
+          winTileFace ? this.thumbForFace(winTileFace) : undefined,
+          this.buildResultHandGroups(snap),
+        );
       }
     }, 720);
+  }
+
+  /** 把结算公开的和牌牌组转换为缩略图分组：暗手（含和牌张）、副露、花牌。 */
+  private buildResultHandGroups(snap: GameSnapshot): ResultHandGroup[] {
+    const hand = snap.winningHand;
+    if (!hand) return [];
+    const groups: ResultHandGroup[] = [];
+    const tileIcon = (tile: McrPhysicalTile, highlight = false) => ({
+      src: this.thumbForFace(tile.face),
+      alt: faceLabel(tile.face),
+      highlight,
+    });
+    const concealed = sortTiles(hand.concealed).map((tile) => tileIcon(tile, tile.id === hand.winningTileId));
+    if (concealed.length > 0) groups.push({ label: '暗手', tiles: concealed });
+    hand.melds.forEach((meld, index) => {
+      const kindLabel = meld.kind === MeldKind.Kong ? '杠' : meld.kind === MeldKind.Pung ? '碰' : '吃';
+      groups.push({
+        label: `副露 ${index + 1} · ${kindLabel}`,
+        tiles: sortTiles(meld.tiles).map((tile) => tileIcon(tile)),
+      });
+    });
+    if (hand.flowers?.length) {
+      groups.push({
+        label: '花牌',
+        tiles: hand.flowers.map((tile) => ({ src: this.thumbForFace(tile.face), alt: faceLabel(tile.face) })),
+      });
+    }
+    return groups;
   }
 
   private onRuleEvent(event: RuleEvent): void {
@@ -1273,9 +1352,9 @@ export class MahjongSession {
     }
 
     const roundWind = WIND_CHARS[view.roundWind] ?? '东';
-    const allowBelow = Boolean(snap.roomSettings?.allowBelowMinFan);
+    const requireEight = Boolean(snap.roomSettings?.requireEightFan);
     const engineLabel = this.mode === AppMode.Remote ? '联机服务端' : '本地规则引擎';
-    const modeText = `${engineLabel} · ${snap.rulesetId} · 圈风${roundWind} · ${allowBelow ? '不足8番可胡' : '8番起胡'}`;
+    const modeText = `${engineLabel} · ${snap.rulesetId} · 圈风${roundWind} · ${requireEight ? '8番起胡' : '不足8番可胡'}`;
     const update: HudUpdate = {
       snapshot: snap,
       selectedTileId: this.selectedTileId,

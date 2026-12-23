@@ -33,13 +33,13 @@ export interface LocalGatewayOptions {
   seed?: number;
   viewerId?: string;
   roundWind?: Wind;
-  allowBelowMinFan?: boolean;
+  requireEightFan?: boolean;
 }
 
 export interface NewRoundOptions {
   seed?: number;
   roundWind?: Wind;
-  allowBelowMinFan?: boolean;
+  requireEightFan?: boolean;
 }
 
 /**
@@ -60,7 +60,7 @@ export class LocalGateway implements GameGateway {
   private seed: number;
   private readonly viewerId: string;
   private roundWind: Wind;
-  private allowBelowMinFan: boolean;
+  private requireEightFan: boolean;
 
   private readonly snapshotHandlers = new Set<(s: GameSnapshot) => void>();
   private readonly eventHandlers = new Set<(e: RuleEvent) => void>();
@@ -70,8 +70,8 @@ export class LocalGateway implements GameGateway {
     this.seed = options.seed ?? 20261222;
     this.viewerId = options.viewerId ?? HUMAN_ID;
     this.roundWind = options.roundWind ?? Wind.East;
-    this.allowBelowMinFan = options.allowBelowMinFan ?? false;
-    applyFanGate(this.allowBelowMinFan);
+    this.requireEightFan = options.requireEightFan ?? false;
+    applyFanGate(this.requireEightFan);
     this.state = this.createInitialState(this.seed);
     this.syncDerived();
   }
@@ -101,8 +101,8 @@ export class LocalGateway implements GameGateway {
     const opts: NewRoundOptions = typeof options === 'number' ? { seed: options } : options ?? {};
     this.seed = opts.seed ?? Math.floor(Math.random() * 0x7fffffff);
     if (opts.roundWind) this.roundWind = opts.roundWind;
-    if (opts.allowBelowMinFan !== undefined) this.allowBelowMinFan = opts.allowBelowMinFan;
-    applyFanGate(this.allowBelowMinFan);
+    if (opts.requireEightFan !== undefined) this.requireEightFan = opts.requireEightFan;
+    applyFanGate(this.requireEightFan);
     this.state = this.createInitialState(this.seed);
     this.syncDerived();
     this.emitSnapshot();
@@ -110,7 +110,7 @@ export class LocalGateway implements GameGateway {
 
   /** 调试/快捷测试：直接载入构造好的规则状态（跳过随机对局） */
   loadMockState(state: McrRoundState): void {
-    applyFanGate(this.allowBelowMinFan);
+    applyFanGate(this.requireEightFan);
     this.seed = state.initialSeed;
     this.roundWind = state.roundWind as Wind;
     this.state = state;
@@ -156,7 +156,7 @@ export class LocalGateway implements GameGateway {
 
   async submit(action: ClientAction): Promise<ActionResult> {
     // 确保规则库阈值与当前房间设置一致（新建房间后、或跨页面调试后）
-    applyFanGate(this.allowBelowMinFan);
+    applyFanGate(this.requireEightFan);
     if (action.roundId !== this.roundId) {
       return {
         clientActionId: action.clientActionId,
@@ -218,11 +218,26 @@ export class LocalGateway implements GameGateway {
       initialWallCount: this.initialWallCount,
       lastDiscard: this.lastDiscard,
       roomSettings: {
-        allowBelowMinFan: this.allowBelowMinFan,
+        requireEightFan: this.requireEightFan,
         roundWind: this.roundWind,
         botLevel: BotLevel.Easy,
-        minFan: this.allowBelowMinFan ? RELAXED_MIN_FAN : STANDARD_MIN_FAN,
+        minFan: this.requireEightFan ? STANDARD_MIN_FAN : RELAXED_MIN_FAN,
       },
+      winningHand: this.buildWinningHand(),
+    };
+  }
+
+  private buildWinningHand(): GameSnapshot['winningHand'] {
+    const win = this.state.winResult;
+    if (!win) return null;
+    return {
+      concealed: (this.state.hands[win.winnerId] ?? []).map((tile) => ({ ...tile })),
+      winningTileId: win.winningTile.id,
+      melds: (this.state.melds[win.winnerId] ?? []).map((meld) => ({
+        kind: meld.kind,
+        tiles: meld.tiles.map((tile) => ({ ...tile })),
+      })),
+      flowers: (this.state.flowers[win.winnerId] ?? []).map((tile) => ({ ...tile })),
     };
   }
 

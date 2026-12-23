@@ -199,7 +199,7 @@ export const MOCK_SCENARIOS: readonly MockScenarioInfo[] = [
   { id: MockScenarioId.Ting, label: '听牌提示', description: '你已听 1筒 / 3筒，查看听牌提示面板（已暂停自动动作）', pauseBots: true },
   { id: MockScenarioId.DiscardWin, label: '胡（点炮）', description: '他家打出 7万，你的清一色可点和' },
   { id: MockScenarioId.SelfDraw, label: '胡（自摸）', description: '轮到你出牌，清一色自摸和牌' },
-  { id: MockScenarioId.BelowEight, label: '不足8番形似胡', description: '牌型已成但只有 4 番：标准模式只给吃+解释；宽松模式可胡' },
+  { id: MockScenarioId.BelowEight, label: '不足8番形似胡', description: '牌型已成但只有 4 番：开启「8 番起胡」时只给吃+解释；默认关闭时可胡并只按 4 番结算' },
   { id: MockScenarioId.DrawGame, label: '流局', description: '牌墙摸完，直接展示流局结算' },
   { id: MockScenarioId.Flower, label: '补花', description: '轮到你补花（已暂停自动动作，点「继续」执行）', pauseBots: true },
 ];

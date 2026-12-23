@@ -15,7 +15,7 @@ function makeSnapshot(roomId: string): RoomSnapshot {
       hostPlayerId: 'p0',
       createdAt: 1,
       status: RoomStatus.Waiting,
-      settings: { allowBelowMinFan: false, roundWind: Wind.East, botLevel: BotLevel.Easy },
+      settings: { requireEightFan: false, roundWind: Wind.East, botLevel: BotLevel.Easy },
       seed: null,
     },
     players: [

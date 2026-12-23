@@ -12,7 +12,7 @@
 6、计分的疑问
 <div class="result-card panel"><div class="result-head"><div class="result-title-wrap"><div class="result-kicker">本局结束</div><h2 class="result-title">上家 和牌</h2><p class="result-subtitle">自摸 · 共 4 番</p></div><div class="result-tile"><span class="result-tile-label">和牌张</span></div></div><div class="fan-list"><div class="fan-item"><div class="fan-name"><span class="fan-label">不求人</span></div><span class="fan-points">4 番</span></div></div><div class="settle-list"><div class="settle-item"><span class="settle-name">你</span><span class="settle-value minus">-12</span></div><div class="settle-item"><span class="settle-name">下家</span><span class="settle-value minus">-12</span></div><div class="settle-item"><span class="settle-name">对家</span><span class="settle-value minus">-12</span></div><div class="settle-item"><span class="settle-name">上家</span><span class="settle-value plus">+36</span></div></div><button class="btn primary result-again" type="button">再来一局</button></div>
 
- 6.1为什么胡了四番 一个人输十二分  （对局开始的时候 已经设置了 【启用不足8番起胡的规则】 改名字）
+ 6.1为什么胡了四番 一个人输十二分  （对局开始的时候 已经设置了 【启用不足8番起胡的规则】 那你计分的时候也要把把 8分给去掉把。 【启用不足8番起胡的规则】 改为【8番起胡】默认关闭）
  6.2 胡了没有说明 是自摸，还是点炮，还是什么海底捞月，杠上开花啥的 没有打印出来
  6.3 没有将胡的用户名字输出出来，
  6.4 没有讲 胡的牌组 显示在结算画面。 期望还要显示 胡的哪一张。

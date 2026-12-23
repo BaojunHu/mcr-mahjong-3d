@@ -69,7 +69,7 @@ describe('人数不足补机器人', () => {
       playerName: '房主',
       userId: 'host-user',
       seed: 20261222,
-      settings: { allowBelowMinFan: true, roundWind: 'E', botLevel: 'easy' },
+      settings: { requireEightFan: false, roundWind: 'E', botLevel: 'easy' },
     });
     const created = payloadOf(host, 'room_created');
     send(host, 'start_game', { roomId: created.roomId });
@@ -122,7 +122,7 @@ describe('人数不足补机器人', () => {
       playerName: '单人',
       userId: 'solo',
       seed: 13579,
-      settings: { allowBelowMinFan: true, roundWind: 'E', botLevel: 'easy' },
+      settings: { requireEightFan: false, roundWind: 'E', botLevel: 'easy' },
     });
     const created = payloadOf(host, 'room_created');
     const roomId = created.roomId;
@@ -187,8 +187,17 @@ describe('人数不足补机器人', () => {
     if (record.outcome === 'draw') {
       expect(deltas).toEqual([0, 0, 0, 0]);
       expect(finalView.scoreboard.history[0].totalFan).toBe(0);
+      expect(finalView.winningHand ?? null).toBeNull();
     } else {
       expect(record.totalFan).toBeGreaterThan(0);
+      // 结算时公开和牌者牌组：暗手含和牌张 + 副露，总计不少于 14 张实体牌
+      const winningHand = finalView.winningHand;
+      expect(winningHand).toBeTruthy();
+      expect(winningHand?.concealed.some((tile) => tile.id === winningHand.winningTileId)).toBe(true);
+      const totalTiles =
+        (winningHand?.concealed.length ?? 0) +
+        (winningHand?.melds.reduce((sum, meld) => sum + meld.tiles.length, 0) ?? 0);
+      expect(totalTiles).toBeGreaterThanOrEqual(14);
     }
     expect(payloadOf(host, 'room_state').state.status).toBe('finished');
   });

@@ -35,7 +35,7 @@ interface MahjongDebugApi {
   getTileClientPosition(tileId: string): { x: number; y: number } | null;
   getTileIds(): string[];
   selectTile(tileId: string): void;
-  startRoom(settings: { allowBelowMinFan: boolean; roundWind: Wind }): void;
+  startRoom(settings: { requireEightFan: boolean; roundWind: Wind }): void;
   loadMock(id: string): void;
   setBotsPaused(paused: boolean): void;
   openMock: () => void;

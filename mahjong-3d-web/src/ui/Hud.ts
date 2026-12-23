@@ -21,6 +21,12 @@ export interface ActionTileIcon {
   alt: string;
 }
 
+/** 结算画面「和牌牌组」展示用：一组牌的缩略图，highlight 标记和牌张 */
+export interface ResultHandGroup {
+  label: string;
+  tiles: Array<{ src: string; alt: string; highlight?: boolean }>;
+}
+
 export interface ActionButton {
   key: string;
   label: string;
@@ -62,7 +68,7 @@ export interface PortEntry {
 export type RoomWind = Wind;
 
 export interface RoomFormSettings {
-  allowBelowMinFan: boolean;
+  requireEightFan: boolean;
   roundWind: Wind;
   botLevel?: BotLevel;
 }
@@ -128,9 +134,21 @@ export class Hud {
   private readonly modalTitle: HTMLElement;
   private readonly modalSubtitle: HTMLElement;
   private readonly modalTile: HTMLElement;
+  private readonly resultHand: HTMLElement;
+  private readonly resultHandSub: HTMLElement;
+  private readonly resultHandGroups: HTMLElement;
   private readonly fanList: HTMLElement;
   private readonly settleList: HTMLElement;
   private readonly modalAgain: HTMLButtonElement;
+  private readonly modalLeave: HTMLButtonElement;
+  private readonly btnLeaveMatch: HTMLButtonElement;
+  private readonly confirmModal: HTMLElement;
+  private readonly confirmTitle: HTMLElement;
+  private readonly confirmMessage: HTMLElement;
+  private readonly confirmOk: HTMLButtonElement;
+  private readonly confirmCancel: HTMLButtonElement;
+  private confirmOnOk: (() => void) | null = null;
+  private confirmOnCancel: (() => void) | null = null;
   private readonly toast: HTMLElement;
   private readonly roomModal: HTMLElement;
   private readonly roomTitle: HTMLElement;
@@ -158,7 +176,7 @@ export class Hud {
   private lastSnapshot: GameSnapshot | null = null;
   private readonly mockModal: HTMLElement;
   private readonly pauseChip: HTMLButtonElement;
-  private readonly roomBelowMin: HTMLInputElement;
+  private readonly roomEightFan: HTMLInputElement;
   private readonly roomWindButtons: HTMLButtonElement[] = [];
   private readonly roomBotLevelButtons: HTMLButtonElement[] = [];
   private readonly nameModal: HTMLElement;
@@ -167,6 +185,7 @@ export class Hud {
   private roomWind: Wind = Wind.East;
   private roomBotLevel: BotLevel = BotLevel.Easy;
   private hasRoomCode = false;
+  private remoteMode = false;
   private toastTimer: number | null = null;
   private portOpen = window.innerWidth >= 1500;
   private readonly playerRows = new Map<string, HTMLElement>();
@@ -191,7 +210,7 @@ export class Hud {
     const status = el('div', 'top-status');
     this.pillRound = el('span', 'pill', '圈风 东');
     this.pillWall = el('span', 'pill', '牌墙 89');
-    this.pillRule = el('span', 'pill rule', '8 番起胡');
+    this.pillRule = el('span', 'pill rule relaxed', '不足8番可胡');
     this.pillTurn = el('span', 'pill accent', '准备中');
     status.append(this.pillRound, this.pillWall, this.pillRule, this.pillTurn);
 
@@ -217,11 +236,15 @@ export class Hud {
     this.btnPort.type = 'button';
     this.btnPort.title = '查看前端上送口消息';
     this.btnPort.addEventListener('click', () => this.togglePort());
+    this.btnLeaveMatch = el('button', 'btn ghost small hidden leave-match-btn', '离开对局');
+    this.btnLeaveMatch.type = 'button';
+    this.btnLeaveMatch.title = '离开当前对局并退出房间';
+    this.btnLeaveMatch.addEventListener('click', () => this.callbacks.onLeaveRoom());
     const btnNew = el('button', 'btn primary small', '创建房间');
     btnNew.type = 'button';
     btnNew.title = '创建房间并设置对局规则';
     btnNew.addEventListener('click', () => this.callbacks.onCreateRoom());
-    topActions.append(lobbyBtn, mockBtn, debugLink, this.btnMute, this.btnPort, btnNew);
+    topActions.append(lobbyBtn, mockBtn, debugLink, this.btnMute, this.btnPort, this.btnLeaveMatch, btnNew);
     topbar.append(brand, status, topActions);
     this.root.append(topbar);
 
@@ -291,6 +314,15 @@ export class Hud {
     titleWrap.append(this.modalTitle, this.modalSubtitle);
     this.modalTile = el('div', 'result-tile');
     modalHead.append(titleWrap, this.modalTile);
+
+    // 和牌牌组（暗手 + 副露 + 花牌）
+    this.resultHand = el('div', 'result-hand hidden');
+    const handHead = el('div', 'result-hand-head');
+    this.resultHandSub = el('span', 'result-hand-sub', '');
+    handHead.append(el('span', 'result-hand-title', '和牌牌组'), this.resultHandSub);
+    this.resultHandGroups = el('div', 'result-hand-groups');
+    this.resultHand.append(handHead, this.resultHandGroups);
+
     this.fanList = el('div', 'fan-list');
     this.settleList = el('div', 'settle-list');
     this.modalAgain = el('button', 'btn primary result-again', '再来一局');
@@ -299,7 +331,14 @@ export class Hud {
       this.hideResult();
       this.callbacks.onNewRound();
     });
-    card.append(modalHead, this.fanList, this.settleList, this.modalAgain);
+    this.modalLeave = el('button', 'btn ghost result-leave', '离开房间');
+    this.modalLeave.type = 'button';
+    this.modalLeave.addEventListener('click', () => {
+      this.callbacks.onLeaveRoom();
+    });
+    const resultActions = el('div', 'result-actions');
+    resultActions.append(this.modalAgain, this.modalLeave);
+    card.append(modalHead, this.resultHand, this.fanList, this.settleList, resultActions);
     this.modal.append(card);
     this.root.append(this.modal);
 
@@ -320,16 +359,16 @@ export class Hud {
     const ruleRow = el('div', 'setting-row');
     const ruleInfo = el('div', 'setting-info');
     ruleInfo.append(
-      el('span', 'setting-name', '启用不足 8 番起胡的规则'),
-      el('span', 'setting-desc', '关闭：按国标标准 8 番起胡；开启：牌型成立即可和牌，不足 8 番也允许（仅本地娱乐）。'),
+      el('span', 'setting-name', '8 番起胡'),
+      el('span', 'setting-desc', '关闭（默认）：不足 8 番也可和牌，结算不计 8 分底分；开启：按国标 8 番起胡，结算含 8 分底分。'),
     );
     const switchLabel = el('label', 'switch');
-    this.roomBelowMin = el('input');
-    this.roomBelowMin.type = 'checkbox';
-    this.roomBelowMin.id = 'setting-below-min';
+    this.roomEightFan = el('input');
+    this.roomEightFan.type = 'checkbox';
+    this.roomEightFan.id = 'setting-eight-fan';
     const switchTrack = el('span', 'switch-track');
     switchTrack.append(el('span', 'switch-thumb'));
-    switchLabel.append(this.roomBelowMin, switchTrack);
+    switchLabel.append(this.roomEightFan, switchTrack);
     ruleRow.append(ruleInfo, switchLabel);
 
     const windRow = el('div', 'setting-row');
@@ -396,7 +435,7 @@ export class Hud {
     this.roomStartBtn.type = 'button';
     this.roomStartBtn.addEventListener('click', () => {
       const settings: RoomFormSettings = {
-        allowBelowMinFan: this.roomBelowMin.checked,
+        requireEightFan: this.roomEightFan.checked,
         roundWind: this.roomWind,
         botLevel: this.roomBotLevel,
       };
@@ -408,6 +447,34 @@ export class Hud {
     roomCard.append(roomHead, settingList, roomActions);
     this.roomModal.append(roomCard);
     this.root.append(this.roomModal);
+
+    // 二次确认弹窗（离开对局 / 离开房间等危险操作）
+    this.confirmModal = el('div', 'modal-backdrop hidden confirm-modal');
+    const confirmCard = el('div', 'room-card confirm-card panel');
+    const confirmHead = el('div', 'room-head');
+    confirmHead.append(el('div', 'result-kicker', 'CONFIRM'));
+    this.confirmTitle = el('h2', 'room-title', '离开对局？');
+    this.confirmMessage = el('p', 'room-subtitle', '');
+    confirmHead.append(this.confirmTitle, this.confirmMessage);
+    const confirmActions = el('div', 'room-actions');
+    this.confirmCancel = el('button', 'btn ghost', '取消');
+    this.confirmCancel.type = 'button';
+    this.confirmCancel.addEventListener('click', () => {
+      const cb = this.confirmOnCancel;
+      this.hideConfirm();
+      cb?.();
+    });
+    this.confirmOk = el('button', 'btn danger', '确认离开');
+    this.confirmOk.type = 'button';
+    this.confirmOk.addEventListener('click', () => {
+      const cb = this.confirmOnOk;
+      this.hideConfirm();
+      cb?.();
+    });
+    confirmActions.append(this.confirmCancel, this.confirmOk);
+    confirmCard.append(confirmHead, confirmActions);
+    this.confirmModal.append(confirmCard);
+    this.root.append(this.confirmModal);
 
     // 创建 / 加入房间前的昵称确认弹窗
     this.nameModal = el('div', 'modal-backdrop hidden name-modal');
@@ -658,7 +725,7 @@ export class Hud {
   openRoomSettings(settings: RoomFormSettings): void {
     this.roomWind = settings.roundWind;
     this.roomBotLevel = settings.botLevel ?? BotLevel.Easy;
-    this.roomBelowMin.checked = settings.allowBelowMinFan;
+    this.roomEightFan.checked = settings.requireEightFan;
     this.syncRoomWindButtons();
     this.syncRoomBotLevelButtons();
     this.roomModal.classList.remove('hidden');
@@ -673,6 +740,8 @@ export class Hud {
   }
 
   configureRoomModal(mode: AppMode): void {
+    this.remoteMode = mode === AppMode.Remote;
+    this.modalLeave.classList.toggle('hidden', !this.remoteMode);
     if (mode === AppMode.Remote) {
       this.roomTitle.textContent = '创建联机房间';
       this.roomSub.textContent = '配置对局设置并创建房间，其他设备可在房间列表中选择加入';
@@ -682,6 +751,36 @@ export class Hud {
       this.roomSub.textContent = '配置本局对局设置，点击「开始对局」后生效';
       this.roomStartBtn.textContent = '开始对局';
     }
+  }
+
+  setLeaveMatchVisible(visible: boolean): void {
+    this.btnLeaveMatch.classList.toggle('hidden', !visible);
+  }
+
+  showConfirm(options: {
+    title: string;
+    message: string;
+    confirmLabel?: string;
+    cancelLabel?: string;
+    danger?: boolean;
+    onConfirm: () => void;
+    onCancel?: () => void;
+  }): void {
+    this.confirmTitle.textContent = options.title;
+    this.confirmMessage.textContent = options.message;
+    this.confirmOk.textContent = options.confirmLabel ?? '确认';
+    this.confirmOk.classList.toggle('danger', options.danger !== false);
+    this.confirmOk.classList.toggle('primary', options.danger === false);
+    this.confirmCancel.textContent = options.cancelLabel ?? '取消';
+    this.confirmOnOk = options.onConfirm;
+    this.confirmOnCancel = options.onCancel ?? null;
+    this.confirmModal.classList.remove('hidden');
+  }
+
+  hideConfirm(): void {
+    this.confirmModal.classList.add('hidden');
+    this.confirmOnOk = null;
+    this.confirmOnCancel = null;
   }
 
   setPlayerName(name: string): void {
@@ -972,9 +1071,9 @@ export class Hud {
     const view = snap.view;
     this.pillRound.textContent = `圈风 ${WIND_CHARS[view.roundWind] ?? '东'}`;
     this.pillWall.textContent = `牌墙 ${view.wallCount}`;
-    const allowBelow = Boolean(snap.roomSettings?.allowBelowMinFan);
-    this.pillRule.textContent = allowBelow ? '不足8番可胡' : '8 番起胡';
-    this.pillRule.classList.toggle('relaxed', allowBelow);
+    const requireEight = Boolean(snap.roomSettings?.requireEightFan);
+    this.pillRule.textContent = requireEight ? '8 番起胡' : '不足8番可胡';
+    this.pillRule.classList.toggle('relaxed', !requireEight);
     this.pillTurn.textContent = update.turnText;
     this.pillTurn.classList.toggle('thinking', update.pending);
     if (this.portStatus.dataset.mode !== update.modeText) {
@@ -1038,11 +1137,7 @@ export class Hud {
       const rel = (i - viewerIdx + 4) % 4;
       const role = pid === view.viewerId ? '你' : ROLE_BY_INDEX[rel] ?? `玩家${rel + 1}`;
       const playerName = snap.scoreboard?.names[pid]?.trim();
-      name.textContent = playerName
-        ? pid === view.viewerId
-          ? `${playerName}（你）`
-          : `${role} · ${playerName}`
-        : role;
+      name.textContent = playerName && playerName !== role ? `${playerName}（${role}）` : role;
       name.title = name.textContent;
       const isViewer = pid === view.viewerId;
       const handCount = isViewer ? view.ownHand.length : (view.otherHandCounts[pid] ?? 0);
@@ -1186,7 +1281,20 @@ export class Hud {
     }, 2600);
   }
 
-  showResult(snap: GameSnapshot, winTileSrc?: string): void {
+  /** 座位称呼：联机有昵称时输出「昵称（下家）」这种格式，本地模式退回「下家 / 你」。 */
+  private seatName(snap: GameSnapshot, pid: string): string {
+    const view = snap.view;
+    const order = view.playerOrder;
+    const viewerIdx = order.indexOf(view.viewerId);
+    const idx = order.indexOf(pid);
+    const rel = ((idx >= 0 ? idx : 0) - (viewerIdx >= 0 ? viewerIdx : 0) + 4) % 4;
+    const role = pid === view.viewerId ? '你' : ROLE_BY_INDEX[rel] ?? `玩家${rel}`;
+    const nickname = snap.scoreboard?.names[pid]?.trim();
+    if (!nickname || nickname === role) return role;
+    return `${nickname}（${role}）`;
+  }
+
+  showResult(snap: GameSnapshot, winTileSrc?: string, handGroups: ResultHandGroup[] = []): void {
     if (this.resultVisible) return;
     const view = snap.view;
     const win = view.winResult;
@@ -1196,20 +1304,16 @@ export class Hud {
     this.fanList.innerHTML = '';
     this.settleList.innerHTML = '';
     this.modalTile.innerHTML = '';
+    this.resultHandGroups.innerHTML = '';
+    this.resultHand.classList.add('hidden');
 
     const order = view.playerOrder;
-    const viewerIdx = order.indexOf(view.viewerId);
 
     if (win) {
-      const winnerRole = win.winnerId === view.viewerId ? '你' : ROLE_BY_INDEX[(order.indexOf(win.winnerId) - viewerIdx + 4) % 4];
-      const discarderRole =
-        win.discarderId === null
-          ? null
-          : win.discarderId === view.viewerId
-            ? '你'
-            : ROLE_BY_INDEX[(order.indexOf(win.discarderId) - viewerIdx + 4) % 4];
-      this.modalTitle.textContent = `${winnerRole} 和牌`;
-      const methodText = win.winMethod === WinMethod.SelfDraw ? '自摸' : discarderRole ? `点和 · ${discarderRole} 出牌` : '点和';
+      const winnerLabel = this.seatName(snap, win.winnerId);
+      const discarderLabel = win.discarderId === null ? null : this.seatName(snap, win.discarderId);
+      this.modalTitle.textContent = `${winnerLabel} 和牌`;
+      const methodText = win.winMethod === WinMethod.SelfDraw ? '自摸' : discarderLabel ? `点和 · ${discarderLabel} 出牌` : '点和';
       const analysis = win.analysis as unknown as {
         total?: number;
         nonFlowerTotal?: number;
@@ -1229,6 +1333,28 @@ export class Hud {
         img.className = 'result-tile-img';
         const label = el('span', 'result-tile-label', '和牌张');
         this.modalTile.append(label, img);
+      }
+
+      if (handGroups.length > 0) {
+        const totalTiles = handGroups.reduce((sum, group) => sum + group.tiles.length, 0);
+        this.resultHandSub.textContent = `共 ${totalTiles} 张`;
+        for (const group of handGroups) {
+          const groupEl = el('div', 'result-hand-group');
+          groupEl.append(el('span', 'result-hand-group-label', group.label));
+          const strip = el('div', 'result-hand-tiles');
+          for (const tile of group.tiles) {
+            const img = new Image();
+            img.src = tile.src;
+            img.alt = tile.alt;
+            img.className = `result-hand-tile${tile.highlight ? ' winning' : ''}`;
+            img.title = tile.highlight ? `${tile.alt}（和牌张）` : tile.alt;
+            img.draggable = false;
+            strip.append(img);
+          }
+          groupEl.append(strip);
+          this.resultHandGroups.append(groupEl);
+        }
+        this.resultHand.classList.remove('hidden');
       }
 
       const grouped = new Map<string, { name: string; points: number; count: number }>();
@@ -1262,8 +1388,7 @@ export class Hud {
       for (const pid of order) {
         const delta = win.settlement.deltas[pid] ?? 0;
         const row = el('div', 'settle-item');
-        const role = pid === view.viewerId ? '你' : ROLE_BY_INDEX[(order.indexOf(pid) - viewerIdx + 4) % 4];
-        row.append(el('span', 'settle-name', role));
+        row.append(el('span', 'settle-name', this.seatName(snap, pid)));
         const valueText = delta > 0 ? `+${delta}` : delta < 0 ? `${delta}` : '不输不赢';
         row.append(
           el('span', `settle-value ${delta > 0 ? 'plus' : delta < 0 ? 'minus' : 'zero'}`, valueText),

@@ -178,7 +178,7 @@ export class RoomManager {
   }): RoomCreatedPayload {
     const id = this.generateRoomId();
     const settings: RoomSettings = {
-      allowBelowMinFan: input.settings?.allowBelowMinFan ?? DEFAULT_ROOM_SETTINGS.allowBelowMinFan,
+      requireEightFan: input.settings?.requireEightFan ?? DEFAULT_ROOM_SETTINGS.requireEightFan,
       roundWind: input.settings?.roundWind ?? DEFAULT_ROOM_SETTINGS.roundWind,
       botLevel: input.settings?.botLevel ?? DEFAULT_ROOM_SETTINGS.botLevel,
     };
@@ -782,7 +782,7 @@ export class RoomManager {
   }
 
   private settingsInfo(settings: RoomSettings): RoomSettingsInfo {
-    return { ...settings, minFan: settings.allowBelowMinFan ? 0 : 8 };
+    return { ...settings, minFan: settings.requireEightFan ? 8 : 0 };
   }
 
   private toPublicPlayer(player: PlayerRecord): PlayerPublic {
@@ -896,7 +896,7 @@ export class RoomManager {
       createdAt: meta.createdAt,
       status: meta.status,
       settings: {
-        allowBelowMinFan: meta.settings.allowBelowMinFan,
+        requireEightFan: meta.settings.requireEightFan ?? false,
         roundWind: meta.settings.roundWind,
         botLevel: meta.settings.botLevel ?? DEFAULT_ROOM_SETTINGS.botLevel,
       },

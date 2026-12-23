@@ -16,7 +16,7 @@ import { RULES_VERSION, toMcrRoundAction } from './protocol.js';
 import type { ClientAction, PlayerViewPayload, ProjectedRuleEvent } from './protocol.js';
 import { SEAT_IDS } from './types.js';
 import type { McrRoundPlayerView } from 'miaoda-game-mcr-mahjong-rules';
-import type { RoomSettings, ScoreboardState } from './types.js';
+import type { RoomSettings, ScoreboardState, WinningHandInfo } from './types.js';
 
 export interface ViewMeta {
   roomId: string;
@@ -46,7 +46,7 @@ export class GameController {
   constructor(private readonly clock: Clock) {}
 
   createRound(settings: RoomSettings, seed?: number): McrRoundState {
-    applyFanGate(settings.allowBelowMinFan);
+    applyFanGate(settings.requireEightFan);
     return createMcrRound({
       playerIds: [...SEAT_IDS],
       seed: seed ?? randomSeed(),
@@ -55,7 +55,7 @@ export class GameController {
   }
 
   applyAction(state: McrRoundState, settings: RoomSettings, action: ClientAction): ApplyActionResult {
-    applyFanGate(settings.allowBelowMinFan);
+    applyFanGate(settings.requireEightFan);
     let result: ReturnType<typeof applyMcrRoundAction>;
     try {
       result = applyMcrRoundAction(state, toMcrRoundAction(action));
@@ -88,7 +88,7 @@ export class GameController {
 
   /** 供服务端机器人读取某个座位的合法动作安全视图。 */
   playerView(state: McrRoundState, viewerId: string, settings: RoomSettings): McrRoundPlayerView {
-    applyFanGate(settings.allowBelowMinFan);
+    applyFanGate(settings.requireEightFan);
     return createMcrRoundPlayerView(state, viewerId);
   }
 
@@ -98,7 +98,7 @@ export class GameController {
     settings: RoomSettings,
     meta: ViewMeta,
   ): PlayerViewPayload {
-    applyFanGate(settings.allowBelowMinFan);
+    applyFanGate(settings.requireEightFan);
     const view = createMcrRoundPlayerView(state, viewerId);
     // rulesetId 在两个包里都是 'mcr-single-hand-v1'，这里直接沿用视图字段。
     const rulesetId = String(view.rulesetId);
@@ -115,14 +115,32 @@ export class GameController {
       initialWallCount: meta.initialWallCount,
       lastDiscard: meta.lastDiscard,
       roomSettings: {
-        allowBelowMinFan: settings.allowBelowMinFan,
+        requireEightFan: settings.requireEightFan,
         roundWind: settings.roundWind,
         botLevel: settings.botLevel,
-        minFan: settings.allowBelowMinFan ? 0 : 8,
+        minFan: settings.requireEightFan ? 8 : 0,
       },
       scoreboard: meta.scoreboard,
+      winningHand: buildWinningHand(state),
     };
   }
+}
+
+/** 结算时构造和牌者牌组：暗手（含和牌张）+ 副露 + 花牌，供前端结算画面展示。 */
+export function buildWinningHand(state: McrRoundState): WinningHandInfo | null {
+  const win = state.winResult;
+  if (!win) return null;
+  const hand = state.hands[win.winnerId] ?? [];
+  const melds = state.melds[win.winnerId] ?? [];
+  return {
+    concealed: hand.map((tile) => ({ ...tile })),
+    winningTileId: win.winningTile.id,
+    melds: melds.map((meld) => ({
+      kind: meld.kind,
+      tiles: meld.tiles.map((tile) => ({ ...tile })),
+    })),
+    flowers: (state.flowers[win.winnerId] ?? []).map((tile) => ({ ...tile })),
+  };
 }
 
 export function deriveDiscards(state: McrRoundState): Record<string, McrPhysicalTile[]> {

@@ -33,10 +33,10 @@ describe('房间与牌局流程', () => {
       expect(views[i].roomId).toBe(roomId);
       expect(views[i].view.rulesetId).toBe('mcr-single-hand-v1');
       expect(views[i].roomSettings).toEqual({
-        allowBelowMinFan: false,
+        requireEightFan: false,
         roundWind: 'E',
         botLevel: 'easy',
-        minFan: 8,
+        minFan: 0,
       });
       expect([...views[i].view.playerOrder]).toEqual(['p0', 'p1', 'p2', 'p3']);
     }
@@ -80,12 +80,12 @@ describe('房间与牌局流程', () => {
     expect(joined.players.map((p) => p.id)).toEqual(['p0', 'p1', 'p2', 'p3']);
   });
 
-  it('宽松番数设置随房间保存并下发', () => {
+  it('8番起胡设置随房间保存并下发', () => {
     const ctx = createTestContext();
-    const setup = startFourPlayerGame(ctx, { allowBelowMinFan: true });
+    const setup = startFourPlayerGame(ctx, { requireEightFan: true });
     const view = currentView(setup.identities[0].conn);
-    expect(view.roomSettings.allowBelowMinFan).toBe(true);
-    expect(view.roomSettings.minFan).toBe(0);
+    expect(view.roomSettings.requireEightFan).toBe(true);
+    expect(view.roomSettings.minFan).toBe(8);
   });
 
   it('动作确认、事件序号、幂等与过期/越权校验', () => {
@@ -257,6 +257,32 @@ describe('房间与牌局流程', () => {
     const state = payloadOf(setup.host, 'room_state');
     expect(state.state.players.map((p) => p.id)).toEqual(['p0', 'p2', 'p3']);
     expect(state.state.hostPlayerId).toBe('p0');
+  });
+
+  it('单人房间对局中主动离开会销毁房间并释放用户', () => {
+    const ctx = createTestContext();
+    const host = ctx.pool.connect('solo-host');
+    send(host, 'create_room', {
+      playerName: '房主',
+      userId: 'solo-user',
+      seed: 20261222,
+      settings: { requireEightFan: false, roundWind: 'E', botLevel: 'easy' },
+    });
+    const created = payloadOf(host, 'room_created');
+    send(host, 'start_game', { roomId: created.roomId });
+    expect(currentView(host).view.phase).toBe('discard');
+
+    send(host, 'leave_room', { roomId: created.roomId });
+    expect(payloadOf(host, 'room_left').roomId).toBe(created.roomId);
+
+    // 房间无其他真人 → 销毁，不再出现在房间列表
+    send(host, 'list_rooms', {});
+    expect(payloadOf(host, 'room_list').rooms.map((room) => room.id)).not.toContain(created.roomId);
+    expect(ctx.service.roomManager.listRooms()).toHaveLength(0);
+
+    // 同一用户可再次创建房间，不再报 ALREADY_IN_ROOM
+    send(host, 'create_room', { playerName: '房主', userId: 'solo-user' });
+    expect(payloadOf(host, 'room_created').roomId).toBeTruthy();
   });
 
   it('对局中玩家永久离场会中止当前牌局并回到等待状态', () => {

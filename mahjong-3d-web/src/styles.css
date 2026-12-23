@@ -3334,3 +3334,136 @@ html.force-landscape #app {
     transition-duration: 0.001ms !important;
   }
 }
+
+/* ---------- 离开对局与二次确认 ---------- */
+.top-actions .leave-match-btn.hidden {
+  display: none;
+}
+
+.top-actions .leave-match-btn {
+  color: #9b3d2e;
+  border-color: rgba(184, 69, 53, 0.28);
+  background: rgba(255, 246, 242, 0.86);
+}
+
+.top-actions .leave-match-btn:hover:not(:disabled) {
+  background: rgba(255, 235, 229, 0.96);
+  border-color: rgba(184, 69, 53, 0.46);
+}
+
+.confirm-modal {
+  z-index: 49;
+}
+
+.confirm-card {
+  width: min(420px, 94vw);
+  animation: cardIn 0.24s cubic-bezier(0.2, 0.9, 0.3, 1.1) both;
+}
+
+.confirm-card .room-actions {
+  margin-top: 18px;
+}
+
+/* ---------- 结算：和牌牌组 ---------- */
+.result-hand {
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgba(255, 253, 247, 0.82);
+  border: 1px solid rgba(122, 92, 62, 0.12);
+}
+
+.result-hand.hidden {
+  display: none;
+}
+
+.result-hand-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.result-hand-title {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--ink);
+  letter-spacing: 0.06em;
+}
+
+.result-hand-sub {
+  font-size: 10.5px;
+  font-weight: 650;
+  color: var(--ink-faint);
+}
+
+.result-hand-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.result-hand-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.result-hand-group-label {
+  flex: none;
+  min-width: 58px;
+  font-size: 10.5px;
+  font-weight: 750;
+  color: var(--ink-soft);
+}
+
+.result-hand-tiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.result-hand-tile {
+  width: 30px;
+  height: 40px;
+  object-fit: cover;
+  border-radius: 4px;
+  border: 1px solid rgba(120, 90, 60, 0.22);
+  background: #fffaf0;
+}
+
+.result-hand-tile.winning {
+  border-color: #d98a3d;
+  box-shadow: 0 0 0 2px rgba(255, 179, 71, 0.45);
+}
+
+/* ---------- 结算：底部操作区 ---------- */
+.result-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.result-actions .result-again {
+  flex: 1;
+  width: auto;
+}
+
+.result-leave {
+  flex: none;
+  padding: 12px 16px;
+  font-size: 13.5px;
+  justify-content: center;
+}
+
+.result-leave.hidden {
+  display: none;
+}
+
+/* 结算栏：昵称较长时换行显示 */
+.settle-name {
+  max-width: 100%;
+  text-align: center;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}

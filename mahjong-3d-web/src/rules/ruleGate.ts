@@ -6,15 +6,15 @@ interface FanGateGlobal {
 }
 
 /**
- * 控制规则库（analysis-core，经 patch-package 打补丁）的起胡番数阈值：
- * - 标准国标：8 番起胡；
- * - 娱乐规则：允许不足 8 番起胡（阈值 0）。
+ * 控制规则库（analysis-core，经 patch-package 打补丁）的起胡番数与结算底分：
+ * - `requireEightFan = true`：标准国标 8 番起胡（阈值 8，结算另计 8 分底分）；
+ * - `requireEightFan = false`（默认）：不足 8 番也可和牌（阈值 0，结算不再计 8 分底分）。
  * 规则库读取 globalThis.__MCR_MIN_FAN_THRESHOLD__，默认缺省值仍为 8。
  */
-export function applyFanGate(allowBelowMinFan: boolean): void {
-  (globalThis as FanGateGlobal).__MCR_MIN_FAN_THRESHOLD__ = allowBelowMinFan
-    ? RELAXED_MIN_FAN
-    : STANDARD_MIN_FAN;
+export function applyFanGate(requireEightFan: boolean): void {
+  (globalThis as FanGateGlobal).__MCR_MIN_FAN_THRESHOLD__ = requireEightFan
+    ? STANDARD_MIN_FAN
+    : RELAXED_MIN_FAN;
 }
 
 export function currentMinFan(): number {

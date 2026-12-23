@@ -1,5 +1,14 @@
+import type { McrPhysicalTile } from 'miaoda-game-mcr-mahjong-analysis-core';
 import type { McrRoundState } from 'miaoda-game-mcr-mahjong-rules';
 import { BotLevel, HandOutcome, RoomStatus, WinMethod, Wind } from './enums.js';
+
+/** 结算时公开的和牌者牌组（暗手含和牌张）。 */
+export interface WinningHandInfo {
+  concealed: McrPhysicalTile[];
+  winningTileId: string;
+  melds: Array<{ kind: string; tiles: McrPhysicalTile[] }>;
+  flowers: McrPhysicalTile[];
+}
 
 export type SeatIndex = 0 | 1 | 2 | 3;
 export const SEAT_IDS = ['p0', 'p1', 'p2', 'p3'] as const;
@@ -7,7 +16,8 @@ export type SeatPlayerId = (typeof SEAT_IDS)[number];
 export const MAX_PLAYERS = 4;
 
 export interface RoomSettings {
-  allowBelowMinFan: boolean;
+  /** 是否启用 8 番起胡（默认关闭：不足 8 番也可和牌，且结算不计 8 分底分） */
+  requireEightFan: boolean;
   roundWind: Wind;
   botLevel: BotLevel;
 }
@@ -17,7 +27,7 @@ export interface RoomSettingsInfo extends RoomSettings {
 }
 
 export const DEFAULT_ROOM_SETTINGS: RoomSettings = {
-  allowBelowMinFan: false,
+  requireEightFan: false,
   roundWind: Wind.East,
   botLevel: BotLevel.Easy,
 };
