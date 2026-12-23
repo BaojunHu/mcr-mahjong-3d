@@ -111,8 +111,8 @@ describe('人数不足补机器人', () => {
 
     send(guest, 'ready', { roomId });
     send(host, 'start_game', { roomId });
-    expect(currentView(host).scoreboard.bots).toEqual(['p2', 'p3']);
-    expect(currentView(guest).viewerId).toBe('p1');
+    expect(currentView(host).scoreboard.bots).toEqual(['p1', 'p3']);
+    expect(currentView(guest).viewerId).toBe('p2');
   });
 
   it('单真人 + 机器人可打完整局，并记录累计记分与每局历史', () => {

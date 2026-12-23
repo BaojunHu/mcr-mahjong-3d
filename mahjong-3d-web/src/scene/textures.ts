@@ -928,7 +928,20 @@ export function createPlaqueTexture(role: string, windLabel: string): THREE.Canv
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = '#3a2c22';
-  ctx.fillText(role, 138, h / 2 + 2);
+  const maxTextWidth = w - 138 - 18;
+  let fontSize = 48;
+  let label = role;
+  while (fontSize > 24 && ctx.measureText(label).width > maxTextWidth) {
+    fontSize -= 2;
+    setFont(ctx, fontSize, 700, SANS_FONT);
+  }
+  if (ctx.measureText(label).width > maxTextWidth) {
+    while (label.length > 1 && ctx.measureText(`${label}…`).width > maxTextWidth) {
+      label = label.slice(0, -1);
+    }
+    label = `${label}…`;
+  }
+  ctx.fillText(label, 138, h / 2 + 2);
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;

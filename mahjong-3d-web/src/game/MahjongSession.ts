@@ -5,7 +5,7 @@ import {
   type McrStructureTile,
 } from 'miaoda-game-mcr-mahjong-analysis-core';
 import type { McrClaimOption } from 'miaoda-game-mcr-mahjong-rules';
-import { HUMAN_ID as FALLBACK_PLAYER_ID, PLAYER_NAMES, WIND_CHARS } from '../config';
+import { HUMAN_ID as FALLBACK_PLAYER_ID, WIND_CHARS } from '../config';
 import { AudioManager } from '../audio/AudioManager';
 import { DataPort } from '../net/DataPort';
 import { LocalGateway, makeClientAction } from '../net/LocalGateway';
@@ -61,7 +61,8 @@ interface RoomSettingsState {
 }
 
 const SETTINGS_STORAGE_KEY = 'mahjong3d.roomSettings.v1';
-const PLAYER_NAME_STORAGE_KEY = 'mahjong3d.playerName.v1';
+const PLAYER_NAME_STORAGE_KEY = 'mahjong3d.playerName.confirmed.v1';
+const LEGACY_PLAYER_NAME_STORAGE_KEYS = ['mahjong3d.playerName.v1', 'mahjong3d.playerName.v2'];
 
 const REMOTE_ERROR_TEXT: Partial<Record<ErrorCode, string>> = {
   [ErrorCode.RoomFull]: '房间已满',
@@ -93,14 +94,18 @@ function loadPlayerName(): string {
   } catch {
     // ignore storage errors
   }
-  const name = `玩家${Math.floor(10 + Math.random() * 90)}`;
-  savePlayerName(name);
-  return name;
+  return '';
 }
 
 function savePlayerName(name: string): void {
   try {
-    window.localStorage.setItem(PLAYER_NAME_STORAGE_KEY, name);
+    const trimmed = name.trim();
+    if (trimmed) {
+      window.localStorage.setItem(PLAYER_NAME_STORAGE_KEY, trimmed);
+      for (const key of LEGACY_PLAYER_NAME_STORAGE_KEYS) window.localStorage.removeItem(key);
+    } else {
+      window.localStorage.removeItem(PLAYER_NAME_STORAGE_KEY);
+    }
   } catch {
     // ignore storage errors
   }
@@ -116,12 +121,14 @@ const ROLE_BY_REL = ['你', '下家', '对家', '上家'];
 
 function roleLabel(snapshot: GameSnapshot, playerId: string): string {
   const view = snapshot.view;
-  if (playerId === view.viewerId) return '你';
   const order = view.playerOrder;
   const vi = order.indexOf(view.viewerId);
   const pi = order.indexOf(playerId);
   const rel = (pi - vi + 4) % 4;
-  return PLAYER_NAMES[playerId] ?? ROLE_BY_REL[rel] ?? `玩家${rel}`;
+  const playerName = snapshot.scoreboard?.names[playerId]?.trim();
+  if (playerId === view.viewerId) return playerName ? `${playerName}（你）` : '你';
+  const role = ROLE_BY_REL[rel] ?? `玩家${rel}`;
+  return playerName ? `${role}·${playerName}` : role;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -152,6 +159,7 @@ export class MahjongSession {
   private lobbyState: LobbyState | null = null;
   private currentRoute: AppRoute = AppRoute.Lobby;
   private playerName = loadPlayerName();
+  private confirmedPlayerName = this.playerName;
   private muted = false;
   private disposed = false;
   private tingCacheKey = '';
@@ -279,27 +287,37 @@ export class MahjongSession {
 
   private onPlayerNameChange(name: string): void {
     this.playerName = name;
-    savePlayerName(name);
   }
 
-  private ensurePlayerName(): string {
+  private ensureConfirmedPlayerName(onReady: (name: string) => void): void {
     const fromHud = this.hud.getPlayerName();
-    const name = (fromHud || this.playerName).trim().slice(0, 24);
-    if (!name) {
-      const fallback = `玩家${Math.floor(10 + Math.random() * 90)}`;
-      this.playerName = fallback;
-      this.hud.setPlayerName(fallback);
-      savePlayerName(fallback);
-      return fallback;
+    const candidate = (fromHud || this.playerName).trim().slice(0, 24);
+    const cached = this.confirmedPlayerName.trim().slice(0, 24);
+    if (cached && candidate === cached) {
+      this.playerName = cached;
+      onReady(cached);
+      return;
     }
-    this.playerName = name;
-    savePlayerName(name);
-    return name;
+    this.hud.promptPlayerName(candidate, (name) => {
+      const confirmed = name.trim().slice(0, 24);
+      if (!confirmed) return;
+      this.playerName = confirmed;
+      this.confirmedPlayerName = confirmed;
+      savePlayerName(confirmed);
+      onReady(confirmed);
+    });
   }
 
   private onClickCreateRoom(): void {
     if (this.mode === AppMode.Remote && this.remoteGateway?.roomId) {
       this.hud.showToast('你已在房间中，请先离开当前房间', ToastTone.Error);
+      return;
+    }
+    if (this.mode === AppMode.Remote) {
+      this.ensureConfirmedPlayerName(() => {
+        this.hud.hideLobby();
+        this.openRoomSettings();
+      });
       return;
     }
     this.openRoomSettings();
@@ -315,12 +333,13 @@ export class MahjongSession {
   }
 
   private joinRoom(roomId: string): void {
-    if (this.mode !== AppMode.Remote || !this.remoteGateway) return;
-    if (this.remoteGateway.roomId) {
+    const gateway = this.remoteGateway;
+    if (this.mode !== AppMode.Remote || !gateway) return;
+    if (gateway.roomId) {
       this.hud.showToast('你已在房间中，请先离开当前房间', ToastTone.Error);
       return;
     }
-    this.remoteGateway.joinRoom(roomId, this.ensurePlayerName());
+    this.ensureConfirmedPlayerName((playerName) => gateway.joinRoom(roomId, playerName));
   }
 
   private onRemoteRoomState(state: LobbyState | null): void {
@@ -473,13 +492,15 @@ export class MahjongSession {
     this.saveSettings();
     this.hud.hideRoomSettings();
     if (this.mode === AppMode.Remote) {
-      this.remoteGateway?.createRoom({
-        playerName: this.ensurePlayerName(),
-        settings: {
-          allowBelowMinFan: settings.allowBelowMinFan,
-          roundWind: settings.roundWind,
-          botLevel: settings.botLevel ?? BotLevel.Easy,
-        },
+      this.ensureConfirmedPlayerName((playerName) => {
+        this.remoteGateway?.createRoom({
+          playerName,
+          settings: {
+            allowBelowMinFan: settings.allowBelowMinFan,
+            roundWind: settings.roundWind,
+            botLevel: settings.botLevel ?? BotLevel.Easy,
+          },
+        });
       });
       return;
     }

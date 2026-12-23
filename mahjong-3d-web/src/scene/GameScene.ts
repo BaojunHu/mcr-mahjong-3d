@@ -614,12 +614,14 @@ export class GameScene {
       const wind = winds[(i - dealerIdx + 4) % 4];
       const rel = (i - viewerIdx + 4) % 4;
       const role = pid === view.viewerId ? '你' : roleByRel[rel] ?? `玩家${i + 1}`;
-      const key = `${role}:${wind}`;
+      const playerName = snapshot.scoreboard?.names[pid]?.trim();
+      const plaqueLabel = playerName ? `${role} ${playerName}` : role;
+      const key = `${plaqueLabel}:${wind}`;
       if (this.plaqueKeys.get(pid) !== key) {
         this.plaqueKeys.set(pid, key);
         const oldMat = mesh.material as THREE.MeshBasicMaterial;
         const cached = this.plaqueTextures.get(key);
-        const tex = cached ?? createPlaqueTexture(role, wind);
+        const tex = cached ?? createPlaqueTexture(plaqueLabel, wind);
         if (!cached) this.plaqueTextures.set(key, tex);
         oldMat.map = tex;
         oldMat.needsUpdate = true;

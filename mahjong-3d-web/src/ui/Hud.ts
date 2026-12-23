@@ -161,6 +161,9 @@ export class Hud {
   private readonly roomBelowMin: HTMLInputElement;
   private readonly roomWindButtons: HTMLButtonElement[] = [];
   private readonly roomBotLevelButtons: HTMLButtonElement[] = [];
+  private readonly nameModal: HTMLElement;
+  private readonly namePromptInput: HTMLInputElement;
+  private namePromptConfirm: ((name: string) => void) | null = null;
   private roomWind: Wind = Wind.East;
   private roomBotLevel: BotLevel = BotLevel.Easy;
   private hasRoomCode = false;
@@ -406,6 +409,47 @@ export class Hud {
     this.roomModal.append(roomCard);
     this.root.append(this.roomModal);
 
+    // 创建 / 加入房间前的昵称确认弹窗
+    this.nameModal = el('div', 'modal-backdrop hidden name-modal');
+    const nameCard = el('div', 'room-card name-card panel');
+    const nameHead = el('div', 'room-head');
+    nameHead.append(
+      el('div', 'result-kicker', 'PLAYER NAME'),
+      el('h2', 'room-title', '确认你的昵称'),
+      el('p', 'room-subtitle', '创建或加入房间前请先确认昵称，确认后会记住，下次无需再次填写。'),
+    );
+    const nameField = el('label', 'lobby-name-field name-field');
+    nameField.append(el('span', 'lobby-field-label', '昵称（必填）'));
+    this.namePromptInput = el('input', 'lobby-name-input');
+    this.namePromptInput.type = 'text';
+    this.namePromptInput.maxLength = 24;
+    this.namePromptInput.required = true;
+    this.namePromptInput.placeholder = '请输入你的昵称';
+    this.namePromptInput.addEventListener('animationend', () => {
+      this.namePromptInput.classList.remove('shake');
+    });
+    this.namePromptInput.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        this.submitNamePrompt();
+      } else if (ev.key === 'Escape') {
+        ev.preventDefault();
+        this.hideNamePrompt();
+      }
+    });
+    nameField.append(this.namePromptInput);
+    const nameActions = el('div', 'room-actions');
+    const nameCancel = el('button', 'btn ghost', '取消');
+    nameCancel.type = 'button';
+    nameCancel.addEventListener('click', () => this.hideNamePrompt());
+    const nameConfirm = el('button', 'btn primary', '确认并继续');
+    nameConfirm.type = 'button';
+    nameConfirm.addEventListener('click', () => this.submitNamePrompt());
+    nameActions.append(nameCancel, nameConfirm);
+    nameCard.append(nameHead, nameField, nameActions);
+    this.nameModal.append(nameCard);
+    this.root.append(this.nameModal);
+
     // 联机大厅 / 等待房间（全屏页面）
     this.lobbyModal = el('div', 'lobby-page hidden');
     const lobbyShell = el('div', 'lobby-shell');
@@ -428,11 +472,15 @@ export class Hud {
     const listView = el('div', 'lobby-grid');
     const side = el('aside', 'lobby-side');
     const nameWrap = el('label', 'lobby-name-field');
-    nameWrap.append(el('span', 'lobby-field-label', '你的昵称'));
+    nameWrap.append(el('span', 'lobby-field-label', '你的昵称（必填）'));
     this.lobbyNameInput = el('input', 'lobby-name-input');
     this.lobbyNameInput.type = 'text';
     this.lobbyNameInput.maxLength = 24;
-    this.lobbyNameInput.placeholder = '输入玩家昵称';
+    this.lobbyNameInput.required = true;
+    this.lobbyNameInput.placeholder = '请输入昵称后创建或加入房间';
+    this.lobbyNameInput.addEventListener('animationend', () => {
+      this.lobbyNameInput.classList.remove('shake');
+    });
     this.lobbyNameInput.addEventListener('input', () => {
       this.callbacks.onPlayerNameChange(this.lobbyNameInput.value.trim());
     });
@@ -446,7 +494,10 @@ export class Hud {
     const lobbyCreate = el('button', 'btn primary lobby-create-btn', '创建房间');
     lobbyCreate.type = 'button';
     lobbyCreate.addEventListener('click', () => {
-      this.hideLobby();
+      if (!this.lobbyNameInput.value.trim()) {
+        this.rejectEmptyName(this.lobbyNameInput, '请输入昵称后再创建房间');
+        return;
+      }
       this.callbacks.onCreateRoom();
     });
     const lobbyRefresh = el('button', 'btn ghost lobby-refresh-btn', '刷新房间列表');
@@ -639,6 +690,46 @@ export class Hud {
 
   getPlayerName(): string {
     return this.lobbyNameInput.value.trim();
+  }
+
+  focusPlayerNameInput(): void {
+    this.lobbyNameInput.focus();
+  }
+
+  promptPlayerName(initial: string, onConfirm: (name: string) => void): void {
+    this.namePromptInput.value = initial.trim().slice(0, 24);
+    this.namePromptConfirm = onConfirm;
+    this.nameModal.classList.remove('hidden');
+    window.requestAnimationFrame(() => {
+      this.namePromptInput.focus();
+      this.namePromptInput.select();
+    });
+  }
+
+  private hideNamePrompt(): void {
+    this.nameModal.classList.add('hidden');
+    this.namePromptConfirm = null;
+  }
+
+  private rejectEmptyName(input: HTMLInputElement, message: string): void {
+    this.showToast(message, ToastTone.Error);
+    input.focus();
+    input.classList.remove('shake');
+    void input.offsetWidth;
+    input.classList.add('shake');
+  }
+
+  private submitNamePrompt(): void {
+    const name = this.namePromptInput.value.trim().slice(0, 24);
+    if (!name) {
+      this.rejectEmptyName(this.namePromptInput, '请输入昵称后再继续');
+      return;
+    }
+    const onConfirm = this.namePromptConfirm;
+    this.nameModal.classList.add('hidden');
+    this.namePromptConfirm = null;
+    this.setPlayerName(name);
+    onConfirm?.(name);
   }
 
   setLobbyConnection(text: string, state: ConnectionStatus = ConnectionStatus.Offline): void {
@@ -946,7 +1037,13 @@ export class Hud {
       badge.textContent = WIND_CHARS[winds[(i - dealerIdx + 4) % 4]] ?? '东';
       const rel = (i - viewerIdx + 4) % 4;
       const role = pid === view.viewerId ? '你' : ROLE_BY_INDEX[rel] ?? `玩家${rel + 1}`;
-      name.textContent = role;
+      const playerName = snap.scoreboard?.names[pid]?.trim();
+      name.textContent = playerName
+        ? pid === view.viewerId
+          ? `${playerName}（你）`
+          : `${role} · ${playerName}`
+        : role;
+      name.title = name.textContent;
       const isViewer = pid === view.viewerId;
       const handCount = isViewer ? view.ownHand.length : (view.otherHandCounts[pid] ?? 0);
       const meldCount = (view.melds[pid] ?? []).length;
