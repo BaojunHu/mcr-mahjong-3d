@@ -111,6 +111,8 @@ function botDelayFor(level: BotLevel): number {
 
 const ROOM_ID_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const MAX_PROCESSED_ACTIONS = 256;
+/** 新玩家入座顺序：东 → 西 → 南 → 北 */
+const SEAT_JOIN_ORDER: readonly SeatIndex[] = [0, 2, 1, 3];
 
 export interface CreateRoomResult {
   room: RoomSummary;
@@ -929,9 +931,9 @@ export class RoomManager {
   }
 
   private pickFreeSeat(room: RoomRuntime): SeatIndex | null {
-    for (let seat = 0; seat < MAX_PLAYERS; seat += 1) {
+    for (const seat of SEAT_JOIN_ORDER) {
       const id = SEAT_IDS[seat];
-      if (!room.players.has(id)) return seat as SeatIndex;
+      if (!room.players.has(id)) return seat;
     }
     return null;
   }

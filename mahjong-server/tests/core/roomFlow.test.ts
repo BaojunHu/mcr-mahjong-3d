@@ -23,8 +23,8 @@ describe('房间与牌局流程', () => {
     const setup = startFourPlayerGame(ctx, { seed: 20261222 });
     const { identities, roomId } = setup;
 
-    expect(identities.map((i) => i.playerId)).toEqual(['p0', 'p1', 'p2', 'p3']);
-    expect(identities.map((i) => i.seat)).toEqual([0, 1, 2, 3]);
+    expect(identities.map((i) => i.playerId)).toEqual(['p0', 'p2', 'p1', 'p3']);
+    expect(identities.map((i) => i.seat)).toEqual([0, 2, 1, 3]);
     expect(new Set(identities.map((i) => i.token)).size).toBe(4);
 
     const views = identities.map((identity) => currentView(identity.conn));
@@ -57,6 +57,27 @@ describe('房间与牌局流程', () => {
 
     const lobby = payloadOf(identities[0].conn, 'room_state');
     expect(lobby.state.status).toBe('playing');
+  });
+
+  it('新玩家按东、西、南、北座位顺序依次入座', () => {
+    const ctx = createTestContext();
+    const setup = createAndJoinFour(ctx);
+    const { roomId, identities } = setup;
+    expect(identities.map((identity) => [identity.playerId, identity.seat])).toEqual([
+      ['p0', 0],
+      ['p2', 2],
+      ['p1', 1],
+      ['p3', 3],
+    ]);
+
+    // 西位离开后，下一位加入者补入第一个空位（西位）
+    send(identities[1].conn, 'leave_room', { roomId });
+    const next = ctx.pool.connect('client-5');
+    send(next, 'join_room', { roomId, playerName: '新玩家' });
+    const joined = payloadOf(next, 'room_joined');
+    expect(joined.playerId).toBe('p2');
+    expect(joined.seat).toBe(2);
+    expect(joined.players.map((p) => p.id)).toEqual(['p0', 'p1', 'p2', 'p3']);
   });
 
   it('宽松番数设置随房间保存并下发', () => {
@@ -195,7 +216,7 @@ describe('房间与牌局流程', () => {
     const ctx = createTestContext({ graceMs: 30_000 });
     const setup = startFourPlayerGame(ctx, { seed: 20261222 });
     const { roomId, identities } = setup;
-    const p1 = identities[1];
+    const p1 = identities.find((identity) => identity.playerId === 'p1')!;
     const handBefore = currentView(p1.conn).view.ownHand.map((tile) => tile.id);
 
     p1.conn.close(1000, 'network drop');
@@ -226,7 +247,7 @@ describe('房间与牌局流程', () => {
   it('宽限期满后移除断线玩家', () => {
     const ctx = createTestContext({ graceMs: 30_000 });
     const setup = createAndJoinFour(ctx);
-    const p1 = setup.identities[1];
+    const p1 = setup.identities.find((identity) => identity.playerId === 'p1')!;
     p1.conn.close(1000, 'gone');
     ctx.clock.advance(29_999);
     expect(
@@ -255,7 +276,8 @@ describe('房间与牌局流程', () => {
     const snapshots = ctxSnapshots();
     const ctx1 = createTestContext({ clock, snapshots });
     const setup = startFourPlayerGame(ctx1, { seed: 20261222 });
-    const [p0, p1] = setup.identities;
+    const p0 = setup.identities.find((identity) => identity.playerId === 'p0')!;
+    const p1 = setup.identities.find((identity) => identity.playerId === 'p1')!;
     const initial = currentView(p0.conn);
     const tileId = initial.view.legalActions.discardTileIds[0];
     const result = submitAction(
@@ -363,7 +385,7 @@ describe('协议边界与错误码', () => {
   it('替换旧连接后，旧连接被关闭', () => {
     const ctx = createTestContext();
     const setup = startFourPlayerGame(ctx);
-    const p1 = setup.identities[1];
+    const p1 = setup.identities.find((identity) => identity.playerId === 'p1')!;
     const replacement = ctx.pool.connect('p1-replacement');
     send(replacement, 'reconnect', {
       roomId: setup.roomId,

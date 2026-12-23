@@ -407,6 +407,9 @@ html.force-landscape #app {
   font-weight: 700;
   color: var(--ink);
   line-height: 1.1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .player-meta {
@@ -976,6 +979,22 @@ html.force-landscape #app {
   color: var(--ink);
 }
 
+.modal-backdrop.name-modal {
+  z-index: 48;
+}
+
+.name-card {
+  width: min(440px, 94vw);
+}
+
+.name-field {
+  margin: 16px 0 18px;
+}
+
+.name-card .lobby-field-label {
+  color: var(--ink-soft);
+}
+
 .room-subtitle {
   margin: 0;
   font-size: 12.5px;
@@ -1518,40 +1537,40 @@ html.force-landscape #app {
   font-size: 13.5px;
 }
 
-@media (max-width: 760px) {
-  .lobby-page {
+@media (max-width: 760px) and (orientation: portrait) {
+  html:not(.force-landscape) .lobby-page {
     padding: max(16px, env(safe-area-inset-top)) 12px calc(16px + env(safe-area-inset-bottom));
   }
 
-  .lobby-top {
+  html:not(.force-landscape) .lobby-top {
     flex-wrap: wrap;
   }
 
-  .lobby-title {
+  html:not(.force-landscape) .lobby-title {
     font-size: 22px;
   }
 
-  .lobby-grid {
+  html:not(.force-landscape) .lobby-grid {
     grid-template-columns: 1fr;
   }
 
-  .lobby-main {
+  html:not(.force-landscape) .lobby-main {
     min-height: 260px;
   }
 
-  .lobby-room-players {
+  html:not(.force-landscape) .lobby-room-players {
     grid-template-columns: 1fr;
   }
 
-  .lobby-wait-card {
+  html:not(.force-landscape) .lobby-wait-card {
     padding: 18px 14px;
   }
 
-  .lobby-room-actions {
+  html:not(.force-landscape) .lobby-room-actions {
     flex-direction: column;
   }
 
-  .lobby-room-actions .btn {
+  html:not(.force-landscape) .lobby-room-actions .btn {
     width: 100%;
   }
 }
@@ -1590,7 +1609,7 @@ html.force-landscape #app {
   visibility: hidden;
 }
 
-#ui.route-lobby > :not(.lobby-page):not(.room-modal):not(.toast) {
+#ui.route-lobby > :not(.lobby-page):not(.room-modal):not(.name-modal):not(.toast) {
   display: none !important;
 }
 
@@ -1788,6 +1807,31 @@ html.force-landscape #app {
 .lobby-name-input:focus {
   border-color: #2f6f60;
   box-shadow: 0 0 0 3px rgba(47, 111, 96, 0.16);
+}
+
+@keyframes nameShake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  20%,
+  60% {
+    transform: translateX(-6px);
+  }
+  40%,
+  80% {
+    transform: translateX(6px);
+  }
+}
+
+.lobby-name-input.shake,
+.lobby-name-input.shake:focus {
+  border-color: rgba(160, 56, 42, 0.72);
+  box-shadow: 0 0 0 3px rgba(160, 56, 42, 0.16);
+}
+
+.lobby-name-input.shake {
+  animation: nameShake 0.36s ease;
 }
 
 .lobby-create-card {
@@ -2346,12 +2390,12 @@ html.force-landscape #app {
   border-color: rgba(247, 239, 224, 0.4);
 }
 
-@media (max-width: 900px) {
-  .lobby-grid {
+@media (max-width: 900px) and (orientation: portrait) {
+  html:not(.force-landscape) .lobby-grid {
     grid-template-columns: 1fr;
   }
 
-  .lobby-side {
+  html:not(.force-landscape) .lobby-side {
     position: static;
     padding: 18px;
     display: grid;
@@ -2360,7 +2404,7 @@ html.force-landscape #app {
     align-items: start;
   }
 
-  .lobby-create-card {
+  html:not(.force-landscape) .lobby-create-card {
     padding-top: 0;
     border-top: none;
     border-left: 1px solid var(--lobby-line);
@@ -2368,66 +2412,66 @@ html.force-landscape #app {
   }
 }
 
-@media (max-width: 640px) {
-  .lobby-page {
+@media (max-width: 640px) and (orientation: portrait) {
+  html:not(.force-landscape) .lobby-page {
     padding: max(14px, env(safe-area-inset-top)) 12px calc(18px + env(safe-area-inset-bottom));
   }
 
-  .lobby-top {
+  html:not(.force-landscape) .lobby-top {
     flex-wrap: wrap;
     gap: 10px;
   }
 
-  .lobby-brand {
+  html:not(.force-landscape) .lobby-brand {
     flex-basis: 100%;
   }
 
-  .lobby-brand-mark {
+  html:not(.force-landscape) .lobby-brand-mark {
     width: 38px;
     height: 38px;
     font-size: 22px;
   }
 
-  .lobby-status {
+  html:not(.force-landscape) .lobby-status {
     order: 2;
     font-size: 10.5px;
     padding: 6px 10px;
   }
 
-  .lobby-close.btn.ghost {
+  html:not(.force-landscape) .lobby-close.btn.ghost {
     order: 3;
     margin-left: auto;
   }
 
-  .lobby-side {
+  html:not(.force-landscape) .lobby-side {
     display: flex;
     flex-direction: column;
     gap: 16px;
   }
 
-  .lobby-create-card {
+  html:not(.force-landscape) .lobby-create-card {
     border-left: none;
     border-top: 1px solid var(--lobby-line);
     padding-top: 16px;
     padding-left: 0;
   }
 
-  .lobby-list-head {
+  html:not(.force-landscape) .lobby-list-head {
     flex-direction: column;
     align-items: flex-start;
     gap: 4px;
   }
 
-  .lobby-list-title {
+  html:not(.force-landscape) .lobby-list-title {
     font-size: 21px;
   }
 
-  .lobby-room-list {
+  html:not(.force-landscape) .lobby-room-list {
     grid-template-columns: 1fr;
     gap: 12px;
   }
 
-  .lobby-table {
+  html:not(.force-landscape) .lobby-table {
     display: flex;
     flex-direction: column;
     gap: 10px;
@@ -2435,18 +2479,18 @@ html.force-landscape #app {
     border-radius: 26px;
   }
 
-  .lobby-table-center {
+  html:not(.force-landscape) .lobby-table-center {
     order: -1;
     padding: 16px 12px;
     border-style: solid;
     border-color: rgba(247, 239, 224, 0.16);
   }
 
-  .lobby-copy-btn {
+  html:not(.force-landscape) .lobby-copy-btn {
     color: #f7efe0 !important;
   }
 
-  .lobby-seat {
+  html:not(.force-landscape) .lobby-seat {
     min-height: 0;
     flex-direction: row;
     align-items: center;
@@ -2454,28 +2498,28 @@ html.force-landscape #app {
     padding: 11px 12px;
   }
 
-  .lobby-seat-player {
+  html:not(.force-landscape) .lobby-seat-player {
     align-items: flex-end;
     text-align: right;
   }
 
-  .lobby-you-tag {
+  html:not(.force-landscape) .lobby-you-tag {
     top: 50%;
     right: 12px;
     transform: translateY(-50%);
     display: none;
   }
 
-  .lobby-room-actions {
+  html:not(.force-landscape) .lobby-room-actions {
     flex-direction: column;
     width: 100%;
   }
 
-  .lobby-room-actions .btn {
+  html:not(.force-landscape) .lobby-room-actions .btn {
     width: 100%;
   }
 
-  .lobby-table-code {
+  html:not(.force-landscape) .lobby-table-code {
     font-size: 40px;
   }
 }

@@ -133,16 +133,17 @@ describe('WebSocket 集成', () => {
     const created = createdEnvelope.payload as RoomCreatedPayload;
     const roomId = created.roomId;
 
+    const joinOrder = ['p0', 'p2', 'p1', 'p3'];
     for (let i = 1; i < 4; i += 1) {
       clients[i].send('join_room', { roomId, playerName: `玩家${i + 1}` });
       const joined = (await clients[i].waitFor('room_joined')).payload as RoomJoinedPayload;
-      expect(joined.playerId).toBe(`p${i}`);
+      expect(joined.playerId).toBe(joinOrder[i]);
     }
 
     for (const client of clients) client.send('ready', { roomId });
     const viewEnvelopes = await Promise.all(clients.map((client) => client.waitFor('player_view')));
     const views = viewEnvelopes.map((envelope) => envelope.payload as PlayerViewPayload);
-    expect(views.map((view) => view.viewerId)).toEqual(['p0', 'p1', 'p2', 'p3']);
+    expect(views.map((view) => view.viewerId)).toEqual(joinOrder);
 
     const view0 = views[0];
     const tileId = view0.view.legalActions.discardTileIds[0];
