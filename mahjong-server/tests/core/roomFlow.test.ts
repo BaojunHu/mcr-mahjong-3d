@@ -1,0 +1,343 @@
+import { describe, expect, it } from 'vitest';
+import { FakeClock } from '../../src/adapters/memory/fakeClock.js';
+import { MemorySnapshotStore } from '../../src/adapters/memory/memorySnapshotStore.js';
+import { GameController } from '../../src/core/gameController.js';
+import { PROTOCOL_VERSION } from '../../src/core/protocol.js';
+import type { RoomJoinedPayload } from '../../src/core/protocol.js';
+import {
+  allPayloadsOf,
+  createAndJoinFour,
+  createTestContext,
+  currentView,
+  makeAction,
+  payloadOf,
+  send,
+  startFourPlayerGame,
+  submitAction,
+} from '../helpers.js';
+
+describe('房间与牌局流程', () => {
+  it('4 人加入并准备后自动开局，玩家视图互相隔离', () => {
+    const ctx = createTestContext();
+    const setup = startFourPlayerGame(ctx, { seed: 20261222 });
+    const { identities, roomId } = setup;
+
+    expect(identities.map((i) => i.playerId)).toEqual(['p0', 'p1', 'p2', 'p3']);
+    expect(identities.map((i) => i.seat)).toEqual([0, 1, 2, 3]);
+    expect(new Set(identities.map((i) => i.token)).size).toBe(4);
+
+    const views = identities.map((identity) => currentView(identity.conn));
+    for (let i = 0; i < 4; i += 1) {
+      expect(views[i].viewerId).toBe(identities[i].playerId);
+      expect(views[i].roomId).toBe(roomId);
+      expect(views[i].view.rulesetId).toBe('mcr-single-hand-v1');
+      expect(views[i].roomSettings).toEqual({ allowBelowMinFan: false, roundWind: 'E', minFan: 8 });
+      expect([...views[i].view.playerOrder]).toEqual(['p0', 'p1', 'p2', 'p3']);
+    }
+
+    // 庄家 p0 14 张，其余 13 张
+    expect(views[0].view.ownHand).toHaveLength(14);
+    for (let i = 1; i < 4; i += 1) {
+      expect(views[i].view.ownHand).toHaveLength(13);
+      expect(views[i].view.otherHandCounts.p0).toBe(14);
+    }
+
+    // 别人的手牌物理 ID 不得出现在自己的视图里
+    const p0HandIds = views[0].view.ownHand.map((tile) => tile.id);
+    const p1Json = JSON.stringify(views[1]);
+    for (const tileId of p0HandIds) {
+      expect(p1Json).not.toContain(`"${tileId}"`);
+    }
+
+    const lobby = payloadOf(identities[0].conn, 'room_state');
+    expect(lobby.state.status).toBe('playing');
+  });
+
+  it('宽松番数设置随房间保存并下发', () => {
+    const ctx = createTestContext();
+    const setup = startFourPlayerGame(ctx, { allowBelowMinFan: true });
+    const view = currentView(setup.identities[0].conn);
+    expect(view.roomSettings.allowBelowMinFan).toBe(true);
+    expect(view.roomSettings.minFan).toBe(0);
+  });
+
+  it('动作确认、事件序号、幂等与过期/越权校验', () => {
+    const ctx = createTestContext();
+    const setup = startFourPlayerGame(ctx, { seed: 20261222 });
+    const { roomId, identities } = setup;
+    const [p0, p1] = identities;
+    const initialView = currentView(p0.conn);
+    expect(initialView.view.phase).toBe('discard');
+    const tileId = initialView.view.legalActions.discardTileIds[0];
+    expect(tileId).toBeTruthy();
+
+    const discard = makeAction(initialView, { type: 'discard', tileId });
+    const result = submitAction(p0.conn, roomId, discard);
+    expect(result.ok).toBe(true);
+    expect(result.eventSeq).toBeGreaterThan(0);
+
+    // 事件广播到所有玩家，序号单调
+    for (const identity of identities) {
+      const events = allPayloadsOf(identity.conn, 'game_event');
+      expect(events.length).toBe(result.eventSeq);
+      const seqs = events.map((payload) => payload.event.eventSeq);
+      expect(seqs).toEqual([...seqs].sort((a, b) => a - b));
+      expect(seqs[seqs.length - 1]).toBe(result.eventSeq);
+      const discarded = events.find((payload) => payload.event.type === 'tile-discarded');
+      expect(discarded?.event).toMatchObject({ type: 'tile-discarded', playerId: 'p0', tileId });
+    }
+
+    const p1View = currentView(p1.conn);
+    expect(p1View.lastEventSeq).toBe(result.eventSeq);
+    expect(p1View.lastDiscard).toEqual({ tileId, playerId: 'p0' });
+    expect(p1View.discardsByPlayer.p0.map((tile) => tile.id)).toContain(tileId);
+
+    // 幂等：重发同一 clientActionId 不重复生效
+    const eventCountBefore = p0.conn.messagesOfType('game_event').length;
+    const duplicate = submitAction(p0.conn, roomId, discard);
+    expect(duplicate.ok).toBe(true);
+    expect(duplicate.eventSeq).toBe(result.eventSeq);
+    expect(p0.conn.messagesOfType('game_event').length).toBe(eventCountBefore);
+
+    // 过期视图
+    const staleAction = makeAction(initialView, {
+      type: 'discard',
+      tileId,
+      baseEventSeq: 0,
+    });
+    const stale = submitAction(p0.conn, roomId, staleAction);
+    expect(stale.ok).toBe(false);
+    expect(stale.error?.code).toBe('STALE_VIEW');
+
+    // 冒充他人身份
+    const mismatched = submitAction(
+      p1.conn,
+      roomId,
+      makeAction(currentView(p1.conn), { type: 'pass-claim', playerId: 'p0' }),
+    );
+    expect(mismatched.ok).toBe(false);
+    expect(mismatched.error?.code).toBe('PLAYER_MISMATCH');
+
+    // 牌局 ID 不匹配
+    const wrongRound = submitAction(
+      p0.conn,
+      roomId,
+      makeAction(currentView(p0.conn), { type: 'draw', roundId: 'round-other' }),
+    );
+    expect(wrongRound.ok).toBe(false);
+    expect(wrongRound.error?.code).toBe('STALE_VIEW');
+
+    // 引擎拒绝：非当前操作玩家
+    const notYourTurn = submitAction(
+      p1.conn,
+      roomId,
+      makeAction(currentView(p1.conn), { type: 'discard', tileId: '1m:0' }),
+    );
+    expect(notYourTurn.ok).toBe(false);
+    expect(['NOT_YOUR_TURN', 'INVALID_ACTION']).toContain(notYourTurn.error?.code);
+  });
+
+  it('事件投影按观看者隐藏私密信息', () => {
+    const clock = new FakeClock();
+    const game = new GameController(clock);
+    const rawEvent = {
+      type: 'tile-drawn' as const,
+      playerId: 'p1',
+      tileId: '5p:1',
+      source: 'wall' as const,
+    };
+    const forP0 = game.projectEvent(rawEvent, 'p0', 7);
+    const forP1 = game.projectEvent(rawEvent, 'p1', 7);
+    expect(forP0.type).toBe('tile-drawn');
+    expect(forP1.type).toBe('tile-drawn');
+    if (forP0.type !== 'tile-drawn' || forP1.type !== 'tile-drawn') throw new Error('unexpected event');
+    expect(forP0.tileId).toBeNull();
+    expect(forP1.tileId).toBe('5p:1');
+    expect(forP0.eventSeq).toBe(7);
+    expect(forP0.serverTime).toBe(clock.now());
+  });
+
+  it('断线宽限内可重连并恢复自己的视图', () => {
+    const ctx = createTestContext({ graceMs: 30_000 });
+    const setup = startFourPlayerGame(ctx, { seed: 20261222 });
+    const { roomId, identities } = setup;
+    const p1 = identities[1];
+    const handBefore = currentView(p1.conn).view.ownHand.map((tile) => tile.id);
+
+    p1.conn.close(1000, 'network drop');
+    const hostState = payloadOf(identities[0].conn, 'room_state');
+    expect(hostState.state.players.find((p) => p.id === 'p1')?.connected).toBe(false);
+
+    ctx.clock.advance(10_000);
+
+    const reconnected = ctx.pool.connect('client-p1-again');
+    send(reconnected, 'reconnect', {
+      roomId,
+      playerId: p1.playerId,
+      token: p1.token,
+    });
+    const joined = payloadOf(reconnected, 'room_joined') as RoomJoinedPayload;
+    expect(joined.playerId).toBe('p1');
+    const view = currentView(reconnected);
+    expect(view.viewerId).toBe('p1');
+    expect(view.view.ownHand.map((tile) => tile.id)).toEqual(handBefore);
+
+    // 重连后取消宽限定时器，到期不会被移除
+    ctx.clock.advance(35_000);
+    const after = payloadOf(identities[0].conn, 'room_state');
+    expect(after.state.players.some((p) => p.id === 'p1')).toBe(true);
+    expect(after.state.players.find((p) => p.id === 'p1')?.connected).toBe(true);
+  });
+
+  it('宽限期满后移除断线玩家', () => {
+    const ctx = createTestContext({ graceMs: 30_000 });
+    const setup = createAndJoinFour(ctx);
+    const p1 = setup.identities[1];
+    p1.conn.close(1000, 'gone');
+    ctx.clock.advance(29_999);
+    expect(
+      payloadOf(setup.host, 'room_state').state.players.some((p) => p.id === 'p1'),
+    ).toBe(true);
+    ctx.clock.advance(1);
+    const state = payloadOf(setup.host, 'room_state');
+    expect(state.state.players.map((p) => p.id)).toEqual(['p0', 'p2', 'p3']);
+    expect(state.state.hostPlayerId).toBe('p0');
+  });
+
+  it('对局中玩家永久离场会中止当前牌局并回到等待状态', () => {
+    const ctx = createTestContext({ graceMs: 30_000 });
+    const setup = startFourPlayerGame(ctx);
+    const p2 = setup.identities[2];
+    p2.conn.close(1000, 'gone');
+    ctx.clock.advance(30_000);
+    const state = payloadOf(setup.host, 'room_state');
+    expect(state.state.status).toBe('waiting');
+    expect(state.state.players).toHaveLength(3);
+    expect(state.state.players.every((p) => !p.ready)).toBe(true);
+  });
+
+  it('快照持久化后重启服务端可重连恢复牌局', async () => {
+    const clock = new FakeClock();
+    const snapshots = ctxSnapshots();
+    const ctx1 = createTestContext({ clock, snapshots });
+    const setup = startFourPlayerGame(ctx1, { seed: 20261222 });
+    const [p0, p1] = setup.identities;
+    const initial = currentView(p0.conn);
+    const tileId = initial.view.legalActions.discardTileIds[0];
+    const result = submitAction(
+      p0.conn,
+      setup.roomId,
+      makeAction(initial, { type: 'discard', tileId }),
+    );
+    expect(result.ok).toBe(true);
+    const viewBeforeRestart = currentView(p0.conn);
+    await ctx1.service.roomManager.flush();
+    expect(await snapshots.load(setup.roomId)).not.toBeNull();
+    await ctx1.service.shutdown();
+
+    const ctx2 = createTestContext({ clock, snapshots });
+    await ctx2.service.start();
+    const conn = ctx2.pool.connect('after-restart');
+    send(conn, 'list_rooms', {});
+    const rooms = payloadOf(conn, 'room_list').rooms;
+    expect(rooms.map((room) => room.id)).toContain(setup.roomId);
+
+    send(conn, 'reconnect', {
+      roomId: setup.roomId,
+      playerId: p0.playerId,
+      token: p0.token,
+    });
+    const viewAfter = currentView(conn);
+    expect(viewAfter.viewerId).toBe('p0');
+    expect(viewAfter.lastEventSeq).toBe(result.eventSeq);
+    expect(viewAfter.view.ownHand.map((tile) => tile.id)).toEqual(
+      viewBeforeRestart.view.ownHand.map((tile) => tile.id),
+    );
+    // 另一名玩家的凭证仍可恢复
+    const conn1 = ctx2.pool.connect('after-restart-p1');
+    send(conn1, 'reconnect', {
+      roomId: setup.roomId,
+      playerId: p1.playerId,
+      token: p1.token,
+    });
+    expect(currentView(conn1).viewerId).toBe('p1');
+    await ctx2.service.shutdown();
+  });
+});
+
+function ctxSnapshots(): MemorySnapshotStore {
+  return new MemorySnapshotStore();
+}
+
+describe('协议边界与错误码', () => {
+  it('非法 JSON、版本不匹配、缺字段都会被拒绝', () => {
+    const ctx = createTestContext();
+    const conn = ctx.pool.connect();
+
+    conn.sendRaw('not-json');
+    expect(payloadOf(conn, 'error').code).toBe('BAD_MESSAGE');
+
+    conn.sendEnvelope({ v: 99, type: 'list_rooms', seq: 1, payload: {} });
+    expect(payloadOf(conn, 'error').code).toBe('VERSION_MISMATCH');
+
+    conn.sendEnvelope({ v: PROTOCOL_VERSION, type: 'create_room', seq: 2, payload: {} });
+    expect(payloadOf(conn, 'error').code).toBe('BAD_MESSAGE');
+  });
+
+  it('重复入房、房间不存在、房间已满、凭证错误', () => {
+    const ctx = createTestContext();
+    const connections = [0, 1, 2, 3, 4].map((i) => ctx.pool.connect(`c-${i}`));
+
+    send(connections[0], 'create_room', { playerName: '甲' });
+    const created = payloadOf(connections[0], 'room_created');
+    const roomId = created.roomId;
+
+    send(connections[0], 'create_room', { playerName: '甲' });
+    expect(payloadOf(connections[0], 'error').code).toBe('ALREADY_IN_ROOM');
+
+    send(connections[1], 'join_room', { roomId: 'ZZZZ', playerName: '乙' });
+    expect(payloadOf(connections[1], 'error').code).toBe('ROOM_NOT_FOUND');
+
+    for (let i = 1; i < 4; i += 1) {
+      send(connections[i], 'join_room', { roomId, playerName: `玩家${i}` });
+    }
+    expect(payloadOf(connections[3], 'room_joined').playerId).toBe('p3');
+
+    send(connections[4], 'join_room', { roomId, playerName: '第五人' });
+    expect(payloadOf(connections[4], 'error').code).toBe('ROOM_FULL');
+
+    send(connections[4], 'reconnect', { roomId, playerId: 'p0', token: 'wrong-token-value' });
+    expect(payloadOf(connections[4], 'error').code).toBe('INVALID_CREDENTIALS');
+  });
+
+  it('未开局时提交动作返回 GAME_NOT_STARTED 确认', () => {
+    const ctx = createTestContext();
+    const conn = ctx.pool.connect();
+    send(conn, 'create_room', { playerName: '甲' });
+    const created = payloadOf(conn, 'room_created');
+    const result = submitAction(conn, created.roomId, {
+      clientActionId: 'a-1',
+      roundId: 'round-x',
+      type: 'draw',
+      playerId: created.playerId,
+      baseEventSeq: 0,
+    });
+    expect(result.ok).toBe(false);
+    expect(result.error?.code).toBe('GAME_NOT_STARTED');
+  });
+
+  it('替换旧连接后，旧连接被关闭', () => {
+    const ctx = createTestContext();
+    const setup = startFourPlayerGame(ctx);
+    const p1 = setup.identities[1];
+    const replacement = ctx.pool.connect('p1-replacement');
+    send(replacement, 'reconnect', {
+      roomId: setup.roomId,
+      playerId: p1.playerId,
+      token: p1.token,
+    });
+    expect(p1.conn.closed).toBe(true);
+    expect(p1.conn.closeInfo?.code).toBe(4001);
+    expect(currentView(replacement).viewerId).toBe('p1');
+  });
+});

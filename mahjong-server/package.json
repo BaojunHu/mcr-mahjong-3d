@@ -1,0 +1,35 @@
+{
+  "name": "mahjong-server",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev:lan": "tsx watch src/entries/lan.ts",
+    "dev:remote": "tsx watch src/entries/remote.ts",
+    "build": "tsc --noEmit",
+    "start:lan": "tsx src/entries/lan.ts",
+    "start:remote": "tsx src/entries/remote.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "postinstall": "patch-package"
+  },
+  "dependencies": {
+    "miaoda-game-mcr-mahjong-analysis-core": "0.3.1",
+    "miaoda-game-mcr-mahjong-rules": "0.3.1",
+    "write-file-atomic": "^5.0.1",
+    "ws": "^8.18.0",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/write-file-atomic": "^4.0.3",
+    "@types/ws": "^8.5.13",
+    "patch-package": "^8.0.1",
+    "tsx": "^4.19.2",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.4"
+  }
+}

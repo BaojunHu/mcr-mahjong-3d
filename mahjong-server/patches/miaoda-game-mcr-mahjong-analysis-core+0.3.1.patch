@@ -1,0 +1,27 @@
+diff --git a/node_modules/miaoda-game-mcr-mahjong-analysis-core/dist/complete-hand-research.js b/node_modules/miaoda-game-mcr-mahjong-analysis-core/dist/complete-hand-research.js
+index 8063f57..4ae0c2f 100644
+--- a/node_modules/miaoda-game-mcr-mahjong-analysis-core/dist/complete-hand-research.js
++++ b/node_modules/miaoda-game-mcr-mahjong-analysis-core/dist/complete-hand-research.js
+@@ -81,7 +81,8 @@ function finalizeMcrResearchOccurrences(baseOccurrences, inheritedExclusions, ev
+         ? resolved.occurrences
+         : [createMcrResearchFanOccurrence('mcr-43', 'no-fan')];
+     const nonFlowerTotal = nonFlowerOccurrences.reduce((sum, occurrence) => sum + occurrence.points, 0);
+-    if (nonFlowerTotal < 8)
++    const minFanThreshold = Number(globalThis.__MCR_MIN_FAN_THRESHOLD__ ?? 8);
++    if (nonFlowerTotal < minFanThreshold)
+         return null;
+     const occurrences = [...nonFlowerOccurrences, ...flowerOccurrences];
+     return {
+diff --git a/node_modules/miaoda-game-mcr-mahjong-analysis-core/dist/settlement-research.js b/node_modules/miaoda-game-mcr-mahjong-analysis-core/dist/settlement-research.js
+index edc1c6d..2c471f5 100644
+--- a/node_modules/miaoda-game-mcr-mahjong-analysis-core/dist/settlement-research.js
++++ b/node_modules/miaoda-game-mcr-mahjong-analysis-core/dist/settlement-research.js
+@@ -2,7 +2,7 @@
+ export function settleMcrWinResearch(input) {
+     if (!isSeat(input.winner) || !isNonNegativeInteger(input.nonFlowerFan) ||
+         !isNonNegativeInteger(input.flowerPoints) || input.flowerPoints > 8 ||
+-        input.nonFlowerFan < 8 ||
++        input.nonFlowerFan < Number(globalThis.__MCR_MIN_FAN_THRESHOLD__ ?? 8) ||
+         (input.winMethod !== 'self-draw' && input.winMethod !== 'discard'))
+         return null;
+     if (input.winMethod === 'self-draw' && input.discarder !== null)

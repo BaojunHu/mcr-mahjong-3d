@@ -14,7 +14,7 @@ import { GameScene } from './scene/GameScene';
 interface MahjongPortApi {
   protocolVersion: number;
   rulesVersion: string;
-  mode: 'local';
+  mode: 'local' | 'remote';
   onSend(callback: (envelope: ClientEnvelope) => void): () => void;
   getOutbox(): readonly ClientEnvelope[];
   getSnapshot(): GameSnapshot | null;
@@ -82,7 +82,7 @@ window.addEventListener('pointerdown', (ev) => {
 window.mahjongPort = {
   protocolVersion: PROTOCOL_VERSION,
   rulesVersion: RULES_VERSION,
-  mode: 'local',
+  mode: session.mode,
   onSend: (callback) => session.port.onSend(callback),
   getOutbox: () => session.port.getOutbox(),
   getSnapshot: () => session.getSnapshot(),

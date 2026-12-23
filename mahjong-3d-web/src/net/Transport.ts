@@ -70,7 +70,7 @@ export class PortTransport implements Transport {
   }
 }
 
-/** 真实 WebSocket 传输：留作后续接入联机服务器，本次不依赖它。 */
+/** 真实 WebSocket 传输。 */
 export class WebSocketTransport implements Transport {
   state: 'closed' | 'connecting' | 'open' | 'closing' = 'closed';
 
@@ -81,40 +81,53 @@ export class WebSocketTransport implements Transport {
   private readonly errorHandlers = new Set<(err: unknown) => void>();
 
   connect(url: string): Promise<void> {
-    this.close();
+    this.disposeSocket();
     this.state = 'connecting';
     return new Promise((resolve, reject) => {
+      let settled = false;
       const socket = new WebSocket(url);
       this.socket = socket;
       socket.onopen = () => {
+        if (this.socket !== socket) return;
         this.state = 'open';
         this.openHandlers.forEach((cb) => cb());
-        resolve();
+        if (!settled) {
+          settled = true;
+          resolve();
+        }
       };
       socket.onmessage = (ev) => {
+        if (this.socket !== socket) return;
         if (typeof ev.data === 'string') this.messageHandlers.forEach((cb) => cb(ev.data));
       };
       socket.onerror = (ev) => {
+        if (this.socket !== socket) return;
         this.errorHandlers.forEach((cb) => cb(ev));
-        reject(new Error('WebSocket connection failed'));
+        if (!settled) {
+          settled = true;
+          reject(new Error('WebSocket connection failed'));
+        }
       };
       socket.onclose = (ev) => {
+        if (this.socket !== socket) return;
+        this.socket = null;
         this.state = 'closed';
         this.closeHandlers.forEach((cb) => cb({ code: ev.code, reason: ev.reason, wasClean: ev.wasClean }));
+        if (!settled) {
+          settled = true;
+          reject(new Error('WebSocket closed before open'));
+        }
       };
     });
   }
 
   close(code = 1000, reason = ''): void {
-    if (!this.socket) return;
-    this.state = 'closing';
-    this.socket.close(code, reason);
-    this.socket = null;
+    this.disposeSocket(code, reason);
     this.state = 'closed';
   }
 
   send(raw: string): void {
-    if (this.socket && this.socket.readyState === WebSocket.OPEN) this.socket.send(raw);
+    if (this.socket && this.state === 'open') this.socket.send(raw);
   }
 
   onOpen(cb: () => void): () => void {
@@ -135,5 +148,20 @@ export class WebSocketTransport implements Transport {
   onError(cb: (err: unknown) => void): () => void {
     this.errorHandlers.add(cb);
     return () => this.errorHandlers.delete(cb);
+  }
+
+  private disposeSocket(code = 1000, reason = ''): void {
+    const socket = this.socket;
+    this.socket = null;
+    if (!socket) return;
+    socket.onopen = null;
+    socket.onmessage = null;
+    socket.onerror = null;
+    socket.onclose = null;
+    try {
+      socket.close(code, reason);
+    } catch {
+      // ignore close errors
+    }
   }
 }

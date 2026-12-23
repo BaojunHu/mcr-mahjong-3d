@@ -1,6 +1,6 @@
 import { WIND_CHARS } from '../config';
 import { MOCK_SCENARIOS } from '../debug/mockScenarios';
-import type { GameSnapshot } from '../net/protocol';
+import type { GameSnapshot, LobbyState, RoomSummary } from '../net/protocol';
 import { faceLabel, normalizeFanName } from '../rules/faces';
 
 export interface ActionTileIcon {
@@ -57,10 +57,18 @@ export interface HudCallbacks {
   onNewRound: () => void;
   onCreateRoom: () => void;
   onStartRoom: (settings: RoomFormSettings) => void;
+  onCancelRoomSettings: () => void;
   onLoadMock: (id: string) => void;
   onResumeBots: () => void;
   onToggleMute: () => void;
   onClearPort: () => void;
+  onOpenLobby: () => void;
+  onCloseLobby: () => void;
+  onRefreshRooms: () => void;
+  onJoinRoom: (roomId: string) => void;
+  onReadyRoom: () => void;
+  onLeaveRoom: () => void;
+  onPlayerNameChange: (name: string) => void;
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -105,6 +113,23 @@ export class Hud {
   private readonly modalAgain: HTMLButtonElement;
   private readonly toast: HTMLElement;
   private readonly roomModal: HTMLElement;
+  private readonly roomTitle: HTMLElement;
+  private readonly roomSub: HTMLElement;
+  private readonly roomStartBtn: HTMLButtonElement;
+  private readonly lobbyModal: HTMLElement;
+  private readonly lobbyClose: HTMLButtonElement;
+  private readonly lobbyStatus: HTMLElement;
+  private readonly lobbyNameInput: HTMLInputElement;
+  private readonly lobbyListView: HTMLElement;
+  private readonly lobbyRoomView: HTMLElement;
+  private readonly lobbyRoomList: HTMLElement;
+  private readonly lobbyListCount: HTMLElement;
+  private readonly lobbyRoomCode: HTMLElement;
+  private readonly lobbyCopyBtn: HTMLButtonElement;
+  private readonly lobbyRoomName: HTMLElement;
+  private readonly lobbySeats: HTMLElement[] = [];
+  private readonly lobbyRoomHint: HTMLElement;
+  private readonly lobbyReadyBtn: HTMLButtonElement;
   private readonly mockModal: HTMLElement;
   private readonly pauseChip: HTMLButtonElement;
   private readonly roomBelowMin: HTMLInputElement;
@@ -139,6 +164,10 @@ export class Hud {
     status.append(this.pillRound, this.pillWall, this.pillRule, this.pillTurn);
 
     const topActions = el('div', 'top-actions');
+    const lobbyBtn = el('button', 'btn ghost small', '大厅');
+    lobbyBtn.type = 'button';
+    lobbyBtn.title = '查看联机房间列表 / 当前房间';
+    lobbyBtn.addEventListener('click', () => this.callbacks.onOpenLobby());
     const mockBtn = el('button', 'btn ghost small mock-toggle', '快捷测试');
     mockBtn.type = 'button';
     mockBtn.title = '快捷构造吃 / 碰 / 杠 / 听 / 胡等测试局面';
@@ -160,7 +189,7 @@ export class Hud {
     btnNew.type = 'button';
     btnNew.title = '创建房间并设置对局规则';
     btnNew.addEventListener('click', () => this.callbacks.onCreateRoom());
-    topActions.append(mockBtn, debugLink, this.btnMute, this.btnPort, btnNew);
+    topActions.append(lobbyBtn, mockBtn, debugLink, this.btnMute, this.btnPort, btnNew);
     topbar.append(brand, status, topActions);
     this.root.append(topbar);
 
@@ -243,9 +272,9 @@ export class Hud {
     const roomCard = el('div', 'room-card panel');
     const roomHead = el('div', 'room-head');
     roomHead.append(el('div', 'result-kicker', 'ROOM SETUP'));
-    const roomTitle = el('h2', 'room-title', '创建房间');
-    const roomSub = el('p', 'room-subtitle', '配置本局对局设置，点击「开始对局」后生效');
-    roomHead.append(roomTitle, roomSub);
+    this.roomTitle = el('h2', 'room-title', '创建房间');
+    this.roomSub = el('p', 'room-subtitle', '配置本局对局设置，点击「开始对局」后生效');
+    roomHead.append(this.roomTitle, this.roomSub);
 
     const settingList = el('div', 'room-settings');
 
@@ -295,10 +324,13 @@ export class Hud {
     const roomActions = el('div', 'room-actions');
     const roomCancel = el('button', 'btn ghost', '取消');
     roomCancel.type = 'button';
-    roomCancel.addEventListener('click', () => this.hideRoomSettings());
-    const roomStart = el('button', 'btn primary', '开始对局');
-    roomStart.type = 'button';
-    roomStart.addEventListener('click', () => {
+    roomCancel.addEventListener('click', () => {
+      this.hideRoomSettings();
+      this.callbacks.onCancelRoomSettings();
+    });
+    this.roomStartBtn = el('button', 'btn primary', '开始对局');
+    this.roomStartBtn.type = 'button';
+    this.roomStartBtn.addEventListener('click', () => {
       const settings: RoomFormSettings = {
         allowBelowMinFan: this.roomBelowMin.checked,
         roundWind: this.roomWind,
@@ -306,11 +338,109 @@ export class Hud {
       this.hideRoomSettings();
       this.callbacks.onStartRoom(settings);
     });
-    roomActions.append(roomCancel, roomStart);
+    roomActions.append(roomCancel, this.roomStartBtn);
 
     roomCard.append(roomHead, settingList, roomActions);
     this.roomModal.append(roomCard);
     this.root.append(this.roomModal);
+
+    // 联机大厅 / 等待房间（全屏页面）
+    this.lobbyModal = el('div', 'lobby-page hidden');
+    const lobbyShell = el('div', 'lobby-shell');
+    const lobbyTop = el('header', 'lobby-top');
+    const lobbyBrand = el('div', 'lobby-brand');
+    lobbyBrand.append(el('span', 'lobby-brand-mark', '麻'));
+    const lobbyBrandText = el('div', 'lobby-brand-text');
+    lobbyBrandText.append(
+      el('h2', 'lobby-title', '联机大厅'),
+      el('p', 'lobby-sub', '国标麻将 · 四人牌桌'),
+    );
+    lobbyBrand.append(lobbyBrandText);
+    this.lobbyStatus = el('div', 'lobby-status', '正在连接服务端…');
+    this.lobbyClose = el('button', 'btn ghost small lobby-close', '返回牌桌');
+    this.lobbyClose.type = 'button';
+    this.lobbyClose.addEventListener('click', () => this.callbacks.onCloseLobby());
+    lobbyTop.append(lobbyBrand, this.lobbyStatus, this.lobbyClose);
+
+    // 列表视图：左侧开桌与身份，右侧开放牌桌
+    const listView = el('div', 'lobby-grid');
+    const side = el('aside', 'lobby-side');
+    const nameWrap = el('label', 'lobby-name-field');
+    nameWrap.append(el('span', 'lobby-field-label', '你的昵称'));
+    this.lobbyNameInput = el('input', 'lobby-name-input');
+    this.lobbyNameInput.type = 'text';
+    this.lobbyNameInput.maxLength = 24;
+    this.lobbyNameInput.placeholder = '输入玩家昵称';
+    this.lobbyNameInput.addEventListener('input', () => {
+      this.callbacks.onPlayerNameChange(this.lobbyNameInput.value.trim());
+    });
+    nameWrap.append(this.lobbyNameInput);
+
+    const createCard = el('div', 'lobby-create-card');
+    createCard.append(
+      el('h3', 'lobby-side-title', '开一桌新牌'),
+      el('p', 'lobby-side-text', '配置起胡番数与圈风，开桌后其他设备会在右侧列表看到。'),
+    );
+    const lobbyCreate = el('button', 'btn primary lobby-create-btn', '创建房间');
+    lobbyCreate.type = 'button';
+    lobbyCreate.addEventListener('click', () => {
+      this.hideLobby();
+      this.callbacks.onCreateRoom();
+    });
+    const lobbyRefresh = el('button', 'btn ghost lobby-refresh-btn', '刷新房间列表');
+    lobbyRefresh.type = 'button';
+    lobbyRefresh.addEventListener('click', () => this.callbacks.onRefreshRooms());
+    createCard.append(lobbyCreate, lobbyRefresh);
+    side.append(nameWrap, createCard);
+
+    const main = el('section', 'lobby-main');
+    const listHead = el('div', 'lobby-list-head');
+    const listTitleWrap = el('div', 'lobby-list-title-wrap');
+    listTitleWrap.append(el('h3', 'lobby-list-title', '房间列表'));
+    this.lobbyListCount = el('span', 'lobby-list-count', '');
+    listTitleWrap.append(this.lobbyListCount);
+    listHead.append(listTitleWrap, el('span', 'lobby-list-hint', '选一张空位牌桌加入'));
+    this.lobbyRoomList = el('div', 'lobby-room-list');
+    main.append(listHead, this.lobbyRoomList);
+    listView.append(side, main);
+    this.lobbyListView = listView;
+
+    // 等待视图：一张四人牌桌，四个座位围绕房间号
+    const roomView = el('div', 'lobby-wait-view hidden');
+    const waitCard = el('section', 'lobby-wait-card');
+    const table = el('div', 'lobby-table');
+    for (let seat = 0; seat < 4; seat += 1) {
+      const seatEl = el('div', `lobby-seat seat-${seat}`);
+      this.lobbySeats.push(seatEl);
+    }
+    const center = el('div', 'lobby-table-center');
+    center.append(el('span', 'lobby-code-label', '房间号'));
+    this.lobbyRoomCode = el('strong', 'lobby-table-code', '----');
+    this.lobbyCopyBtn = el('button', 'lobby-copy-btn', '复制房间号');
+    this.lobbyCopyBtn.type = 'button';
+    this.lobbyCopyBtn.addEventListener('click', () => this.copyRoomCode());
+    this.lobbyRoomName = el('span', 'lobby-table-room-name', '');
+    center.append(this.lobbyRoomCode, this.lobbyCopyBtn, this.lobbyRoomName);
+    table.append(this.lobbySeats[2], this.lobbySeats[1], center, this.lobbySeats[0], this.lobbySeats[3]);
+
+    const waitFooter = el('div', 'lobby-wait-footer');
+    this.lobbyRoomHint = el('p', 'lobby-room-hint', '');
+    const waitActions = el('div', 'lobby-room-actions');
+    this.lobbyReadyBtn = el('button', 'btn primary lobby-ready-btn', '准备');
+    this.lobbyReadyBtn.type = 'button';
+    this.lobbyReadyBtn.addEventListener('click', () => this.callbacks.onReadyRoom());
+    const leaveBtn = el('button', 'btn ghost', '离开房间');
+    leaveBtn.type = 'button';
+    leaveBtn.addEventListener('click', () => this.callbacks.onLeaveRoom());
+    waitActions.append(this.lobbyReadyBtn, leaveBtn);
+    waitFooter.append(this.lobbyRoomHint, waitActions);
+    waitCard.append(table, waitFooter);
+    roomView.append(waitCard);
+    this.lobbyRoomView = roomView;
+
+    lobbyShell.append(lobbyTop, this.lobbyListView, this.lobbyRoomView);
+    this.lobbyModal.append(lobbyShell);
+    this.root.append(this.lobbyModal);
 
     // 快捷测试（Mock 交互场景）弹窗
     this.mockModal = el('div', 'modal-backdrop hidden mock-modal');
@@ -393,6 +523,165 @@ export class Hud {
     return !this.roomModal.classList.contains('hidden');
   }
 
+  configureRoomModal(mode: 'local' | 'remote'): void {
+    if (mode === 'remote') {
+      this.roomTitle.textContent = '创建联机房间';
+      this.roomSub.textContent = '配置对局设置并创建房间，其他设备可在房间列表中选择加入';
+      this.roomStartBtn.textContent = '创建房间';
+    } else {
+      this.roomTitle.textContent = '创建房间';
+      this.roomSub.textContent = '配置本局对局设置，点击「开始对局」后生效';
+      this.roomStartBtn.textContent = '开始对局';
+    }
+  }
+
+  setPlayerName(name: string): void {
+    if (document.activeElement !== this.lobbyNameInput) this.lobbyNameInput.value = name;
+  }
+
+  getPlayerName(): string {
+    return this.lobbyNameInput.value.trim();
+  }
+
+  setLobbyConnection(text: string, state: 'connected' | 'reconnecting' | 'offline' = 'offline'): void {
+    this.lobbyStatus.textContent = text;
+    this.lobbyStatus.classList.toggle('connected', state === 'connected');
+    this.lobbyStatus.classList.toggle('offline', state === 'offline');
+  }
+
+  setLobbyRooms(rooms: RoomSummary[]): void {
+    this.lobbyListCount.textContent = rooms.length ? `${rooms.length} 张牌桌` : '';
+    this.lobbyRoomList.innerHTML = '';
+    if (rooms.length === 0) {
+      const empty = el('div', 'lobby-empty');
+      empty.append(
+        el('strong', 'lobby-empty-title', '还没有开着的牌桌'),
+        el('span', 'lobby-empty-desc', '在左侧创建一张牌桌，其他设备刷新列表后即可加入。'),
+      );
+      this.lobbyRoomList.append(empty);
+      return;
+    }
+    for (const room of rooms) {
+      const card = el('article', 'lobby-room-card');
+      const head = el('div', 'lobby-room-card-head');
+      head.append(el('h4', 'lobby-room-name', room.name));
+      const statusText = room.status === 'playing' ? '对局中' : room.status === 'finished' ? '已结束' : '等待中';
+      head.append(el('span', `lobby-room-badge ${room.status}`, statusText));
+
+      const codeRow = el('div', 'lobby-room-code-row');
+      codeRow.append(
+        el('span', 'lobby-room-code-note', '房间号'),
+        el('span', 'lobby-room-code', room.id),
+      );
+
+      const occupancy = el('div', 'lobby-room-occupancy');
+      const seats = el('div', 'lobby-room-seats');
+      for (let seat = 0; seat < room.maxPlayers; seat += 1) {
+        seats.append(el('span', `lobby-seat-pip${seat < room.playerCount ? ' filled' : ''}`));
+      }
+      occupancy.append(seats, el('span', 'lobby-room-seat-count', `${room.playerCount}/${room.maxPlayers} 人`));
+
+      const joinBtn = el('button', 'btn primary lobby-join-btn', '加入牌桌');
+      joinBtn.type = 'button';
+      const joinable = room.status === 'waiting' && room.playerCount < room.maxPlayers;
+      joinBtn.disabled = !joinable;
+      joinBtn.textContent =
+        room.status === 'playing' ? '对局中' : room.playerCount >= room.maxPlayers ? '已满员' : '加入牌桌';
+      joinBtn.addEventListener('click', () => this.callbacks.onJoinRoom(room.id));
+
+      card.append(head, codeRow, occupancy, joinBtn);
+      this.lobbyRoomList.append(card);
+    }
+  }
+
+  private copyRoomCode(): void {
+    const code = this.lobbyRoomCode.textContent?.trim() ?? '';
+    if (!code || code === '----') return;
+    const done = (): void => this.showToast(`已复制房间号 ${code}`);
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard
+        .writeText(code)
+        .then(done)
+        .catch(() => this.showToast(`房间号：${code}`));
+    } else {
+      this.showToast(`房间号：${code}`);
+    }
+  }
+
+  setRoute(route: 'lobby' | 'game'): void {
+    this.root.classList.toggle('route-lobby', route === 'lobby');
+    document.getElementById('app')?.classList.toggle('route-lobby', route === 'lobby');
+  }
+
+  setLobbyCloseVisible(visible: boolean): void {
+    this.lobbyClose.classList.toggle('hidden', !visible);
+  }
+
+  openLobby(): void {
+    this.lobbyModal.classList.remove('hidden');
+    this.lobbyListView.classList.remove('hidden');
+    this.lobbyRoomView.classList.add('hidden');
+  }
+
+  showLobbyRoom(state: LobbyState, selfId: string | null): void {
+    this.lobbyModal.classList.remove('hidden');
+    this.lobbyListView.classList.add('hidden');
+    this.lobbyRoomView.classList.remove('hidden');
+    this.lobbyRoomCode.textContent = state.roomId;
+    this.lobbyRoomName.textContent = state.name;
+
+    const positionLabels = ['东位', '南位', '西位', '北位'];
+    for (let seat = 0; seat < 4; seat += 1) {
+      const seatEl = this.lobbySeats[seat];
+      const player = state.players.find((item) => item.seat === seat);
+      seatEl.className = `lobby-seat seat-${seat}${player ? ' filled' : ''}${player && !player.connected ? ' offline' : ''}`;
+      seatEl.innerHTML = '';
+      seatEl.append(el('span', 'lobby-seat-position', positionLabels[seat]));
+      if (player) {
+        const playerWrap = el('div', 'lobby-seat-player');
+        const name = `${player.name}${player.id === state.hostPlayerId ? ' · 房主' : ''}`;
+        playerWrap.append(el('strong', 'lobby-seat-name', name));
+        const stateText = !player.connected ? '离线' : player.ready ? '已准备' : '未准备';
+        playerWrap.append(el('span', `lobby-seat-status${player.ready ? ' ready' : ''}`, stateText));
+        seatEl.append(playerWrap);
+        if (player.id === selfId) seatEl.append(el('span', 'lobby-you-tag', '你'));
+      } else {
+        seatEl.append(el('span', 'lobby-seat-empty', '等待入座'));
+      }
+    }
+
+    const self = selfId ? state.players.find((player) => player.id === selfId) : undefined;
+    if (state.status === 'playing') {
+      this.lobbyReadyBtn.disabled = true;
+      this.lobbyReadyBtn.textContent = '对局中';
+      this.lobbyRoomHint.textContent = '对局进行中，点击右上角「返回牌桌」查看牌局。';
+    } else if (!self) {
+      this.lobbyReadyBtn.disabled = true;
+      this.lobbyReadyBtn.textContent = '准备';
+      this.lobbyRoomHint.textContent = '正在确认你的座位…';
+    } else if (self.ready) {
+      this.lobbyReadyBtn.disabled = true;
+      this.lobbyReadyBtn.textContent = '已准备';
+      this.lobbyRoomHint.textContent =
+        state.status === 'finished' ? '等待其他玩家准备下一局…' : '等待其他玩家准备…';
+    } else {
+      this.lobbyReadyBtn.disabled = false;
+      this.lobbyReadyBtn.textContent = '准备';
+      this.lobbyRoomHint.textContent =
+        state.status === 'finished'
+          ? `本局已结束，已入座 ${state.players.length}/4，全部准备后开始下一局`
+          : `已入座 ${state.players.length}/4，全部准备后自动开局`;
+    }
+  }
+
+  hideLobby(): void {
+    this.lobbyModal.classList.add('hidden');
+  }
+
+  isLobbyOpen(): boolean {
+    return !this.lobbyModal.classList.contains('hidden');
+  }
+
   update(update: HudUpdate): void {
     const snap = update.snapshot;
     if (!snap) return;
@@ -437,6 +726,7 @@ export class Hud {
     const view = snap.view;
     const order = view.playerOrder;
     const dealerIdx = Math.max(0, order.indexOf(view.dealerId));
+    const viewerIdx = Math.max(0, order.indexOf(view.viewerId));
     const winds = ['E', 'S', 'W', 'N'];
     if (this.playerRows.size === 0) {
       order.forEach((pid) => {
@@ -459,7 +749,8 @@ export class Hud {
       const name = row.querySelector('.player-name') as HTMLElement;
       const meta = row.querySelector('.player-meta') as HTMLElement;
       badge.textContent = WIND_CHARS[winds[(i - dealerIdx + 4) % 4]] ?? '东';
-      const role = pid === view.viewerId ? '你' : ROLE_BY_INDEX[i] ?? `玩家${i + 1}`;
+      const rel = (i - viewerIdx + 4) % 4;
+      const role = pid === view.viewerId ? '你' : ROLE_BY_INDEX[rel] ?? `玩家${rel + 1}`;
       name.textContent = role;
       const isViewer = pid === view.viewerId;
       const handCount = isViewer ? view.ownHand.length : (view.otherHandCounts[pid] ?? 0);

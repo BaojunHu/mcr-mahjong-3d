@@ -3,6 +3,7 @@ import type {
   McrClaimOption,
   McrRoundAction,
   McrRoundEvent,
+  McrRoundPlayerEvent,
   McrRoundPlayerView,
 } from 'miaoda-game-mcr-mahjong-rules';
 
@@ -71,7 +72,89 @@ export interface PlayerViewPayload {
 }
 
 export type GameSnapshot = PlayerViewPayload;
-export type RuleEvent = McrRoundEvent;
+export type RuleEvent = (McrRoundEvent | McrRoundPlayerEvent) & {
+  eventSeq?: number;
+  serverTime?: number;
+};
+
+export type RoomStatus = 'waiting' | 'playing' | 'finished';
+
+export interface RoomSummary {
+  id: string;
+  name: string;
+  playerCount: number;
+  maxPlayers: number;
+  status: RoomStatus;
+  createdAt: number;
+}
+
+export interface LobbyPlayer {
+  id: string;
+  name: string;
+  seat: number;
+  connected: boolean;
+  ready: boolean;
+}
+
+export interface LobbyState {
+  roomId: string;
+  name: string;
+  hostPlayerId: string;
+  status: RoomStatus;
+  createdAt: number;
+  settings: RoomSettingsInfo;
+  players: LobbyPlayer[];
+}
+
+export interface RoomListPayload {
+  rooms: RoomSummary[];
+}
+
+export interface RoomCreatedPayload {
+  roomId: string;
+  playerId: string;
+  token: string;
+  seat: number;
+  room: RoomSummary;
+}
+
+export interface RoomJoinedPayload {
+  roomId: string;
+  playerId: string;
+  token: string;
+  seat: number;
+  hostPlayerId: string;
+  status: RoomStatus;
+  settings: RoomSettingsInfo;
+  players: LobbyPlayer[];
+  room: RoomSummary;
+}
+
+export interface RoomStatePayload {
+  roomId: string;
+  state: LobbyState;
+}
+
+export interface GameEventPayload {
+  roomId: string;
+  event: RuleEvent;
+}
+
+export interface ActionResultPayload extends ActionResult {
+  roomId?: string;
+}
+
+export interface RemoteErrorPayload {
+  code: string;
+  message: string;
+  requestType?: string;
+}
+
+export interface SessionIdentity {
+  roomId: string;
+  playerId: string;
+  token: string;
+}
 
 export type ConnectionState =
   | { status: 'idle' }

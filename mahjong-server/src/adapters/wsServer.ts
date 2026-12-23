@@ -1,0 +1,125 @@
+import type { AddressInfo } from 'node:net';
+import { WebSocketServer, WebSocket } from 'ws';
+import type { ServerEnvelope } from '../core/protocol.js';
+import type { Connection, ConnectionHandler } from '../ports/connection.js';
+import type { Logger } from '../ports/logger.js';
+
+class WsConnection implements Connection {
+  private readonly messageHandlers = new Set<(raw: string) => void>();
+  private readonly closeHandlers = new Set<() => void>();
+
+  constructor(
+    private readonly ws: WebSocket,
+    readonly id: string,
+    readonly remoteAddress: string,
+  ) {
+    ws.on('message', (data) => {
+      const raw = typeof data === 'string' ? data : Buffer.from(data as Buffer).toString('utf8');
+      for (const handler of [...this.messageHandlers]) handler(raw);
+    });
+    ws.on('close', () => {
+      for (const handler of [...this.closeHandlers]) handler();
+    });
+    ws.on('error', () => {
+      // 具体错误由 close 流程处理，避免未监听 error 导致进程退出
+    });
+  }
+
+  onMessage(callback: (raw: string) => void): () => void {
+    this.messageHandlers.add(callback);
+    return () => this.messageHandlers.delete(callback);
+  }
+
+  onClose(callback: () => void): () => void {
+    this.closeHandlers.add(callback);
+    return () => this.closeHandlers.delete(callback);
+  }
+
+  send(envelope: ServerEnvelope): void {
+    if (this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify(envelope));
+    }
+  }
+
+  close(code = 1000, reason = ''): void {
+    if (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING) {
+      this.ws.close(code, reason);
+    }
+  }
+}
+
+export interface WsServerOptions {
+  host: string;
+  port: number;
+  handler: ConnectionHandler;
+  logger: Logger;
+  heartbeatIntervalMs?: number;
+}
+
+export class WsServer {
+  private wss: WebSocketServer | null = null;
+  private heartbeat: ReturnType<typeof setInterval> | null = null;
+  private readonly alive = new WeakMap<WebSocket, boolean>();
+  private connectionCounter = 0;
+
+  constructor(private readonly options: WsServerOptions) {}
+
+  start(): Promise<{ host: string; port: number }> {
+    return new Promise((resolve, reject) => {
+      const wss = new WebSocketServer({ host: this.options.host, port: this.options.port });
+      this.wss = wss;
+
+      const onError = (err: Error) => {
+        wss.off('listening', onListening);
+        reject(err);
+      };
+      const onListening = () => {
+        wss.off('error', onError);
+        const address = wss.address();
+        const port = typeof address === 'object' && address ? (address as AddressInfo).port : this.options.port;
+        resolve({ host: this.options.host, port });
+      };
+      wss.once('error', onError);
+      wss.once('listening', onListening);
+
+      wss.on('connection', (ws, req) => {
+        this.connectionCounter += 1;
+        const id = `ws-${this.connectionCounter}`;
+        const remoteAddress = req.socket.remoteAddress ?? 'unknown';
+        this.alive.set(ws, true);
+        ws.on('pong', () => this.alive.set(ws, true));
+        const conn = new WsConnection(ws, id, remoteAddress);
+        this.options.handler.onConnection(conn);
+      });
+
+      const interval = this.options.heartbeatIntervalMs ?? 30_000;
+      if (interval > 0) {
+        this.heartbeat = setInterval(() => {
+          for (const ws of wss.clients) {
+            if (!this.alive.get(ws)) {
+              ws.terminate();
+              continue;
+            }
+            this.alive.set(ws, false);
+            ws.ping();
+          }
+        }, interval);
+        this.heartbeat.unref?.();
+      }
+    });
+  }
+
+  async stop(): Promise<void> {
+    if (this.heartbeat) {
+      clearInterval(this.heartbeat);
+      this.heartbeat = null;
+    }
+    const wss = this.wss;
+    if (!wss) return;
+    this.wss = null;
+    for (const ws of wss.clients) ws.terminate();
+    await new Promise<void>((resolve) => {
+      wss.close(() => resolve());
+    });
+  }
+}

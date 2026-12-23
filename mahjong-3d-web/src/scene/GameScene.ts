@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { COLORS, PLAYER_NAMES, TABLE, WIND_CHARS } from '../config';
+import { COLORS, TABLE, WIND_CHARS } from '../config';
 import type { GameSnapshot } from '../net/protocol';
 import {
   buildRenderModel,
@@ -595,6 +595,8 @@ export class GameScene {
     const view = snapshot.view;
     const order = view.playerOrder;
     const dealerIdx = Math.max(0, order.indexOf(view.dealerId));
+    const viewerIdx = Math.max(0, order.indexOf(view.viewerId));
+    const roleByRel = ['你', '下家', '对家', '上家'];
     const winds = ['E', 'S', 'W', 'N'];
     for (let i = 0; i < 4; i++) {
       const pid = order[i];
@@ -604,7 +606,8 @@ export class GameScene {
         continue;
       }
       const wind = winds[(i - dealerIdx + 4) % 4];
-      const role = PLAYER_NAMES[pid] ?? (pid === view.viewerId ? '你' : `玩家${i + 1}`);
+      const rel = (i - viewerIdx + 4) % 4;
+      const role = pid === view.viewerId ? '你' : roleByRel[rel] ?? `玩家${i + 1}`;
       const key = `${role}:${wind}`;
       if (this.plaqueKeys.get(pid) !== key) {
         this.plaqueKeys.set(pid, key);
