@@ -121,6 +121,7 @@ export class GameController {
       viewerId,
       view,
       discardsByPlayer: deriveDiscards(state),
+      flowersByPlayer: deriveFlowers(state),
       initialWallCount: meta.initialWallCount,
       lastDiscard: meta.lastDiscard,
       roomSettings: {
@@ -134,6 +135,14 @@ export class GameController {
       declaredTing: [...(meta.tingPlayers ?? [])],
     };
   }
+}
+
+export function deriveFlowers(state: McrRoundState): Record<string, McrPhysicalTile[]> {
+  const byPlayer: Record<string, McrPhysicalTile[]> = {};
+  for (const playerId of state.playerOrder) {
+    byPlayer[playerId] = [...(state.flowers[playerId] ?? [])];
+  }
+  return byPlayer;
 }
 
 export function deriveDiscards(state: McrRoundState): Record<string, McrPhysicalTile[]> {

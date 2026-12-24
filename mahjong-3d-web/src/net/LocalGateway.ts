@@ -272,6 +272,7 @@ export class LocalGateway implements GameGateway {
       viewerId: this.viewerId,
       view,
       discardsByPlayer: this.deriveDiscards(),
+      flowersByPlayer: this.deriveFlowers(),
       initialWallCount: this.initialWallCount,
       lastDiscard: this.lastDiscard,
       roomSettings: {
@@ -283,6 +284,14 @@ export class LocalGateway implements GameGateway {
       },
       declaredTing,
     };
+  }
+
+  private deriveFlowers(): Record<string, McrPhysicalTile[]> {
+    const byPlayer: Record<string, McrPhysicalTile[]> = {};
+    for (const playerId of this.state.playerOrder) {
+      byPlayer[playerId] = [...(this.state.flowers[playerId] ?? [])];
+    }
+    return byPlayer;
   }
 
   private deriveDiscards(): Record<string, McrPhysicalTile[]> {

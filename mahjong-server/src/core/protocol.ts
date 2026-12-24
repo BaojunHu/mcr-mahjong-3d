@@ -77,6 +77,8 @@ export interface PlayerViewPayload {
   viewerId: string;
   view: McrRoundPlayerView;
   discardsByPlayer: Record<string, McrPhysicalTile[]>;
+  /** 各玩家已补花的花牌（花牌为明牌，用于桌面花牌区展示牌面）。 */
+  flowersByPlayer: Record<string, McrPhysicalTile[]>;
   initialWallCount: number;
   lastDiscard: { tileId: string; playerId: string } | null;
   roomSettings: RoomSettingsInfoPayload;

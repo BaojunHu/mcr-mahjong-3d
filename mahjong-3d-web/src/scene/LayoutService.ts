@@ -36,6 +36,10 @@ const RIVER_SCALE = 0.62;
 const MELD_SCALE = 0.58;
 const OTHER_HAND_SCALE = 0.72;
 const FLOWER_SCALE = 0.52;
+const FLOWER_INSET = 0.008;
+const FLOWER_HALF_W = (TILE.w / 2) * FLOWER_SCALE;
+const FLOWER_HALF_H = (TILE.h / 2) * FLOWER_SCALE;
+const FLOWER_STEP = TILE.w * FLOWER_SCALE + 0.02;
 const WALL_SCALE = 0.62;
 const WALL_SIDES = 4;
 const WALL_PER_SIDE = 7;
@@ -185,14 +189,17 @@ export function buildRenderModel(snapshot: GameSnapshot, selectedTileId: string 
       }
     }
 
-    // 花牌区
+    // 花牌区：水平平放在各家桌角，花色正对当前观看玩家，沿横桌沿横向排列
+    const [cornerXDir, cornerZDir] = localToWorld(yaw, -1, 1);
+    const flowerX = (i: number): number =>
+      cornerXDir * (TABLE.feltSize / 2 - FLOWER_HALF_W - FLOWER_INSET - i * FLOWER_STEP);
+    const flowerZ = cornerZDir * (TABLE.feltSize / 2 - FLOWER_HALF_H - FLOWER_INSET);
+    const flatY = flatFaceUpY(FLOWER_SCALE);
+    const flowerOrder = Object.values(FlowerFace);
+    const sortFlowers = <T extends { face: string }>(flowers: readonly T[]): T[] =>
+      [...flowers].sort((a, b) => flowerOrder.indexOf(a.face as FlowerFace) - flowerOrder.indexOf(b.face as FlowerFace));
     if (isViewer) {
-      const flowers = [...view.ownFlowers].sort((a, b) => {
-        const orderList = Object.values(FlowerFace);
-        return orderList.indexOf(a.face as FlowerFace) - orderList.indexOf(b.face as FlowerFace);
-      });
-      const y = flatFaceUpY(FLOWER_SCALE);
-      flowers.forEach((flower, i) => {
+      sortFlowers(view.ownFlowers).forEach((flower, i) => {
         placements.push(
           placement(
             flower.id,
@@ -200,35 +207,41 @@ export function buildRenderModel(snapshot: GameSnapshot, selectedTileId: string 
             true,
             TileZone.Flower,
             playerId,
-            yaw,
-            -3.98 + i * 0.35,
-            y,
-            1.04,
+            0,
+            flowerX(i),
+            flatY,
+            flowerZ,
             FLOWER_SCALE,
             -Math.PI / 2,
           ),
         );
       });
     } else {
-      const count = view.otherFlowerCounts[playerId] ?? 0;
-      const y = flatFaceUpY(FLOWER_SCALE);
-      for (let i = 0; i < count; i++) {
+      const known = snapshot.flowersByPlayer?.[playerId];
+      const flowers = known
+        ? sortFlowers(known)
+        : Array.from({ length: view.otherFlowerCounts[playerId] ?? 0 }, (_, i) => ({
+            id: `otherflower:${playerId}:${i}`,
+            face: TileSpecialFace.Back as string,
+          }));
+      flowers.forEach((flower, i) => {
+        const faceUp = flower.face !== TileSpecialFace.Back;
         placements.push(
           placement(
-            `otherflower:${playerId}:${i}`,
-            TileSpecialFace.Back,
-            false,
+            flower.id,
+            flower.face,
+            faceUp,
             TileZone.Flower,
             playerId,
-            yaw,
-            -3.98 + i * 0.35,
-            y,
-            1.04,
+            0,
+            flowerX(i),
+            flatY,
+            flowerZ,
             FLOWER_SCALE,
-            Math.PI / 2,
+            faceUp ? -Math.PI / 2 : Math.PI / 2,
           ),
         );
-      }
+      });
     }
 
     // 牌河

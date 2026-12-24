@@ -510,6 +510,25 @@ export class GameScene {
 
     const model = buildRenderModel(snapshot, interaction.selectedId);
     const nextIds = new Set<string>();
+    console.log('>>> snapshot', JSON.stringify(snapshot));
+    console.log(
+      '>>> placements',
+      JSON.stringify(
+        model.map((p) => ({
+          id: p.id,
+          zone: p.zone,
+          ownerId: p.ownerId,
+          faceKey: p.faceKey,
+          faceUp: p.faceUp,
+          position: {
+            x: Number(p.position.x.toFixed(3)),
+            y: Number(p.position.y.toFixed(3)),
+            z: Number(p.position.z.toFixed(3)),
+          },
+          scale: p.scale,
+        })),
+      ),
+    );
 
     for (const p of model) {
       nextIds.add(p.id);
@@ -522,6 +541,21 @@ export class GameScene {
       };
 
       if (!view) {
+        console.log(
+          '>>> tile:create',
+          JSON.stringify({
+            id: p.id,
+            zone: p.zone,
+            ownerId: p.ownerId,
+            faceKey: p.faceKey,
+            faceUp: p.faceUp,
+            position: {
+              x: Number(p.position.x.toFixed(3)),
+              y: Number(p.position.y.toFixed(3)),
+              z: Number(p.position.z.toFixed(3)),
+            },
+          }),
+        );
         view = new TileView(p.id, this.assets, p.faceKey, p.faceUp, this.shadowParent);
         this.views.set(p.id, view);
         this.tilesGroup.add(view.root);
@@ -565,12 +599,15 @@ export class GameScene {
     // 回收不再出现的牌
     for (const [id, view] of [...this.views]) {
       if (!nextIds.has(id)) {
+        console.log('>>> tile:dispose', JSON.stringify({ id }));
         view.dispose();
         this.views.delete(id);
         this.targets.delete(id);
         this.placements.delete(id);
       }
     }
+
+    console.log('>>> views', JSON.stringify([...this.views.keys()]));
 
     const viewerDeclaredTing = Boolean(snapshot.declaredTing?.includes(snapshot.viewerId));
     for (const [id, view] of this.views) {

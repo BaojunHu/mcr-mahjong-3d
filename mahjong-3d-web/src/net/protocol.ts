@@ -99,6 +99,8 @@ export interface PlayerViewPayload {
   view: McrRoundPlayerView;
   /** 牌河按玩家拆分，方便 3D 场景分区渲染；本地模式由规则状态推导。 */
   discardsByPlayer: Record<string, McrPhysicalTile[]>;
+  /** 各玩家已补花的花牌（花牌为明牌，用于桌面花牌区展示牌面）。 */
+  flowersByPlayer: Record<string, McrPhysicalTile[]>;
   /** 牌局开始时的牌墙数量，用于按比例渲染可视化牌墙。 */
   initialWallCount: number;
   /** 最近一张打出的牌（用于桌面指针标记）。 */
