@@ -628,6 +628,13 @@ export class Hud {
     this.pauseChip.addEventListener('click', () => this.callbacks.onResumeBots());
     this.root.append(this.pauseChip);
 
+    // 移动端记分板入口（座位面板在窄屏下隐藏）
+    const scoreFab = el('button', 'score-fab', '记分板');
+    scoreFab.type = 'button';
+    scoreFab.title = '查看累计得分与每局记录';
+    scoreFab.addEventListener('click', () => this.openScoreboard());
+    this.root.append(scoreFab);
+
     this.applyPortVisibility();
   }
 

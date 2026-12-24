@@ -727,6 +727,7 @@ export class GameScene {
 
   private onPointerDown = (ev: PointerEvent): void => {
     if (ev.button !== undefined && ev.button > 0) return;
+    if (!ev.isPrimary) return;
     if (this.pointerDown) return;
     const tileId = this.pickTile(ev.clientX, ev.clientY);
     this.pointerDown = {
