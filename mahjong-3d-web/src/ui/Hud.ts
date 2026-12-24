@@ -131,14 +131,20 @@ export class Hud {
   private readonly actionNotice: HTMLElement;
   private readonly actionRow: HTMLElement;
   private readonly modal: HTMLElement;
+  private readonly modalKicker: HTMLElement;
   private readonly modalTitle: HTMLElement;
-  private readonly modalSubtitle: HTMLElement;
-  private readonly modalTile: HTMLElement;
-  private readonly resultHand: HTMLElement;
+  private readonly modalTags: HTMLElement;
+  private readonly modalBadgeValue: HTMLElement;
+  private readonly resultHandSec: HTMLElement;
   private readonly resultHandSub: HTMLElement;
   private readonly resultHandGroups: HTMLElement;
+  private readonly fanSec: HTMLElement;
+  private readonly fanSub: HTMLElement;
   private readonly fanList: HTMLElement;
+  private readonly settleSec: HTMLElement;
+  private readonly settleSub: HTMLElement;
   private readonly settleList: HTMLElement;
+  private readonly drawEmpty: HTMLElement;
   private readonly modalAgain: HTMLButtonElement;
   private readonly modalLeave: HTMLButtonElement;
   private readonly btnLeaveMatch: HTMLButtonElement;
@@ -190,6 +196,7 @@ export class Hud {
   private portOpen = window.innerWidth >= 1500;
   private readonly playerRows = new Map<string, HTMLElement>();
   private resultVisible = false;
+  private resultCountFrame = 0;
 
   constructor(root: HTMLElement, callbacks: HudCallbacks) {
     this.root = root;
@@ -303,42 +310,80 @@ export class Hud {
     this.actionDock.append(this.actionNotice, this.actionRow);
     this.root.append(this.actionDock);
 
-    // 结果弹窗
-    this.modal = el('div', 'modal-backdrop hidden');
-    const card = el('div', 'result-card panel');
-    const modalHead = el('div', 'result-head');
-    const titleWrap = el('div', 'result-title-wrap');
-    titleWrap.append(el('div', 'result-kicker', '本局结束'));
-    this.modalTitle = el('h2', 'result-title', '和牌');
-    this.modalSubtitle = el('p', 'result-subtitle', '');
-    titleWrap.append(this.modalTitle, this.modalSubtitle);
-    this.modalTile = el('div', 'result-tile');
-    modalHead.append(titleWrap, this.modalTile);
+    // 结果弹窗（方案一 · 鎏金庆功）
+    this.modal = el('div', 'modal-backdrop result-backdrop hidden');
+    const card = el('div', 'rc-a');
+
+    // 顶部主视觉：墨绿底 + 鎏金光环 + 总番数徽章
+    const hero = el('div', 'a-hero');
+    hero.append(el('div', 'a-rays'), el('div', 'a-glow'));
+    const modalHead = el('div', 'a-head');
+    const kicker = el('div', 'a-kicker');
+    kicker.append(el('i'));
+    this.modalKicker = el('span', '', '本局结束');
+    kicker.append(this.modalKicker);
+    this.modalTitle = el('h2', 'a-title', '和牌');
+    this.modalTags = el('div', 'a-tags');
+    modalHead.append(kicker, this.modalTitle, this.modalTags);
+
+    const badge = el('div', 'a-badge');
+    badge.innerHTML =
+      '<svg class="a-badge-ring" viewBox="0 0 140 140" aria-hidden="true">' +
+      '<circle cx="70" cy="70" r="65" fill="none" stroke="rgba(245,197,107,.42)" stroke-width="1.4" stroke-dasharray="3 6"/>' +
+      '<circle cx="70" cy="70" r="56" fill="none" stroke="rgba(245,197,107,.28)" stroke-width="5" stroke-linecap="round" stroke-dasharray="232 120" transform="rotate(-90 70 70)"/>' +
+      '</svg>';
+    const disc = el('div', 'a-badge-disc');
+    this.modalBadgeValue = el('span', 'a-badge-value', '0');
+    disc.append(el('span', 'a-badge-label', '总番数'), this.modalBadgeValue, el('span', 'a-badge-unit', '番'));
+    badge.append(disc);
+    hero.append(modalHead, badge);
+
+    const body = el('div', 'a-body');
 
     // 和牌牌组（暗手 + 副露 + 花牌）
-    this.resultHand = el('div', 'result-hand hidden');
-    const handHead = el('div', 'result-hand-head');
-    this.resultHandSub = el('span', 'result-hand-sub', '');
-    handHead.append(el('span', 'result-hand-title', '和牌牌组'), this.resultHandSub);
-    this.resultHandGroups = el('div', 'result-hand-groups');
-    this.resultHand.append(handHead, this.resultHandGroups);
+    this.resultHandSec = el('section', 'a-sec');
+    const handHead = el('div', 'a-sec-head');
+    this.resultHandSub = el('span', 'a-sec-sub', '');
+    handHead.append(el('span', 'a-sec-title', '和牌牌组'), this.resultHandSub);
+    this.resultHandGroups = el('div', 'a-hand');
+    this.resultHandSec.append(handHead, this.resultHandGroups);
 
-    this.fanList = el('div', 'fan-list');
-    this.settleList = el('div', 'settle-list');
-    this.modalAgain = el('button', 'btn primary result-again', '再来一局');
+    // 番种明细
+    this.fanSec = el('section', 'a-sec');
+    const fanHead = el('div', 'a-sec-head');
+    this.fanSub = el('span', 'a-sec-sub', '');
+    fanHead.append(el('span', 'a-sec-title', '番种明细'), this.fanSub);
+    this.fanList = el('div', 'a-fans');
+    this.fanSec.append(fanHead, this.fanList);
+
+    // 结算
+    this.settleSec = el('section', 'a-sec');
+    const settleHead = el('div', 'a-sec-head');
+    this.settleSub = el('span', 'a-sec-sub', '');
+    settleHead.append(el('span', 'a-sec-title', '结算'), this.settleSub);
+    this.settleList = el('div', 'a-settle');
+    this.settleSec.append(settleHead, this.settleList);
+
+    // 流局占位
+    this.drawEmpty = el('div', 'a-empty');
+    this.drawEmpty.append('牌墙摸完，本局无人和牌', el('br'), '本局不计算番种与分数');
+
+    this.modalAgain = el('button', 'rc-btn a-primary', '再来一局');
     this.modalAgain.type = 'button';
     this.modalAgain.addEventListener('click', () => {
       this.hideResult();
       this.callbacks.onNewRound();
     });
-    this.modalLeave = el('button', 'btn ghost result-leave', '离开房间');
+    this.modalLeave = el('button', 'rc-btn a-ghost', '离开房间');
     this.modalLeave.type = 'button';
     this.modalLeave.addEventListener('click', () => {
       this.callbacks.onLeaveRoom();
     });
-    const resultActions = el('div', 'result-actions');
+    const resultActions = el('div', 'a-actions');
     resultActions.append(this.modalAgain, this.modalLeave);
-    card.append(modalHead, this.resultHand, this.fanList, this.settleList, resultActions);
+
+    body.append(this.drawEmpty, this.resultHandSec, this.fanSec, this.settleSec, resultActions);
+    card.append(hero, body);
     this.modal.append(card);
     this.root.append(this.modal);
 
@@ -1294,26 +1339,36 @@ export class Hud {
     return `${nickname}（${role}）`;
   }
 
-  showResult(snap: GameSnapshot, winTileSrc?: string, handGroups: ResultHandGroup[] = []): void {
+  showResult(snap: GameSnapshot, _winTileSrc?: string, handGroups: ResultHandGroup[] = []): void {
     if (this.resultVisible) return;
     const view = snap.view;
     const win = view.winResult;
     const draw = view.drawResult;
     if (!win && !draw) return;
     this.resultVisible = true;
+
     this.fanList.innerHTML = '';
     this.settleList.innerHTML = '';
-    this.modalTile.innerHTML = '';
     this.resultHandGroups.innerHTML = '';
-    this.resultHand.classList.add('hidden');
+    this.modalTags.innerHTML = '';
 
     const order = view.playerOrder;
+    this.modal.classList.toggle('is-draw', !win);
+
+    // 默认收起和牌专属分区；流局只展示占位说明
+    this.resultHandSec.classList.add('hidden');
+    this.fanSec.classList.add('hidden');
+    this.settleSec.classList.add('hidden');
+    this.drawEmpty.classList.add('hidden');
 
     if (win) {
       const winnerLabel = this.seatName(snap, win.winnerId);
       const discarderLabel = win.discarderId === null ? null : this.seatName(snap, win.discarderId);
+      const isSelfDraw = win.winMethod === WinMethod.SelfDraw;
+      const methodLabel = isSelfDraw ? '自摸' : '点炮';
+      this.modalKicker.textContent = `本局结束 · ${methodLabel}`;
       this.modalTitle.textContent = `${winnerLabel} 和牌`;
-      const methodText = win.winMethod === WinMethod.SelfDraw ? '自摸' : discarderLabel ? `点和 · ${discarderLabel} 出牌` : '点和';
+
       const analysis = win.analysis as unknown as {
         total?: number;
         nonFlowerTotal?: number;
@@ -1322,41 +1377,62 @@ export class Hud {
       };
       const totalFan = analysis.total ?? win.settlement.totalFan;
       const nonFlower = analysis.nonFlowerTotal;
-      const flowerNote =
-        typeof nonFlower === 'number' && totalFan !== nonFlower ? `（牌型 ${nonFlower} + 花牌 ${totalFan - nonFlower}）` : '';
-      this.modalSubtitle.textContent = `${methodText} · 共 ${totalFan} 番${flowerNote}`;
+      const deltas = win.settlement.deltas;
 
-      if (winTileSrc) {
-        const img = new Image();
-        img.src = winTileSrc;
-        img.alt = `和牌张 ${faceLabel(win.winningTile.face)}`;
-        img.className = 'result-tile-img';
-        const label = el('span', 'result-tile-label', '和牌张');
-        this.modalTile.append(label, img);
+      // 顶部标签：和牌方式 / 牌型与花牌构成 / 付分说明
+      this.modalTags.append(el('span', 'a-tag is-hot', methodLabel));
+      if (typeof nonFlower === 'number' && totalFan !== nonFlower) {
+        this.modalTags.append(el('span', 'a-tag', `牌型 ${nonFlower} + 花牌 ${totalFan - nonFlower}`));
+      }
+      if (isSelfDraw) {
+        const payers = order.filter((pid) => pid !== win.winnerId);
+        const pays = payers.map((pid) => Math.max(0, -(deltas[pid] ?? 0)));
+        const same = pays.every((p) => p === pays[0]);
+        this.modalTags.append(
+          el('span', 'a-tag', same ? `三家各付 ${pays[0] ?? 0} 分` : `三家共付 ${pays.reduce((s, p) => s + p, 0)} 分`),
+        );
+        this.settleSub.textContent = same ? '自摸 · 三家各付' : '自摸 · 按番结算';
+      } else {
+        const pay = win.discarderId ? Math.max(0, -(deltas[win.discarderId] ?? 0)) : 0;
+        this.modalTags.append(el('span', 'a-tag', `放炮者付 ${pay} 分`));
+        this.settleSub.textContent = discarderLabel ? `点炮 · ${discarderLabel} 放炮` : '点炮';
       }
 
+      // 总番数徽章（滚动数字由 runResultCounts 驱动）
+      this.modalBadgeValue.dataset.count = String(totalFan);
+      this.modalBadgeValue.dataset.delay = '430';
+      this.modalBadgeValue.dataset.dur = '760';
+      this.modalBadgeValue.textContent = '0';
+
+      // 和牌牌组：暗手 + 副露 + 花牌，和牌张高亮
       if (handGroups.length > 0) {
         const totalTiles = handGroups.reduce((sum, group) => sum + group.tiles.length, 0);
         this.resultHandSub.textContent = `共 ${totalTiles} 张`;
+        let seq = 0;
         for (const group of handGroups) {
-          const groupEl = el('div', 'result-hand-group');
-          groupEl.append(el('span', 'result-hand-group-label', group.label));
-          const strip = el('div', 'result-hand-tiles');
+          const groupEl = el('div', 'a-hgroup');
+          groupEl.append(el('span', 'a-hlabel', group.label));
+          const strip = el('div', 'a-htiles');
           for (const tile of group.tiles) {
+            const wrap = el('span', `a-tile-wrap${tile.highlight ? ' win' : ''}`);
+            wrap.style.setProperty('--i', String(seq++));
             const img = new Image();
             img.src = tile.src;
             img.alt = tile.alt;
-            img.className = `result-hand-tile${tile.highlight ? ' winning' : ''}`;
-            img.title = tile.highlight ? `${tile.alt}（和牌张）` : tile.alt;
+            img.className = 'a-tile';
             img.draggable = false;
-            strip.append(img);
+            wrap.append(img);
+            if (tile.highlight) wrap.append(el('span', 'a-winmark', '和'));
+            wrap.title = tile.highlight ? `${tile.alt}（和牌张）` : tile.alt;
+            strip.append(wrap);
           }
           groupEl.append(strip);
           this.resultHandGroups.append(groupEl);
         }
-        this.resultHand.classList.remove('hidden');
+        this.resultHandSec.classList.remove('hidden');
       }
 
+      // 番种明细
       const grouped = new Map<string, { name: string; points: number; count: number }>();
       for (const occ of analysis.occurrences ?? []) {
         const key = `${occ.fanCode ?? occ.name}:${occ.name}`;
@@ -1365,43 +1441,97 @@ export class Hud {
         else grouped.set(key, { name: normalizeFanName(occ.name), points: occ.points, count: 1 });
       }
       const rows = [...grouped.values()].sort((a, b) => b.points * b.count - a.points * a.count);
+      this.fanSub.textContent = `合计 ${totalFan} 番`;
       if (rows.length === 0) {
-        this.fanList.append(el('div', 'empty-fans', '无番种明细'));
+        this.fanList.append(el('div', 'a-empty', '无番种明细'));
       } else {
-        for (const row of rows) {
-          const item = el('div', 'fan-item');
-          const left = el('div', 'fan-name');
-          left.append(el('span', 'fan-label', row.name));
-          if (row.count > 1) left.append(el('span', 'fan-count', `× ${row.count}`));
-          const right = el('span', 'fan-points', `${row.points * row.count} 番`);
-          item.append(left, right);
-          this.fanList.append(item);
-        }
+        rows.forEach((row, index) => {
+          const tier = row.points >= 4 ? 't-hi' : row.points >= 2 ? 't-mid' : 't-low';
+          const chip = el('span', `a-fan ${tier}`);
+          chip.style.setProperty('--i', String(index));
+          const nameWrap = el('span', '', row.name);
+          if (row.count > 1) nameWrap.append(el('em', '', `×${row.count}`));
+          chip.append(nameWrap, el('span', 'a-fan-pts', `${row.points * row.count} 番`));
+          this.fanList.append(chip);
+        });
       }
-    } else {
-      this.modalTitle.textContent = '流局';
-      this.modalSubtitle.textContent = '牌墙摸完，本局无人和牌';
-      this.fanList.append(el('div', 'empty-fans', '本局不计算番种与分数'));
-    }
+      this.fanSec.classList.remove('hidden');
 
-    if (win) {
+      // 结算四家
+      let idx = 0;
       for (const pid of order) {
         const delta = win.settlement.deltas[pid] ?? 0;
-        const row = el('div', 'settle-item');
-        row.append(el('span', 'settle-name', this.seatName(snap, pid)));
-        const valueText = delta > 0 ? `+${delta}` : delta < 0 ? `${delta}` : '不输不赢';
-        row.append(
-          el('span', `settle-value ${delta > 0 ? 'plus' : delta < 0 ? 'minus' : 'zero'}`, valueText),
-        );
-        this.settleList.append(row);
+        const isWinner = pid === win.winnerId;
+        const cardEl = el('div', `a-scard${isWinner ? ' is-winner' : ''}`);
+        cardEl.style.setProperty('--i', String(idx));
+        if (isWinner) cardEl.append(el('span', 'a-crown', '和牌'));
+        cardEl.append(el('span', 'a-sname', this.seatName(snap, pid)));
+        const tone = delta > 0 ? 'plus' : delta < 0 ? 'minus' : 'zero';
+        const value = el('span', `a-sval ${tone}`, delta === 0 ? '0' : delta > 0 ? '+0' : '-0');
+        if (delta !== 0) {
+          value.dataset.count = String(Math.abs(delta));
+          value.dataset.prefix = delta > 0 ? '+' : '-';
+          value.dataset.delay = String(760 + idx * 90);
+          value.dataset.dur = '700';
+        }
+        cardEl.append(value);
+        this.settleList.append(cardEl);
+        idx += 1;
       }
+      this.settleSec.classList.remove('hidden');
+    } else {
+      this.modalKicker.textContent = '本局结束 · 流局';
+      this.modalTitle.textContent = '流局';
+      this.modalTags.append(el('span', 'a-tag', '牌墙摸完'), el('span', 'a-tag', '无人和牌'));
+      this.modalBadgeValue.removeAttribute('data-count');
+      this.modalBadgeValue.textContent = '0';
+      this.drawEmpty.classList.remove('hidden');
     }
 
     this.modal.classList.remove('hidden');
+    this.runResultCounts();
+  }
+
+  /** 结算数字滚动：按 data-count / data-prefix / data-delay / data-dur 递增到目标值 */
+  private runResultCounts(): void {
+    if (this.resultCountFrame) {
+      cancelAnimationFrame(this.resultCountFrame);
+      this.resultCountFrame = 0;
+    }
+    const nodes = Array.from(this.modal.querySelectorAll<HTMLElement>('[data-count]'));
+    if (nodes.length === 0) return;
+    const items = nodes.map((node) => ({
+      node,
+      target: Number(node.dataset.count || '0'),
+      prefix: node.dataset.prefix || '',
+      delay: Number(node.dataset.delay || '0'),
+      dur: Math.max(1, Number(node.dataset.dur || '600')),
+    }));
+    const reduce = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduce) {
+      for (const item of items) item.node.textContent = `${item.prefix}${item.target}`;
+      return;
+    }
+    const start = performance.now();
+    const tick = (now: number): void => {
+      let running = false;
+      for (const item of items) {
+        const t = Math.min(1, Math.max(0, (now - start - item.delay) / item.dur));
+        const eased = 1 - Math.pow(1 - t, 3);
+        item.node.textContent = `${item.prefix}${Math.round(item.target * eased)}`;
+        if (t < 1) running = true;
+      }
+      this.resultCountFrame = running ? requestAnimationFrame(tick) : 0;
+    };
+    this.resultCountFrame = requestAnimationFrame(tick);
   }
 
   hideResult(): void {
     this.resultVisible = false;
+    if (this.resultCountFrame) {
+      cancelAnimationFrame(this.resultCountFrame);
+      this.resultCountFrame = 0;
+    }
     this.modal.classList.add('hidden');
   }
 }
