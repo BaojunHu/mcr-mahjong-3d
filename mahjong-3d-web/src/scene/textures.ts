@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { ALL_FACE_KEYS, FLOWER_KEYS, isFlowerFace } from '../rules/faces';
-import { FlowerFace, HonorFace, TileSpecialFace, TileSuit } from '../net/enums';
+import { TABLE, WIND_CHARS } from '../config';
+import { FeltTheme, FlowerFace, HonorFace, TileSpecialFace, TileSuit, Wind } from '../net/enums';
 import {
   BAMBOO_REF_H,
   BAMBOO_REF_W,
@@ -53,6 +54,7 @@ function roundRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: n
 
 const SERIF_FONT = '"Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", "SimSun", serif';
 const SANS_FONT = '"PingFang SC", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif';
+const KAI_FONT = '"Kaiti SC", "STKaiti", "KaiTi", "SimKai", "Kaiti TC", serif';
 
 function setFont(ctx: CanvasRenderingContext2D, size: number, weight: number | string = 700, family = SERIF_FONT): void {
   ctx.font = `${weight} ${size}px ${family}`;
@@ -77,9 +79,9 @@ function drawCenteredText(
   ctx.fillText(text, x, y);
 }
 
-const GLYPH_INK = '#221815';
-const WAN_NUMERAL_COLOR = '#2926a5';
-const WAN_GLYPH_COLOR = '#d11228';
+const GLYPH_INK = '#2a211b';
+const WAN_NUMERAL_COLOR = '#2d4a80';
+const WAN_GLYPH_COLOR = '#a93d32';
 
 const WAN_GLYPH_2D = new Path2D(WAN_GLYPH);
 const WAN_NUMERALS_2D = new Map<number, Path2D>(
@@ -109,37 +111,126 @@ function drawGlyphPart(ctx: CanvasRenderingContext2D, path: Path2D, color: strin
   ctx.stroke(path);
 }
 
-function drawTileBase(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+function faceSeed(face: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < face.length; i++) {
+    hash ^= face.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+/** 温润玉质牌面底纹：微透暖玉、淡云纹、细玉脉与柔和边缘过渡 */
+function drawTileBase(ctx: CanvasRenderingContext2D, face: string, w: number, h: number): void {
+  const rnd = mulberry32(faceSeed(face) ^ 0x9e3779b9);
   const bg = ctx.createLinearGradient(0, 0, w, h);
-  bg.addColorStop(0, '#fffdf4');
-  bg.addColorStop(0.55, '#fff7e6');
-  bg.addColorStop(1, '#f1e2c6');
+  bg.addColorStop(0, '#f3f4e8');
+  bg.addColorStop(0.52, '#e8ebd9');
+  bg.addColorStop(1, '#d8e0ca');
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, w, h);
 
-  // 顶部柔光
-  const sheen = ctx.createLinearGradient(0, 0, 0, h * 0.55);
-  sheen.addColorStop(0, 'rgba(255,255,255,0.75)');
-  sheen.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.fillStyle = sheen;
-  ctx.fillRect(0, 0, w, h * 0.55);
+  // 左上柔光
+  const light = ctx.createRadialGradient(w * 0.3, h * 0.22, 6, w * 0.3, h * 0.22, w * 1.02);
+  light.addColorStop(0, 'rgba(255,255,255,0.5)');
+  light.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = light;
+  ctx.fillRect(0, 0, w, h);
 
-  // 细边框
-  roundRectPath(ctx, 13, 13, w - 26, h - 26, 28);
-  ctx.lineWidth = 5;
-  ctx.strokeStyle = 'rgba(132, 98, 62, 0.34)';
-  ctx.stroke();
-  roundRectPath(ctx, 22, 22, w - 44, h - 44, 22);
-  ctx.lineWidth = 1.6;
-  ctx.strokeStyle = 'rgba(132, 98, 62, 0.2)';
-  ctx.stroke();
+  // 玉质云团
+  const cloudTones = [
+    'rgba(255,255,255,0.16)',
+    'rgba(140,165,140,0.10)',
+    'rgba(186,201,172,0.11)',
+  ];
+  for (let i = 0; i < 11; i++) {
+    const cx = rnd() * w;
+    const cy = rnd() * h;
+    const r = (0.16 + rnd() * 0.32) * w;
+    const cg = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+    cg.addColorStop(0, cloudTones[i % 3]);
+    cg.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = cg;
+    ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+  }
 
-  // 边缘细微倒角阴影
-  const edge = ctx.createLinearGradient(0, h - 34, 0, h);
-  edge.addColorStop(0, 'rgba(120,85,50,0)');
-  edge.addColorStop(1, 'rgba(120,85,50,0.16)');
-  ctx.fillStyle = edge;
-  ctx.fillRect(0, h - 34, w, 34);
+  // 细玉脉
+  for (let i = 0; i < 6; i++) {
+    const x0 = rnd() * w;
+    const y0 = rnd() * h;
+    ctx.strokeStyle = `rgba(110,140,118,${0.09 + rnd() * 0.08})`;
+    ctx.lineWidth = 0.7 + rnd() * 1.1;
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.bezierCurveTo(
+      x0 + (rnd() - 0.5) * w * 0.3,
+      y0 + h * 0.12 + rnd() * h * 0.18,
+      x0 + (rnd() - 0.5) * w * 0.36,
+      y0 + h * 0.28 + rnd() * h * 0.28,
+      x0 + (rnd() - 0.5) * w * 0.24,
+      y0 + h * 0.45 + rnd() * h * 0.3,
+    );
+    ctx.stroke();
+  }
+
+  // 细微纤维
+  for (let i = 0; i < 14; i++) {
+    ctx.strokeStyle = rnd() < 0.5 ? 'rgba(180,198,172,0.07)' : 'rgba(120,145,120,0.06)';
+    ctx.lineWidth = 0.5 + rnd() * 0.9;
+    const fx = rnd() * w;
+    const fy = rnd() * h;
+    const len = (0.12 + rnd() * 0.36) * h;
+    const bend = (rnd() - 0.5) * w * 0.1;
+    ctx.beginPath();
+    ctx.moveTo(fx, fy);
+    ctx.quadraticCurveTo(fx + bend, fy + len * 0.5, fx + (rnd() - 0.5) * w * 0.06, fy + len);
+    ctx.stroke();
+  }
+
+  // 微透玉色纵向洗染
+  const wash = ctx.createLinearGradient(0, 0, 0, h);
+  wash.addColorStop(0, 'rgba(255,255,255,0.24)');
+  wash.addColorStop(0.45, 'rgba(255,255,255,0)');
+  wash.addColorStop(1, 'rgba(120,148,122,0.16)');
+  ctx.fillStyle = wash;
+  ctx.fillRect(0, 0, w, h);
+
+  // 细颗粒
+  for (let i = 0; i < 1700; i++) {
+    ctx.fillStyle = rnd() < 0.5 ? 'rgba(100,120,98,0.07)' : 'rgba(255,255,255,0.12)';
+    const size = 0.6 + rnd() * 1.5;
+    ctx.fillRect(rnd() * w, rnd() * h, size, size);
+  }
+
+  // 底部温润暗影
+  const bottom = ctx.createLinearGradient(0, h * 0.7, 0, h);
+  bottom.addColorStop(0, 'rgba(0,0,0,0)');
+  bottom.addColorStop(1, 'rgba(95,120,95,0.14)');
+  ctx.fillStyle = bottom;
+  ctx.fillRect(0, 0, w, h);
+
+  // 四边包浆
+  const ep = 'rgba(120,145,120,0.12)';
+  const topEdge = ctx.createLinearGradient(0, 0, 0, 14);
+  topEdge.addColorStop(0, ep);
+  topEdge.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = topEdge;
+  ctx.fillRect(0, 0, w, 14);
+  const botEdge = ctx.createLinearGradient(0, h - 16, 0, h);
+  botEdge.addColorStop(0, 'rgba(0,0,0,0)');
+  botEdge.addColorStop(1, ep);
+  ctx.fillStyle = botEdge;
+  ctx.fillRect(0, h - 16, w, 16);
+  const leftEdge = ctx.createLinearGradient(0, 0, 14, 0);
+  leftEdge.addColorStop(0, ep);
+  leftEdge.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = leftEdge;
+  ctx.fillRect(0, 0, 14, h);
+  const rightEdge = ctx.createLinearGradient(w - 14, 0, w, 0);
+  rightEdge.addColorStop(0, 'rgba(0,0,0,0)');
+  rightEdge.addColorStop(1, ep);
+  ctx.fillStyle = rightEdge;
+  ctx.fillRect(w - 14, 0, 14, h);
 }
 
 function drawWan(ctx: CanvasRenderingContext2D, num: number, w: number, h: number): void {
@@ -150,13 +241,13 @@ function drawWan(ctx: CanvasRenderingContext2D, num: number, w: number, h: numbe
   });
 }
 
-const DOT_GREEN = '#21983a';
-const DOT_RED = '#d11228';
-const DOT_BLUE = '#1f489b';
-const DOT_INK = '#221815';
-const DOT_ONE_BLUE = '#1a449a';
-const DOT_ONE_GREEN = '#179e4b';
-const DOT_ONE_RED = '#e51e28';
+const DOT_GREEN = '#26795b';
+const DOT_RED = '#a93d32';
+const DOT_BLUE = '#2e5485';
+const DOT_INK = '#2a211b';
+const DOT_ONE_BLUE = '#2a4d87';
+const DOT_ONE_GREEN = '#23805f';
+const DOT_ONE_RED = '#b23d35';
 
 /** 单个饼子由外环、中环、圆心三层同心圆组成，比例为外半径的固定占比 */
 const DOT_R0 = 0.134;
@@ -317,10 +408,10 @@ function drawPips(ctx: CanvasRenderingContext2D, num: number, w: number, h: numb
   ctx.restore();
 }
 
-const BAMBOO_GREEN = '#21983a';
-const BAMBOO_RED = '#d11228';
-const BAMBOO_BLUE = '#1f489b';
-const BAMBOO_INK = '#221815';
+const BAMBOO_GREEN = '#26795b';
+const BAMBOO_RED = '#a93d32';
+const BAMBOO_BLUE = '#2e5485';
+const BAMBOO_INK = '#2a211b';
 
 enum StickTemplate {
   Large = 'large',
@@ -515,27 +606,27 @@ function drawFlower(ctx: CanvasRenderingContext2D, face: string, w: number, h: n
 
 function drawBack(ctx: CanvasRenderingContext2D, w: number, h: number): void {
   const grad = ctx.createLinearGradient(0, 0, w, h);
-  grad.addColorStop(0, '#3c9182');
-  grad.addColorStop(0.5, '#2f7d70');
-  grad.addColorStop(1, '#226458');
+  grad.addColorStop(0, '#4a9282');
+  grad.addColorStop(0.5, '#347767');
+  grad.addColorStop(1, '#225548');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, w, h);
 
   // 柔光
-  const glow = ctx.createRadialGradient(w * 0.35, h * 0.28, 10, w * 0.5, h * 0.5, w * 0.75);
-  glow.addColorStop(0, 'rgba(255,255,255,0.2)');
+  const glow = ctx.createRadialGradient(w * 0.35, h * 0.28, 8, w * 0.5, h * 0.5, w * 0.75);
+  glow.addColorStop(0, 'rgba(255,255,255,0.17)');
   glow.addColorStop(1, 'rgba(255,255,255,0)');
   ctx.fillStyle = glow;
   ctx.fillRect(0, 0, w, h);
 
-  // 金色边框
+  // 金线边框
   roundRectPath(ctx, 16, 16, w - 32, h - 32, 28);
-  ctx.lineWidth = 7;
-  ctx.strokeStyle = '#e5c98d';
+  ctx.lineWidth = 6;
+  ctx.strokeStyle = '#d9bd80';
   ctx.stroke();
   roundRectPath(ctx, 29, 29, w - 58, h - 58, 20);
   ctx.lineWidth = 2;
-  ctx.strokeStyle = 'rgba(229,201,141,0.6)';
+  ctx.strokeStyle = 'rgba(224,194,129,0.56)';
   ctx.stroke();
 
   // 中央纹样
@@ -543,7 +634,7 @@ function drawBack(ctx: CanvasRenderingContext2D, w: number, h: number): void {
   const cy = h / 2;
   ctx.save();
   ctx.translate(cx, cy);
-  ctx.strokeStyle = 'rgba(229,201,141,0.75)';
+  ctx.strokeStyle = 'rgba(224,194,129,0.7)';
   ctx.lineWidth = 4;
   for (let i = 0; i < 2; i++) {
     const R = i === 0 ? 58 : 84;
@@ -560,15 +651,15 @@ function drawBack(ctx: CanvasRenderingContext2D, w: number, h: number): void {
   }
   ctx.rotate(Math.PI / 4);
   roundRectPath(ctx, -34, -34, 68, 68, 12);
-  ctx.fillStyle = 'rgba(229,201,141,0.16)';
+  ctx.fillStyle = 'rgba(224,194,129,0.15)';
   ctx.fill();
-  ctx.strokeStyle = 'rgba(229,201,141,0.85)';
+  ctx.strokeStyle = 'rgba(224,194,129,0.8)';
   ctx.lineWidth = 3;
   ctx.stroke();
   ctx.restore();
 
   // 四角小点
-  ctx.fillStyle = 'rgba(229,201,141,0.6)';
+  ctx.fillStyle = 'rgba(224,194,129,0.55)';
   for (const [x, y] of [
     [44, 44],
     [w - 44, 44],
@@ -584,7 +675,7 @@ function drawBack(ctx: CanvasRenderingContext2D, w: number, h: number): void {
 const HONOR_FACE_SET = new Set<string>(Object.values(HonorFace));
 
 function drawFaceCell(ctx: CanvasRenderingContext2D, face: string, w: number, h: number): void {
-  drawTileBase(ctx, w, h);
+  drawTileBase(ctx, face, w, h);
   if (face === TileSpecialFace.Back) {
     drawBack(ctx, w, h);
     return;
@@ -711,76 +802,564 @@ export function createWoodTexture(): THREE.CanvasTexture {
   return texture;
 }
 
-export function createFeltTexture(): THREE.CanvasTexture {
-  const w = 1024;
-  const h = 1024;
-  const canvas = makeCanvas(w, h);
-  const ctx = canvas.getContext('2d')!;
-  const rnd = mulberry32(23);
+interface FeltThemeStyle {
+  base: [string, string, string];
+  dark: string;
+  light: string;
+  accent: string;
+  patternAlpha: number;
+  goldAlpha: number;
+}
 
-  const base = ctx.createRadialGradient(w * 0.5, h * 0.46, 60, w * 0.5, h * 0.5, w * 0.72);
-  base.addColorStop(0, '#b7dccf');
-  base.addColorStop(0.55, '#a9d3c2');
-  base.addColorStop(1, '#90bfac');
-  ctx.fillStyle = base;
-  ctx.fillRect(0, 0, w, h);
+const FELT_STYLES: Record<FeltTheme, FeltThemeStyle> = {
+  [FeltTheme.Indigo]: {
+    base: ['#3b6172', '#2c4e5e', '#1f3743'],
+    dark: '#122630',
+    light: '#d6e9f0',
+    accent: '#d9b46f',
+    patternAlpha: 0.22,
+    goldAlpha: 0.72,
+  },
+  [FeltTheme.Ink]: {
+    base: ['#3a564c', '#243a33', '#11201c'],
+    dark: '#07110e',
+    light: '#cfe8dc',
+    accent: '#c9a469',
+    patternAlpha: 0.16,
+    goldAlpha: 0.65,
+  },
+  [FeltTheme.Cinnabar]: {
+    base: ['#9c463a', '#762f2b', '#4d1c1b'],
+    dark: '#2a0c0c',
+    light: '#ffe6cf',
+    accent: '#e0b975',
+    patternAlpha: 0.2,
+    goldAlpha: 0.72,
+  },
+};
 
-  // 细织物纹理
-  for (let i = 0; i < 13000; i++) {
-    const x = rnd() * w;
-    const y = rnd() * h;
-    const light = rnd() < 0.5;
-    ctx.fillStyle = light ? 'rgba(255,255,255,0.1)' : 'rgba(40, 95, 78, 0.08)';
-    ctx.fillRect(x, y, 1 + rnd() * 2, 1 + rnd() * 2);
+function feltHexA(hex: string, alpha: number): string {
+  const v = hex.replace('#', '');
+  const n = parseInt(v.length === 3 ? v.split('').map((c) => c + c).join('') : v, 16);
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
+}
+
+function drawFeltCloud(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  scale: number,
+  color: string,
+  alpha: number,
+  rotation = 0,
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(rotation);
+  ctx.scale(scale, scale);
+  ctx.globalAlpha = alpha;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2.2;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.arc(-19, 2, 14, Math.PI * 0.05, Math.PI * 1.55);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(3, -5, 19, Math.PI * 0.72, Math.PI * 2.02);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(27, 3, 12, Math.PI * 1.16, Math.PI * 2.55);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(-33, 13);
+  ctx.bezierCurveTo(-10, 20, 16, 19, 39, 11);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(-4, 6, 7, Math.PI * 0.2, Math.PI * 1.5);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawFeltFret(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  size: number,
+  color: string,
+  alpha: number,
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.globalAlpha = alpha;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2;
+  ctx.lineCap = 'square';
+  const s = size;
+  ctx.beginPath();
+  ctx.moveTo(0, s);
+  ctx.lineTo(0, 0);
+  ctx.lineTo(s, 0);
+  ctx.lineTo(s, s * 0.78);
+  ctx.lineTo(s * 0.24, s * 0.78);
+  ctx.lineTo(s * 0.24, s * 0.24);
+  ctx.lineTo(s * 0.72, s * 0.24);
+  ctx.lineTo(s * 0.72, s * 0.54);
+  ctx.lineTo(s * 0.48, s * 0.54);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawFeltPatterns(ctx: CanvasRenderingContext2D, theme: FeltTheme, style: FeltThemeStyle, w: number, h: number): void {
+  const k = w / 1024;
+  const rnd = mulberry32(theme.charCodeAt(0) * 997 + 31);
+  const { accent, patternAlpha, goldAlpha, light } = style;
+  if (theme === FeltTheme.Indigo) {
+    for (let row = 0; row < 7; row++) {
+      for (let col = 0; col < 7; col++) {
+        drawFeltCloud(
+          ctx,
+          w * (0.06 + col * 0.14 + (row % 2) * 0.07),
+          h * (0.07 + row * 0.145),
+          1.1 * k,
+          accent,
+          patternAlpha * (0.55 + rnd() * 0.45),
+          (row % 2 ? -1 : 1) * 0.22 + 0.12,
+        );
+      }
+    }
+    ctx.save();
+    ctx.strokeStyle = light;
+    ctx.globalAlpha = 0.055;
+    ctx.lineWidth = 1.2 * k;
+    for (let x = -w; x < w * 2; x += w * 0.052) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x + w, h);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x - w, h);
+      ctx.stroke();
+    }
+    ctx.restore();
+  } else if (theme === FeltTheme.Ink) {
+    ctx.save();
+    ctx.strokeStyle = accent;
+    ctx.globalAlpha = 0.2;
+    ctx.lineWidth = 2 * k;
+    for (let r = w * 0.055; r <= w * 0.34; r += w * 0.056) {
+      ctx.beginPath();
+      ctx.arc(w / 2, h / 2, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = light;
+    ctx.globalAlpha = 0.11;
+    for (let r = w * 0.083; r <= w * 0.34; r += w * 0.056) {
+      ctx.setLineDash([3 * k, 16 * k]);
+      ctx.beginPath();
+      ctx.arc(w / 2, h / 2, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    ctx.restore();
+    for (let i = 0; i < 40; i++) {
+      const a = (i / 40) * Math.PI * 2;
+      drawFeltFret(
+        ctx,
+        w / 2 + Math.cos(a) * w * 0.31,
+        h / 2 + Math.sin(a) * w * 0.31,
+        18 * k,
+        accent,
+        goldAlpha * 0.6,
+      );
+    }
+    for (let row = 0; row < 5; row++) {
+      for (let col = 0; col < 5; col++) {
+        drawFeltCloud(
+          ctx,
+          w * (0.12 + col * 0.19),
+          h * (0.14 + row * 0.18),
+          1.35 * k,
+          light,
+          patternAlpha * 0.55,
+          0.1,
+        );
+      }
+    }
+  } else {
+    ctx.save();
+    ctx.strokeStyle = accent;
+    ctx.globalAlpha = 0.14;
+    ctx.lineWidth = 1.5 * k;
+    for (let j = -3; j < 18; j++) {
+      for (let i = -3; i < 18; i++) {
+        const cx = i * (w * 0.082) + (j % 2 ? w * 0.041 : 0);
+        const cy = j * (h * 0.105);
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - h * 0.028);
+        ctx.lineTo(cx + w * 0.025, cy);
+        ctx.lineTo(cx, cy + h * 0.028);
+        ctx.lineTo(cx - w * 0.025, cy);
+        ctx.closePath();
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+    for (let row = 0; row < 6; row++) {
+      for (let col = 0; col < 6; col++) {
+        drawFeltCloud(
+          ctx,
+          w * (0.08 + col * 0.17 + (row % 2) * 0.085),
+          h * (0.1 + row * 0.165),
+          1.25 * k,
+          accent,
+          patternAlpha * (0.55 + rnd() * 0.45),
+          row % 2 ? 0.15 : -0.12,
+        );
+      }
+    }
   }
-  ctx.strokeStyle = 'rgba(255,255,255,0.045)';
-  ctx.lineWidth = 1;
-  for (let i = 0; i < w; i += 6) {
+}
+
+const FELT_NAME_RADIUS = 2.25;
+
+function drawPressedFeltName(
+  ctx: CanvasRenderingContext2D,
+  label: string,
+  style: FeltThemeStyle,
+  k: number,
+  pxPerWorld: number,
+): void {
+  const maxWidth = Math.round(2.14 * pxPerWorld);
+  const baseSize = Math.round(50 * k);
+  const minSize = Math.round(28 * k);
+  let fontSize = baseSize;
+  let shown = label;
+  ctx.save();
+  ctx.font = `600 ${fontSize}px ${KAI_FONT}`;
+  while (fontSize > minSize && ctx.measureText(shown).width > maxWidth) {
+    fontSize -= 2;
+    ctx.font = `600 ${fontSize}px ${KAI_FONT}`;
+  }
+  if (ctx.measureText(shown).width > maxWidth) {
+    while (shown.length > 1 && ctx.measureText(`${shown}…`).width > maxWidth) {
+      shown = shown.slice(0, -1);
+    }
+    shown = `${shown}…`;
+  }
+  const textW = ctx.measureText(shown).width;
+  ctx.restore();
+
+  const font = `600 ${fontSize}px ${KAI_FONT}`;
+  const pad = Math.round(24 * k);
+  const pw = Math.max(16, Math.ceil(textW + pad * 2));
+  const ph = Math.ceil(fontSize * 1.55);
+
+  // 1. 文字蒙版（只用于柔和接触阴影，与参考 Demo 的 textMask 一致）
+  const mask = makeCanvas(pw, ph);
+  const mg = mask.getContext('2d')!;
+  mg.clearRect(0, 0, pw, ph);
+  mg.font = font;
+  mg.textAlign = 'center';
+  mg.textBaseline = 'middle';
+  mg.fillStyle = '#ffffff';
+  mg.fillText(shown, pw / 2, ph / 2);
+
+  // 2. 文字主体层：实色文字 → source-atop 压入 48% 桌布肌理 → 18% 噪点
+  const patch = makeCanvas(pw, ph);
+  const pg = patch.getContext('2d')!;
+  pg.clearRect(0, 0, pw, ph);
+  pg.font = font;
+  pg.textAlign = 'center';
+  pg.textBaseline = 'middle';
+  pg.fillStyle = style.light;
+  pg.fillText(shown, pw / 2, ph / 2);
+
+  pg.save();
+  pg.globalCompositeOperation = 'source-atop';
+
+  // 48% 桌布底：与参考代码里 drawImage(fabric) 的位置对应
+  pg.globalAlpha = 0.48;
+  const fabricBg = pg.createLinearGradient(0, 0, pw, ph);
+  fabricBg.addColorStop(0, style.base[0]);
+  fabricBg.addColorStop(0.5, style.base[1]);
+  fabricBg.addColorStop(1, style.base[2]);
+  pg.fillStyle = fabricBg;
+  pg.fillRect(0, 0, pw, ph);
+
+  // 织物经纬
+  const weaveStep = Math.max(2, Math.round(4.5 * k));
+  pg.lineWidth = Math.max(1, 0.9 * k);
+  for (let x = 0; x < pw; x += weaveStep) {
+    pg.strokeStyle = feltHexA(x % (weaveStep * 2) === 0 ? style.light : style.dark, 0.16);
+    pg.beginPath();
+    pg.moveTo(x, 0);
+    pg.lineTo(x, ph);
+    pg.stroke();
+  }
+  for (let y = 0; y < ph; y += weaveStep) {
+    pg.strokeStyle = feltHexA(y % (weaveStep * 2) === 0 ? style.light : style.dark, 0.16);
+    pg.beginPath();
+    pg.moveTo(0, y);
+    pg.lineTo(pw, y);
+    pg.stroke();
+  }
+
+  // 18% 像素噪点，同样只落在文字内
+  pg.globalAlpha = 0.18;
+  const noise = makeCanvas(pw, ph);
+  const ng = noise.getContext('2d')!;
+  const noiseImg = ng.createImageData(pw, ph);
+  const nrnd = mulberry32(label.length * 131 + 77);
+  for (let i = 0; i < noiseImg.data.length; i += 4) {
+    const v = Math.floor(nrnd() * 255);
+    noiseImg.data[i] = v;
+    noiseImg.data[i + 1] = v;
+    noiseImg.data[i + 2] = v;
+    noiseImg.data[i + 3] = 255;
+  }
+  ng.putImageData(noiseImg, 0, 0);
+  pg.drawImage(noise, 0, 0);
+  pg.restore();
+
+  // 3. 接触阴影：模糊蒙版向右下偏移，与 Demo 的 blur + (3, 5) 对应
+  const shadowBlur = Math.max(2, fontSize * 0.038);
+  ctx.save();
+  ctx.globalAlpha = 0.42;
+  ctx.filter = `blur(${shadowBlur.toFixed(1)}px)`;
+  ctx.drawImage(
+    mask,
+    -pw / 2 + fontSize * 0.028,
+    -ph / 2 + fontSize * 0.047,
+  );
+  ctx.restore();
+
+  // 4. 带布纹/噪点的文字主体
+  ctx.drawImage(patch, -pw / 2, -ph / 2);
+
+  // 5. 边缘压暗：multiply 黑色描边
+  ctx.save();
+  ctx.globalCompositeOperation = 'multiply';
+  ctx.globalAlpha = 0.22;
+  ctx.font = font;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineWidth = Math.max(1, fontSize * 0.015);
+  ctx.strokeStyle = '#000000';
+  ctx.strokeText(shown, 0, 0);
+  ctx.restore();
+}
+
+function drawFeltNames(
+  ctx: CanvasRenderingContext2D,
+  style: FeltThemeStyle,
+  w: number,
+  h: number,
+  seatLabels?: readonly (string | null | undefined)[],
+): void {
+  if (!seatLabels || seatLabels.length === 0) return;
+  if (!seatLabels.some((label) => label && label.trim())) return;
+  const k = w / 1024;
+  const pxPerWorld = w / TABLE.feltSize;
+  const radius = FELT_NAME_RADIUS * pxPerWorld;
+  const cx = w / 2;
+  const cy = h / 2;
+  const seats = [
+    { x: cx, y: cy + radius, rotation: 0 },
+    { x: cx + radius, y: cy, rotation: -Math.PI / 2 },
+    { x: cx, y: cy - radius, rotation: Math.PI },
+    { x: cx - radius, y: cy, rotation: Math.PI / 2 },
+  ];
+  for (let rel = 0; rel < 4; rel += 1) {
+    const raw = seatLabels[rel];
+    if (!raw) continue;
+    const label = raw.trim();
+    if (!label) continue;
+    const seat = seats[rel];
+    ctx.save();
+    ctx.translate(seat.x, seat.y);
+    ctx.rotate(seat.rotation);
+    drawPressedFeltName(ctx, label, style, k, pxPerWorld);
+    ctx.restore();
+  }
+}
+
+/** 顶层统一布纹薄罩：让压印昵称与桌布经纬、噪点、光泽彻底融在一起 */
+function applyFabricVeil(
+  ctx: CanvasRenderingContext2D,
+  theme: FeltTheme,
+  w: number,
+  h: number,
+): void {
+  const k = w / 1024;
+  const step = Math.max(2, Math.round(7 * k));
+  ctx.save();
+  ctx.lineWidth = Math.max(1, k);
+  for (let i = 0; i < w; i += step) {
+    ctx.strokeStyle = 'rgba(255,255,255,0.026)';
     ctx.beginPath();
     ctx.moveTo(i, 0);
     ctx.lineTo(i, h);
     ctx.stroke();
-  }
-  for (let i = 0; i < h; i += 6) {
+    ctx.strokeStyle = 'rgba(0,0,0,0.028)';
     ctx.beginPath();
     ctx.moveTo(0, i);
     ctx.lineTo(w, i);
     ctx.stroke();
   }
+  ctx.restore();
 
-  // 边框
-  roundRectPath(ctx, 10, 10, w - 20, h - 20, 34);
-  ctx.lineWidth = 14;
-  ctx.strokeStyle = 'rgba(82, 132, 112, 0.55)';
+  const tile = 256;
+  const noise = makeCanvas(tile, tile);
+  const ng = noise.getContext('2d')!;
+  const img = ng.createImageData(tile, tile);
+  const rnd = mulberry32(theme.length * 977 + 41);
+  for (let i = 0; i < img.data.length; i += 4) {
+    const v = Math.floor(rnd() * 255);
+    img.data[i] = v;
+    img.data[i + 1] = v;
+    img.data[i + 2] = v;
+    img.data[i + 3] = 255;
+  }
+  ng.putImageData(img, 0, 0);
+  const pattern = ctx.createPattern(noise, 'repeat');
+  if (pattern) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'overlay';
+    ctx.globalAlpha = 0.14;
+    ctx.fillStyle = pattern;
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+  }
+}
+
+export function createFeltTexture(
+  theme: FeltTheme = FeltTheme.Indigo,
+  seatLabels?: readonly (string | null | undefined)[],
+): THREE.CanvasTexture {
+  const w = 2048;
+  const h = 2048;
+  const k = w / 1024;
+  const canvas = makeCanvas(w, h);
+  const ctx = canvas.getContext('2d')!;
+  const rnd = mulberry32(23 + theme.length * 17);
+  const style = FELT_STYLES[theme];
+
+  const base = ctx.createRadialGradient(w * 0.46, h * 0.42, 50 * k, w * 0.5, h * 0.52, w * 0.72);
+  base.addColorStop(0, style.base[0]);
+  base.addColorStop(0.55, style.base[1]);
+  base.addColorStop(1, style.base[2]);
+  ctx.fillStyle = base;
+  ctx.fillRect(0, 0, w, h);
+
+  const wash = ctx.createLinearGradient(0, 0, w, h);
+  wash.addColorStop(0, 'rgba(255,255,255,0.08)');
+  wash.addColorStop(0.38, 'rgba(255,255,255,0)');
+  wash.addColorStop(0.72, 'rgba(0,0,0,0.06)');
+  wash.addColorStop(1, 'rgba(0,0,0,0.16)');
+  ctx.fillStyle = wash;
+  ctx.fillRect(0, 0, w, h);
+
+  // 织物经纬与绒面细颗粒
+  const weaveStep = Math.round(7 * k);
+  ctx.strokeStyle = 'rgba(255,255,255,0.04)';
+  ctx.lineWidth = Math.max(1, k);
+  for (let i = 0; i < w; i += weaveStep) {
+    ctx.beginPath();
+    ctx.moveTo(i, 0);
+    ctx.lineTo(i, h);
+    ctx.stroke();
+  }
+  for (let i = 0; i < h; i += weaveStep) {
+    ctx.beginPath();
+    ctx.moveTo(0, i);
+    ctx.lineTo(w, i);
+    ctx.stroke();
+  }
+  const img = ctx.getImageData(0, 0, w, h);
+  const data = img.data;
+  const amp = theme === FeltTheme.Ink ? 9 : 13;
+  for (let i = 0; i < data.length; i += 4) {
+    const n = (rnd() - 0.5) * amp;
+    data[i] = Math.max(0, Math.min(255, data[i] + n));
+    data[i + 1] = Math.max(0, Math.min(255, data[i + 1] + n));
+    data[i + 2] = Math.max(0, Math.min(255, data[i + 2] + n));
+  }
+  ctx.putImageData(img, 0, 0);
+  for (let i = 0; i < 16000; i++) {
+    ctx.fillStyle = rnd() < 0.5 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.055)';
+    ctx.fillRect(rnd() * w, rnd() * h, (1 + rnd() * 1.8) * k, (1 + rnd() * 1.6) * k);
+  }
+
+  drawFeltPatterns(ctx, theme, style, w, h);
+
+  // 把玩家昵称压印进桌布
+  drawFeltNames(ctx, style, w, h, seatLabels);
+
+  // 顶层薄罩：布纹与噪点覆盖昵称，统一质感
+  applyFabricVeil(ctx, theme, w, h);
+
+  const sheen = ctx.createLinearGradient(0, 0, w, h);
+  sheen.addColorStop(0, 'rgba(255,255,255,0.12)');
+  sheen.addColorStop(0.25, 'rgba(255,255,255,0.03)');
+  sheen.addColorStop(0.55, 'rgba(255,255,255,0)');
+  sheen.addColorStop(0.78, 'rgba(0,0,0,0.05)');
+  sheen.addColorStop(1, 'rgba(0,0,0,0.13)');
+  ctx.fillStyle = sheen;
+  ctx.fillRect(0, 0, w, h);
+
+  const spot = ctx.createRadialGradient(w * 0.5, h * 0.44, 50 * k, w * 0.5, h * 0.5, 540 * k);
+  spot.addColorStop(0, `rgba(255,255,255,${theme === FeltTheme.Ink ? 0.1 : 0.12})`);
+  spot.addColorStop(0.45, 'rgba(255,255,255,0.025)');
+  spot.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = spot;
+  ctx.fillRect(0, 0, w, h);
+
+  const vignette = ctx.createRadialGradient(w / 2, h / 2, w * 0.28, w / 2, h / 2, w * 0.7);
+  vignette.addColorStop(0, 'rgba(0,0,0,0)');
+  vignette.addColorStop(0.72, feltHexA(style.dark, 0.08));
+  vignette.addColorStop(1, feltHexA(style.dark, 0.52));
+  ctx.fillStyle = vignette;
+  ctx.fillRect(0, 0, w, h);
+
+  // 双层包边与四角纹饰
+  roundRectPath(ctx, 10 * k, 10 * k, w - 20 * k, h - 20 * k, 34 * k);
+  ctx.lineWidth = 14 * k;
+  ctx.strokeStyle = feltHexA(style.dark, 0.45);
   ctx.stroke();
-  roundRectPath(ctx, 28, 28, w - 56, h - 56, 26);
-  ctx.lineWidth = 3;
-  ctx.strokeStyle = 'rgba(229, 201, 141, 0.72)';
+  roundRectPath(ctx, 28 * k, 28 * k, w - 56 * k, h - 56 * k, 26 * k);
+  ctx.lineWidth = 3 * k;
+  ctx.strokeStyle = feltHexA(style.accent, style.goldAlpha);
   ctx.stroke();
-  roundRectPath(ctx, 42, 42, w - 84, h - 84, 20);
-  ctx.lineWidth = 1.4;
-  ctx.strokeStyle = 'rgba(47, 95, 82, 0.35)';
+  roundRectPath(ctx, 42 * k, 42 * k, w - 84 * k, h - 84 * k, 20 * k);
+  ctx.lineWidth = 1.4 * k;
+  ctx.strokeStyle = feltHexA(style.light, 0.22);
   ctx.stroke();
 
-  // 四角纹饰
   ctx.save();
-  ctx.strokeStyle = 'rgba(229, 201, 141, 0.45)';
-  ctx.lineWidth = 3;
+  ctx.strokeStyle = feltHexA(style.accent, style.goldAlpha * 0.85);
+  ctx.lineWidth = 3 * k;
   const corners: Array<[number, number, number, number]> = [
-    [68, 68, 1, 1],
-    [w - 68, 68, -1, 1],
-    [68, h - 68, 1, -1],
-    [w - 68, h - 68, -1, -1],
+    [68 * k, 68 * k, 1, 1],
+    [w - 68 * k, 68 * k, -1, 1],
+    [68 * k, h - 68 * k, 1, -1],
+    [w - 68 * k, h - 68 * k, -1, -1],
   ];
   for (const [cx, cy, sx, sy] of corners) {
     ctx.beginPath();
-    ctx.moveTo(cx + sx * 46, cy);
+    ctx.moveTo(cx + sx * 46 * k, cy);
     ctx.lineTo(cx, cy);
-    ctx.lineTo(cx, cy + sy * 46);
+    ctx.lineTo(cx, cy + sy * 46 * k);
     ctx.stroke();
     ctx.beginPath();
-    ctx.arc(cx + sx * 18, cy + sy * 18, 6, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(229, 201, 141, 0.55)';
+    ctx.moveTo(cx + sx * 18 * k, cy + sy * 10 * k);
+    ctx.lineTo(cx + sx * 18 * k, cy + sy * 18 * k);
+    ctx.lineTo(cx + sx * 10 * k, cy + sy * 18 * k);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx + sx * 32 * k, cy + sy * 32 * k, 5 * k, 0, Math.PI * 2);
+    ctx.fillStyle = feltHexA(style.accent, style.goldAlpha * 0.7);
     ctx.fill();
   }
   ctx.restore();
@@ -795,10 +1374,11 @@ export function createShadowTexture(): THREE.CanvasTexture {
   const size = 128;
   const canvas = makeCanvas(size, size);
   const ctx = canvas.getContext('2d')!;
-  const g = ctx.createRadialGradient(size / 2, size / 2, size * 0.08, size / 2, size / 2, size * 0.5);
-  g.addColorStop(0, 'rgba(74, 52, 34, 0.5)');
-  g.addColorStop(0.45, 'rgba(74, 52, 34, 0.3)');
-  g.addColorStop(1, 'rgba(74, 52, 34, 0)');
+  const g = ctx.createRadialGradient(size / 2, size / 2, size * 0.1, size / 2, size / 2, size * 0.5);
+  g.addColorStop(0, 'rgba(10,18,17,0.62)');
+  g.addColorStop(0.28, 'rgba(10,18,17,0.46)');
+  g.addColorStop(0.58, 'rgba(10,18,17,0.17)');
+  g.addColorStop(1, 'rgba(10,18,17,0)');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, size, size);
   const texture = new THREE.CanvasTexture(canvas);
@@ -856,92 +1436,202 @@ export function createDropZoneTexture(): THREE.CanvasTexture {
   return texture;
 }
 
-export function createCenterTexture(roundWindLabel: string, wallCount: number): THREE.CanvasTexture {
+const CENTER_WIND_ORDER: readonly Wind[] = [Wind.East, Wind.South, Wind.West, Wind.North];
+const CENTER_SIDE_ORDER = ['bottom', 'right', 'top', 'left'] as const;
+type CenterSide = (typeof CENTER_SIDE_ORDER)[number];
+
+function centerSideOfWind(wind: Wind, viewerWind: Wind): CenterSide {
+  const rel = (CENTER_WIND_ORDER.indexOf(wind) - CENTER_WIND_ORDER.indexOf(viewerWind) + 4) % 4;
+  return CENTER_SIDE_ORDER[rel];
+}
+
+/** 中央方形风向盘：对角线分成四份，标注东南西北，高亮当前出牌方向 */
+export function createCenterPlateTexture(viewerWind: Wind, activeWind: Wind | null = null): THREE.CanvasTexture {
   const size = 512;
   const canvas = makeCanvas(size, size);
   const ctx = canvas.getContext('2d')!;
   ctx.clearRect(0, 0, size, size);
   const cx = size / 2;
   const cy = size / 2;
+  const pad = 8;
+  const cornerR = 46;
 
-  // 底盘
-  const disc = ctx.createRadialGradient(cx - 40, cy - 50, 20, cx, cy, 240);
-  disc.addColorStop(0, '#fffdf4');
-  disc.addColorStop(0.72, '#f4e5cb');
-  disc.addColorStop(1, '#d9bd96');
-  ctx.fillStyle = disc;
-  ctx.beginPath();
-  ctx.arc(cx, cy, 236, 0, Math.PI * 2);
+  // 盘体
+  roundRectPath(ctx, pad, pad, size - pad * 2, size - pad * 2, cornerR);
+  const plateGrad = ctx.createRadialGradient(cx - 55, cy - 75, 30, cx, cy, 330);
+  plateGrad.addColorStop(0, '#f5f5e9');
+  plateGrad.addColorStop(0.55, '#e8ebda');
+  plateGrad.addColorStop(1, '#cfd8c4');
+  ctx.fillStyle = plateGrad;
   ctx.fill();
 
-  ctx.strokeStyle = '#3b7d70';
-  ctx.lineWidth = 14;
-  ctx.beginPath();
-  ctx.arc(cx, cy, 222, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.strokeStyle = 'rgba(201, 154, 82, 0.9)';
-  ctx.lineWidth = 4;
-  ctx.beginPath();
-  ctx.arc(cx, cy, 196, 0, Math.PI * 2);
-  ctx.stroke();
-
-  // 内圈装饰
-  ctx.fillStyle = 'rgba(47, 95, 82, 0.86)';
-  ctx.font = `600 30px ${SANS_FONT}`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('圈 风', cx, cy - 120);
-
-  drawCenteredText(ctx, roundWindLabel, cx, cy + 4, 156, '#b84535', SERIF_FONT, 900);
-
-  ctx.fillStyle = 'rgba(47, 95, 82, 0.82)';
-  ctx.font = `600 28px ${SANS_FONT}`;
-  ctx.fillText(`牌墙 · ${wallCount}`, cx, cy + 132);
-
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 8;
-  return texture;
-}
-
-export function createPlaqueTexture(role: string, windLabel: string): THREE.CanvasTexture {
-  const w = 512;
-  const h = 148;
-  const canvas = makeCanvas(w, h);
-  const ctx = canvas.getContext('2d')!;
-  ctx.clearRect(0, 0, w, h);
-  roundRectPath(ctx, 8, 10, w - 16, h - 20, 48);
-  ctx.fillStyle = 'rgba(255, 250, 240, 0.94)';
-  ctx.fill();
-  ctx.lineWidth = 5;
-  ctx.strokeStyle = 'rgba(61, 118, 104, 0.75)';
-  ctx.stroke();
-
-  // 左侧风徽
-  ctx.fillStyle = '#3b7d70';
-  ctx.beginPath();
-  ctx.arc(76, h / 2, 40, 0, Math.PI * 2);
-  ctx.fill();
-  drawCenteredText(ctx, windLabel, 76, h / 2 + 2, 44, '#fff8e8', SERIF_FONT, 800);
-
-  setFont(ctx, 48, 700, SANS_FONT);
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#3a2c22';
-  const maxTextWidth = w - 138 - 18;
-  let fontSize = 48;
-  let label = role;
-  while (fontSize > 24 && ctx.measureText(label).width > maxTextWidth) {
-    fontSize -= 2;
-    setFont(ctx, fontSize, 700, SANS_FONT);
+  // 盘内温润颗粒
+  ctx.save();
+  roundRectPath(ctx, pad, pad, size - pad * 2, size - pad * 2, cornerR);
+  ctx.clip();
+  const rnd = mulberry32(0x517cc1b7);
+  for (let i = 0; i < 900; i++) {
+    ctx.fillStyle = rnd() < 0.5 ? 'rgba(100,120,98,0.05)' : 'rgba(255,255,255,0.1)';
+    const sz = 0.8 + rnd() * 2;
+    ctx.fillRect(rnd() * size, rnd() * size, sz, sz);
   }
-  if (ctx.measureText(label).width > maxTextWidth) {
-    while (label.length > 1 && ctx.measureText(`${label}…`).width > maxTextWidth) {
-      label = label.slice(0, -1);
+  ctx.restore();
+
+  // 盘沿：墨绿粗边 + 金线
+  roundRectPath(ctx, 16, 16, size - 32, size - 32, 42);
+  ctx.lineWidth = 10;
+  ctx.strokeStyle = '#315f56';
+  ctx.stroke();
+  roundRectPath(ctx, 27, 27, size - 54, size - 54, 36);
+  ctx.lineWidth = 2.6;
+  ctx.strokeStyle = 'rgba(201,164,95,0.92)';
+  ctx.stroke();
+
+  // 对角线四区
+  const inset = 44;
+  const left = inset;
+  const top = inset;
+  const right = size - inset;
+  const bottom = size - inset;
+  const activeSide = activeWind ? centerSideOfWind(activeWind, viewerWind) : null;
+
+  const triangleFor = (side: CenterSide): Array<[number, number]> => {
+    switch (side) {
+      case 'top':
+        return [
+          [left, top],
+          [right, top],
+          [cx, cy],
+        ];
+      case 'right':
+        return [
+          [right, top],
+          [right, bottom],
+          [cx, cy],
+        ];
+      case 'bottom':
+        return [
+          [right, bottom],
+          [left, bottom],
+          [cx, cy],
+        ];
+      case 'left':
+        return [
+          [left, bottom],
+          [left, top],
+          [cx, cy],
+        ];
     }
-    label = `${label}…`;
+  };
+
+  if (activeSide) {
+    const pts = triangleFor(activeSide);
+    const outerMid: Record<CenterSide, [number, number]> = {
+      top: [cx, top],
+      right: [right, cy],
+      bottom: [cx, bottom],
+      left: [left, cy],
+    };
+    const [ox, oy] = outerMid[activeSide];
+    ctx.save();
+    roundRectPath(ctx, 32, 32, size - 64, size - 64, 34);
+    ctx.clip();
+    const glow = ctx.createLinearGradient(cx, cy, ox, oy);
+    glow.addColorStop(0, 'rgba(232,193,112,0.18)');
+    glow.addColorStop(0.55, 'rgba(232,193,112,0.5)');
+    glow.addColorStop(1, 'rgba(240,196,104,0.9)');
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    ctx.lineTo(pts[1][0], pts[1][1]);
+    ctx.lineTo(pts[2][0], pts[2][1]);
+    ctx.closePath();
+    ctx.fillStyle = glow;
+    ctx.fill();
+    ctx.restore();
   }
-  ctx.fillText(label, 138, h / 2 + 2);
+
+  // 分割线
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = '#2f5a52';
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.moveTo(left, top);
+  ctx.lineTo(right, bottom);
+  ctx.moveTo(right, top);
+  ctx.lineTo(left, bottom);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(201,164,95,0.5)';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(left + 6, top + 6);
+  ctx.lineTo(right - 6, bottom - 6);
+  ctx.moveTo(right - 6, top + 6);
+  ctx.lineTo(left + 6, bottom - 6);
+  ctx.stroke();
+  ctx.restore();
+
+  // 四方风字
+  const labelPos: Record<CenterSide, [number, number]> = {
+    top: [cx, cy - 138],
+    right: [cx + 136, cy + 2],
+    bottom: [cx, cy + 144],
+    left: [cx - 136, cy + 2],
+  };
+  const viewerIdx = CENTER_WIND_ORDER.indexOf(viewerWind);
+  for (const side of CENTER_SIDE_ORDER) {
+    const sideWind = CENTER_WIND_ORDER[(viewerIdx + CENTER_SIDE_ORDER.indexOf(side)) % 4];
+    const label = WIND_CHARS[sideWind] ?? '';
+    const [lx, ly] = labelPos[side];
+    const isActive = activeSide === side;
+    ctx.save();
+    ctx.font = `900 ${isActive ? 104 : 96}px ${SERIF_FONT}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    // 压印高光与暗边
+    ctx.fillStyle = isActive ? 'rgba(255,247,220,0.55)' : 'rgba(255,255,255,0.38)';
+    ctx.fillText(label, lx + 1.5, ly + 2.5);
+    ctx.fillStyle = isActive ? '#7b2818' : '#2e4a43';
+    ctx.fillText(label, lx, ly);
+    ctx.restore();
+  }
+
+  // 当前方向菱形指示
+  if (activeSide) {
+    const marker: Record<CenterSide, [number, number]> = {
+      top: [cx, top + 16],
+      right: [right - 16, cy],
+      bottom: [cx, bottom - 16],
+      left: [left + 16, cy],
+    };
+    const [mx, my] = marker[activeSide];
+    ctx.save();
+    ctx.translate(mx, my);
+    ctx.rotate(Math.PI / 4);
+    ctx.shadowColor = 'rgba(255,190,80,0.95)';
+    ctx.shadowBlur = 16;
+    ctx.fillStyle = '#ffdf9e';
+    ctx.strokeStyle = '#8a5a1f';
+    ctx.lineWidth = 2;
+    const ms = 9;
+    ctx.fillRect(-ms, -ms, ms * 2, ms * 2);
+    ctx.strokeRect(-ms, -ms, ms * 2, ms * 2);
+    ctx.restore();
+  }
+
+  // 中心小菱形
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(Math.PI / 4);
+  const ds = 19;
+  ctx.fillStyle = '#d8b470';
+  ctx.strokeStyle = '#2f5a52';
+  ctx.lineWidth = 3.5;
+  ctx.fillRect(-ds, -ds, ds * 2, ds * 2);
+  ctx.strokeRect(-ds, -ds, ds * 2, ds * 2);
+  ctx.fillStyle = '#f6efd9';
+  ctx.fillRect(-ds * 0.4, -ds * 0.4, ds * 0.8, ds * 0.8);
+  ctx.restore();
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;

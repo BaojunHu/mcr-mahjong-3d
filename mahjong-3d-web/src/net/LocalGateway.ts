@@ -25,21 +25,34 @@ import type {
 } from './protocol';
 import { HUMAN_ID, PLAYER_ORDER } from '../config';
 import { createUuid } from './randomId';
-import { AppMode, BotLevel, ClientActionType, ConnectionStatus, ErrorCode, RuleEventType, Wind } from './enums';
+import {
+  AppMode,
+  BotLevel,
+  ClaimKind,
+  ClientActionType,
+  ConnectionStatus,
+  ErrorCode,
+  FeltTheme,
+  RuleEventType,
+  Wind,
+} from './enums';
 import { parseTileId } from '../rules/faces';
 import { applyFanGate, RELAXED_MIN_FAN, STANDARD_MIN_FAN } from '../rules/ruleGate';
+import { applyTingToView, canDeclareTing } from '../rules/ting';
 
 export interface LocalGatewayOptions {
   seed?: number;
   viewerId?: string;
   roundWind?: Wind;
   requireEightFan?: boolean;
+  feltTheme?: FeltTheme;
 }
 
 export interface NewRoundOptions {
   seed?: number;
   roundWind?: Wind;
   requireEightFan?: boolean;
+  feltTheme?: FeltTheme;
 }
 
 /**
@@ -58,9 +71,11 @@ export class LocalGateway implements GameGateway {
   private initialWallCount = 0;
   private lastDiscard: { tileId: string; playerId: string } | null = null;
   private seed: number;
-  private readonly viewerId: string;
+  private viewerId: string;
   private roundWind: Wind;
   private requireEightFan: boolean;
+  private feltTheme: FeltTheme;
+  private tingPlayers = new Set<string>();
 
   private readonly snapshotHandlers = new Set<(s: GameSnapshot) => void>();
   private readonly eventHandlers = new Set<(e: RuleEvent) => void>();
@@ -71,6 +86,7 @@ export class LocalGateway implements GameGateway {
     this.viewerId = options.viewerId ?? HUMAN_ID;
     this.roundWind = options.roundWind ?? Wind.East;
     this.requireEightFan = options.requireEightFan ?? false;
+    this.feltTheme = options.feltTheme ?? FeltTheme.Indigo;
     applyFanGate(this.requireEightFan);
     this.state = this.createInitialState(this.seed);
     this.syncDerived();
@@ -90,6 +106,7 @@ export class LocalGateway implements GameGateway {
     this.lastEventSeq = 0;
     this.initialWallCount = this.state.wall.length;
     this.lastDiscard = null;
+    this.tingPlayers.clear();
   }
 
   async init(): Promise<void> {
@@ -102,6 +119,7 @@ export class LocalGateway implements GameGateway {
     this.seed = opts.seed ?? Math.floor(Math.random() * 0x7fffffff);
     if (opts.roundWind) this.roundWind = opts.roundWind;
     if (opts.requireEightFan !== undefined) this.requireEightFan = opts.requireEightFan;
+    if (opts.feltTheme) this.feltTheme = opts.feltTheme;
     applyFanGate(this.requireEightFan);
     this.state = this.createInitialState(this.seed);
     this.syncDerived();
@@ -124,7 +142,15 @@ export class LocalGateway implements GameGateway {
 
   /** 供本地机器人 / 自动流程读取某个玩家的合法操作（该玩家自己的安全视图）。 */
   getPlayerView(playerId: string): McrRoundPlayerView {
-    return createMcrRoundPlayerView(this.state, playerId);
+    const view = createMcrRoundPlayerView(this.state, playerId);
+    return applyTingToView(view, [...this.tingPlayers]);
+  }
+
+  /** 调试/快捷测试：直接让指定玩家进入已宣言听牌状态 */
+  debugDeclareTing(playerId: string): void {
+    if (!this.state.playerOrder.includes(playerId)) return;
+    this.tingPlayers.add(playerId);
+    this.emitSnapshot();
   }
 
   getState(): McrRoundState {
@@ -163,6 +189,36 @@ export class LocalGateway implements GameGateway {
         ok: false,
         error: { code: ErrorCode.StaleRound, message: '操作所属牌局已过期' },
       };
+    }
+    const actingTing = this.tingPlayers.has(action.playerId);
+    const invalid = (message: string): ActionResult => ({
+      clientActionId: action.clientActionId,
+      ok: false,
+      error: { code: ErrorCode.LocalInvalidAction, message },
+    });
+    if (action.type === ClientActionType.DeclareTing) {
+      if (actingTing) return invalid('已宣言听牌');
+      if (!canDeclareTing(this.state, action.playerId)) return invalid('当前不能宣言听牌');
+      this.tingPlayers.add(action.playerId);
+      this.emitSnapshot();
+      return { clientActionId: action.clientActionId, ok: true, eventSeq: this.lastEventSeq };
+    }
+    if (actingTing) {
+      if (
+        action.type === ClientActionType.DeclareConcealedKong ||
+        action.type === ClientActionType.DeclareAddedKong
+      ) {
+        return invalid('已听牌，不能吃碰杠');
+      }
+      if (action.type === ClientActionType.ClaimDiscard && action.option?.kind !== ClaimKind.Win) {
+        return invalid('已听牌，只能和牌');
+      }
+      if (
+        action.type === ClientActionType.Discard &&
+        action.tileId !== this.state.lastDrawnTileId
+      ) {
+        return invalid('已听牌，只能打出刚摸的牌');
+      }
     }
     let result: { ok: true; state: McrRoundState; events: readonly RuleEvent[] } | { ok: false; rejection: McrRoundRejection };
     try {
@@ -204,7 +260,8 @@ export class LocalGateway implements GameGateway {
   }
 
   private buildSnapshot(): GameSnapshot {
-    const view = createMcrRoundPlayerView(this.state, this.viewerId);
+    const declaredTing = [...this.tingPlayers];
+    const view = applyTingToView(createMcrRoundPlayerView(this.state, this.viewerId), declaredTing);
     return {
       roomId: this.roomId,
       roundId: this.roundId,
@@ -215,14 +272,17 @@ export class LocalGateway implements GameGateway {
       viewerId: this.viewerId,
       view,
       discardsByPlayer: this.deriveDiscards(),
+      flowersByPlayer: this.deriveFlowers(),
       initialWallCount: this.initialWallCount,
       lastDiscard: this.lastDiscard,
       roomSettings: {
         requireEightFan: this.requireEightFan,
         roundWind: this.roundWind,
         botLevel: BotLevel.Easy,
+        feltTheme: this.feltTheme,
         minFan: this.requireEightFan ? STANDARD_MIN_FAN : RELAXED_MIN_FAN,
       },
+      declaredTing,
       winningHand: this.buildWinningHand(),
     };
   }
@@ -239,6 +299,14 @@ export class LocalGateway implements GameGateway {
       })),
       flowers: (this.state.flowers[win.winnerId] ?? []).map((tile) => ({ ...tile })),
     };
+  }
+
+  private deriveFlowers(): Record<string, McrPhysicalTile[]> {
+    const byPlayer: Record<string, McrPhysicalTile[]> = {};
+    for (const playerId of this.state.playerOrder) {
+      byPlayer[playerId] = [...(this.state.flowers[playerId] ?? [])];
+    }
+    return byPlayer;
   }
 
   private deriveDiscards(): Record<string, McrPhysicalTile[]> {

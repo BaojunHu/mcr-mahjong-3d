@@ -1,7 +1,7 @@
 import './styles.css';
 import { AudioManager } from './audio/AudioManager';
 import { MahjongSession } from './game/MahjongSession';
-import { AppMode, RoundPhase, Wind } from './net/enums';
+import { AppMode, FeltTheme, RoundPhase, Wind } from './net/enums';
 import {
   PROTOCOL_VERSION,
   RULES_VERSION,
@@ -11,7 +11,7 @@ import {
 } from './net/protocol';
 import type { Transport } from './net/Transport';
 import { GameScene } from './scene/GameScene';
-import { initMobileLandscape } from './ui/screenOrientation';
+import { initDisableZoom, initMobileLandscape } from './ui/screenOrientation';
 
 interface MahjongPortApi {
   protocolVersion: number;
@@ -35,7 +35,7 @@ interface MahjongDebugApi {
   getTileClientPosition(tileId: string): { x: number; y: number } | null;
   getTileIds(): string[];
   selectTile(tileId: string): void;
-  startRoom(settings: { requireEightFan: boolean; roundWind: Wind }): void;
+  startRoom(settings: { requireEightFan: boolean; roundWind: Wind; feltTheme?: FeltTheme }): void;
   loadMock(id: string): void;
   setBotsPaused(paused: boolean): void;
   openMock: () => void;
@@ -59,6 +59,7 @@ function showFatal(message: string): void {
 }
 
 initMobileLandscape();
+initDisableZoom();
 
 const canvas = document.getElementById('scene') as HTMLCanvasElement | null;
 const uiRoot = document.getElementById('ui') as HTMLElement | null;
@@ -103,7 +104,7 @@ window.__mahjong = {
   discardTile: (tileId) => session.debugDiscard(tileId),
   getTileClientPosition: (tileId) => scene.getTileClientPosition(tileId),
   getTileIds: () => scene.getTileIds(),
-  startRoom: (settings) => session.startRoom(settings),
+  startRoom: (settings) => session.startRoom({ ...settings, feltTheme: settings.feltTheme ?? FeltTheme.Indigo }),
   loadMock: (id) => session.loadMock(id),
   setBotsPaused: (paused) => session.setBotsPaused(paused),
   openMock: () => session.hud.openMockModal(),

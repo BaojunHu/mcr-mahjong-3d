@@ -110,6 +110,34 @@ function removeGestureListeners(handler: () => void): void {
   window.removeEventListener('touchend', handler, true);
 }
 
+/** 禁止移动端缩放（捏合 / 多指 / 双击），避免缩放后触控坐标偏移导致点错牌。 */
+export function initDisableZoom(): void {
+  const prevent = (ev: Event): void => {
+    ev.preventDefault();
+  };
+  // iOS Safari 捏合手势
+  document.addEventListener('gesturestart', prevent, { passive: false });
+  document.addEventListener('gesturechange', prevent, { passive: false });
+  document.addEventListener('gestureend', prevent, { passive: false });
+  // 部分安卓浏览器不触发 gesture 事件，直接拦截多指触摸
+  document.addEventListener(
+    'touchstart',
+    (ev) => {
+      if (ev.touches.length > 1) ev.preventDefault();
+    },
+    { passive: false },
+  );
+  document.addEventListener(
+    'touchmove',
+    (ev) => {
+      if (ev.touches.length > 1) ev.preventDefault();
+    },
+    { passive: false },
+  );
+  // 双击放大
+  document.addEventListener('dblclick', prevent, { passive: false });
+}
+
 /** 移动端自动横屏：优先原生方向锁定，不支持或被拒绝时使用 CSS 旋转兜底。 */
 export function initMobileLandscape(): void {
   if (initialized) return;

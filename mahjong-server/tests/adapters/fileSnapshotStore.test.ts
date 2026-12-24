@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { FileSnapshotStore } from '../../src/adapters/fsSnapshotStore.js';
-import { BotLevel, RoomStatus, Wind } from '../../src/core/enums.js';
+import { BotLevel, FeltTheme, RoomStatus, Wind } from '../../src/core/enums.js';
 import type { RoomSnapshot } from '../../src/core/types.js';
 
 function makeSnapshot(roomId: string): RoomSnapshot {
@@ -15,7 +15,12 @@ function makeSnapshot(roomId: string): RoomSnapshot {
       hostPlayerId: 'p0',
       createdAt: 1,
       status: RoomStatus.Waiting,
-      settings: { requireEightFan: false, roundWind: Wind.East, botLevel: BotLevel.Easy },
+      settings: {
+        requireEightFan: false,
+        roundWind: Wind.East,
+        botLevel: BotLevel.Easy,
+        feltTheme: FeltTheme.Indigo,
+      },
       seed: null,
     },
     players: [

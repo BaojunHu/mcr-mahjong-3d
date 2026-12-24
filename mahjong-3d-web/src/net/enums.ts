@@ -50,6 +50,8 @@ export enum ClientActionType {
   DeclareSelfDraw = 'declare-self-draw',
   /** 抢杠和牌 */
   ClaimAddedKongWin = 'claim-added-kong-win',
+  /** 宣言听牌（打出指定手牌并进入听牌状态） */
+  DeclareTing = 'declare-ting',
 }
 
 export enum RoundPhase {
@@ -84,6 +86,16 @@ export enum MeldKind {
   /** 刻子副露 */
   Pung = 'pung',
   /** 杠子副露 */
+  Kong = 'kong',
+}
+
+/** 分析库 McrDeclaredMeld 的副露类型 */
+export enum DeclaredMeldKind {
+  /** 顺子 */
+  Sequence = 'sequence',
+  /** 刻子 */
+  Triplet = 'triplet',
+  /** 杠子 */
   Kong = 'kong',
 }
 
@@ -369,10 +381,31 @@ export enum TileZone {
 }
 
 export enum WinEventSource {
+  /** 摸牌自摸（牌墙） */
+  Wall = 'wall',
+  /** 杠后补牌自摸 */
+  KongReplacement = 'kong-replacement',
+  /** 补花后补牌自摸 */
+  FlowerReplacement = 'flower-replacement',
   /** 和他人打出的牌（点炮） */
   Discard = 'discard',
   /** 抢杠和牌 */
   RobbedKong = 'robbed-kong',
+}
+
+/** 番种明细来源（对应分析库 McrFanOccurrenceSource） */
+export enum FanOccurrenceSource {
+  Structure = 'structure',
+  Context = 'context',
+  Kong = 'kong',
+  ConcealedSet = 'concealed-set',
+  Wait = 'wait',
+  Associated = 'associated',
+  Simple = 'simple',
+  Event = 'event',
+  Flower = 'flower',
+  NoFan = 'no-fan',
+  Special = 'special',
 }
 
 export enum AnalysisRejectReason {
@@ -406,6 +439,28 @@ export enum ActionSource {
   Bot = 'bot',
   /** 自动流程操作 */
   Auto = 'auto',
+}
+
+/** 操作按钮精灵图资源标识 */
+export enum ActionSprite {
+  Chi = 'chi',
+  Pung = 'pung',
+  Kong = 'kong',
+  Win = 'win',
+  Pass = 'pass',
+  Cancel = 'cancel',
+  Ting = 'ting',
+  Ink = 'ink',
+}
+
+/** 牌桌桌布主题 */
+export enum FeltTheme {
+  /** 黛蓝锦绒（默认） */
+  Indigo = 'indigo',
+  /** 松烟墨玉 */
+  Ink = 'ink',
+  /** 朱砂宫绒 */
+  Cinnabar = 'cinnabar',
 }
 
 export enum ToastTone {

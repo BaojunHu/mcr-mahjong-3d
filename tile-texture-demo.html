@@ -1,0 +1,1214 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>国标麻将 · 牌面质感方案 Demo</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --gold: #e8c27a;
+        --gold-bright: #ffe3a4;
+        --ink: #f6efe2;
+        --muted: #9daf9f;
+        --line: rgba(255, 241, 214, 0.12);
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; min-height: 100%; }
+      body {
+        font-family: "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+        color: var(--ink);
+        background:
+          radial-gradient(1100px 680px at 15% -10%, rgba(64, 128, 108, 0.26), transparent 62%),
+          radial-gradient(950px 620px at 92% 0%, rgba(160, 112, 52, 0.16), transparent 60%),
+          radial-gradient(900px 700px at 50% 110%, rgba(23, 69, 58, 0.34), transparent 65%),
+          linear-gradient(180deg, #0b1512 0%, #08100e 100%);
+      }
+      .page { width: min(1460px, 100%); margin: 0 auto; padding: 38px 24px 124px; }
+      .hero { display: flex; align-items: flex-end; justify-content: space-between; gap: 28px; margin-bottom: 20px; }
+      .kicker {
+        display: inline-flex; align-items: center; gap: 9px;
+        font-size: 11px; font-weight: 700; letter-spacing: 0.24em; color: var(--gold); text-transform: uppercase;
+      }
+      .kicker::before { content: ""; width: 26px; height: 1px; background: linear-gradient(90deg, transparent, var(--gold)); }
+      h1 {
+        margin: 12px 0 10px;
+        font-family: "Songti SC", "STSong", "Noto Serif CJK SC", SimSun, serif;
+        font-size: clamp(30px, 4vw, 44px); font-weight: 900; letter-spacing: 0.06em; line-height: 1.15;
+        color: #fbf4e6; text-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+      }
+      .hero p { margin: 0; max-width: 760px; font-size: 13.5px; line-height: 1.8; color: var(--muted); }
+      .hero-note {
+        flex: none; padding: 10px 14px; border-radius: 999px; border: 1px solid var(--line);
+        background: rgba(255, 250, 240, 0.045); font-size: 11.5px; color: #c6d7ca; white-space: nowrap;
+      }
+      .theme-bar {
+        display: flex; align-items: center; flex-wrap: wrap; gap: 12px 16px;
+        margin-bottom: 20px; padding: 12px 16px; border-radius: 16px;
+        border: 1px solid rgba(255, 241, 214, 0.12);
+        background: rgba(16, 27, 23, 0.62);
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+      }
+      .theme-label {
+        font-size: 11px; font-weight: 700; letter-spacing: 0.16em; color: var(--gold);
+        text-transform: uppercase; white-space: nowrap;
+      }
+      .segmented {
+        display: inline-flex; padding: 3px; gap: 3px; border-radius: 12px;
+        background: rgba(0, 0, 0, 0.3); border: 1px solid rgba(255, 244, 214, 0.1);
+      }
+      .seg-btn {
+        appearance: none; border: none; cursor: pointer; display: inline-flex; align-items: center; gap: 7px;
+        padding: 8px 13px; border-radius: 9px; font: inherit; font-size: 12px; font-weight: 700;
+        color: #b8c8ba; background: transparent; transition: all 0.22s ease; white-space: nowrap;
+      }
+      .seg-btn:hover { color: #edf5ea; }
+      .seg-btn.active {
+        color: #261d0b; background: linear-gradient(160deg, #ffe6ab, #d3a65b);
+        box-shadow: 0 4px 12px rgba(168, 122, 48, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.6);
+      }
+      .seg-dot {
+        width: 10px; height: 10px; border-radius: 50%;
+        border: 1px solid rgba(255, 255, 255, 0.35);
+        box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.35);
+      }
+      .theme-note { font-size: 11.5px; color: #8fa496; }
+      .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+      .card {
+        position: relative; border-radius: 22px; padding: 1px; outline: none; cursor: pointer;
+        background: linear-gradient(145deg, rgba(255, 245, 222, 0.18), rgba(255, 245, 222, 0.04));
+        transition: transform 0.4s cubic-bezier(0.22, 1, 0.36, 1), filter 0.4s ease;
+        -webkit-tap-highlight-color: transparent;
+      }
+      .card:hover { transform: translateY(-5px); filter: drop-shadow(0 24px 46px rgba(0, 0, 0, 0.35)); }
+      .card.selected {
+        background: linear-gradient(145deg, rgba(255, 223, 146, 0.95), rgba(198, 152, 74, 0.4));
+        filter: drop-shadow(0 0 26px rgba(232, 194, 122, 0.28));
+      }
+      .card-inner {
+        height: 100%; border-radius: 21px; padding: 14px;
+        background: linear-gradient(168deg, rgba(25, 39, 34, 0.92), rgba(14, 23, 20, 0.92));
+      }
+      .preview-wrap {
+        position: relative; overflow: hidden; border-radius: 15px; background: #0b1412;
+        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.09), 0 14px 30px rgba(0, 0, 0, 0.32);
+      }
+      canvas.preview { display: block; width: 100%; aspect-ratio: 900 / 560; transition: transform 0.5s cubic-bezier(0.22, 1, 0.36, 1); }
+      .card:hover canvas.preview { transform: scale(1.012); }
+      .card-meta { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 14px 3px 4px; }
+      .meta-main { min-width: 0; }
+      .title-row { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+      .badge {
+        flex: none; width: 27px; height: 27px; display: grid; place-items: center; border-radius: 9px;
+        font-family: "Songti SC", serif; font-size: 13px; font-weight: 900; color: #182a22;
+        background: linear-gradient(160deg, #f8df9e, #c99b51); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6);
+      }
+      .card h2 { margin: 0; font-family: "Songti SC", "STSong", serif; font-size: 20px; font-weight: 900; letter-spacing: 0.04em; color: #f8f1e3; }
+      .sub-pill {
+        font-size: 10.5px; padding: 3px 8px; border-radius: 999px;
+        color: #e9d5a8; border: 1px solid rgba(232, 194, 122, 0.28); background: rgba(232, 194, 122, 0.08);
+        white-space: nowrap;
+      }
+      .card-desc { margin: 8px 0 0; font-size: 12px; line-height: 1.7; color: #99ab9d; }
+      .tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+      .tag {
+        padding: 4px 9px; border-radius: 999px; border: 1px solid rgba(255, 244, 214, 0.13);
+        background: rgba(255, 250, 240, 0.04); font-size: 10.5px; color: #c3d2c5; white-space: nowrap;
+      }
+      .meta-side { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 9px; }
+      .palette { display: flex; gap: 4px; }
+      .swatch {
+        width: 14px; height: 14px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.28);
+        box-shadow: 0 2px 5px rgba(0, 0, 0, 0.3);
+      }
+      .check {
+        display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 999px;
+        border: 1px solid rgba(255, 244, 214, 0.16); font-size: 11px; font-weight: 700; color: #c8d4c8;
+        background: rgba(255, 250, 240, 0.05); transition: all 0.25s ease; white-space: nowrap;
+      }
+      .check::before { content: ""; }
+      .card.selected .check { color: #2a2110; border-color: transparent; background: linear-gradient(160deg, #ffe6ab, #d3a65b); }
+      .card.selected .check::before { content: "✓"; font-weight: 900; }
+      .footer { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; display: flex; justify-content: center; padding: 0 18px 18px; pointer-events: none; }
+      .footer-card {
+        width: min(1080px, 100%); display: flex; align-items: center; justify-content: space-between; gap: 18px;
+        padding: 13px 16px 13px 20px; border-radius: 20px; border: 1px solid rgba(255, 241, 214, 0.16);
+        background: rgba(14, 24, 21, 0.84); box-shadow: 0 20px 50px rgba(0, 0, 0, 0.46), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+        backdrop-filter: blur(18px) saturate(1.2); pointer-events: auto;
+      }
+      .footer-info { min-width: 0; font-size: 13px; color: #c8d4c8; line-height: 1.55; }
+      .footer-info strong { color: var(--gold-bright); font-size: 15px; letter-spacing: 0.03em; }
+      .footer-actions { flex: none; display: flex; align-items: center; gap: 10px; }
+      button.primary {
+        appearance: none; border: none; cursor: pointer; padding: 11px 18px; border-radius: 12px;
+        font: inherit; font-size: 12.5px; font-weight: 800; letter-spacing: 0.04em; color: #261d0b;
+        background: linear-gradient(160deg, #ffe8b2, #d3a558);
+        box-shadow: 0 8px 18px rgba(180, 132, 60, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.65);
+        transition: transform 0.16s ease, filter 0.16s ease;
+      }
+      button.primary:hover { transform: translateY(-1px); filter: brightness(1.05); }
+      button.primary:active { transform: translateY(0) scale(0.98); }
+      button.primary:disabled { opacity: 0.45; cursor: not-allowed; filter: none; transform: none; }
+      .toast {
+        position: fixed; left: 50%; bottom: 106px; z-index: 30; transform: translate(-50%, 12px);
+        padding: 9px 16px; border-radius: 999px; background: rgba(255, 235, 187, 0.95);
+        color: #2b2110; font-size: 12px; font-weight: 700; box-shadow: 0 12px 26px rgba(0, 0, 0, 0.35);
+        opacity: 0; pointer-events: none; transition: opacity 0.22s ease, transform 0.22s ease;
+      }
+      .toast.show { opacity: 1; transform: translate(-50%, 0); }
+      @media (max-width: 1120px) {
+        .grid { grid-template-columns: 1fr; }
+        .hero { flex-direction: column; align-items: flex-start; gap: 14px; }
+        .hero-note { display: none; }
+      }
+      @media (max-width: 620px) {
+        .page { padding: 26px 14px 132px; }
+        .card-inner { padding: 11px; }
+        .card-meta { flex-direction: column; }
+        .meta-side { flex-direction: row; align-items: center; }
+        .footer-card { flex-direction: column; align-items: stretch; gap: 10px; padding: 14px; }
+        .footer-actions { justify-content: flex-end; }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="page">
+      <header class="hero">
+        <div>
+          <div class="kicker">Tile Material Study · 2026</div>
+          <h1>国标麻将 · 牌面质感方案</h1>
+          <p>
+            保留现有 B/C/D 三款桌布，只对比麻将牌本身的质感方向：暖象牙骨白、微透暖玉、轻做旧树脂。
+            每张预览都包含近景牌面、牌体厚度与背层、接触阴影，以及底部一排真实对局尺度的手牌。先切换桌布观察反差，再选择想深入的方向。
+          </p>
+        </div>
+        <div class="hero-note">点击卡片选择 · 可复制方案结果</div>
+      </header>
+      <div class="theme-bar">
+        <span class="theme-label">预览桌布</span>
+        <div class="segmented" id="feltSwitch" role="group" aria-label="预览桌布主题"></div>
+        <span class="theme-note">同一套牌在手牌远景下的明度反差也会同步变化</span>
+      </div>
+      <section class="grid" id="grid" aria-label="牌面质感方案列表"></section>
+    </main>
+    <div class="footer">
+      <div class="footer-card">
+        <div class="footer-info" id="footerInfo">尚未选择方案，点击上方任意一张卡片进行选择。</div>
+        <div class="footer-actions">
+          <button class="primary" id="copyBtn" type="button" disabled>复制选择结果</button>
+        </div>
+      </div>
+    </div>
+    <div class="toast" id="toast">已复制</div>
+
+    <script>
+      const W = 900;
+      const H = 560;
+      const DPR = Math.min(window.devicePixelRatio || 1, 2);
+      const SERIF = '"Songti SC", "STSong", "Noto Serif CJK SC", "SimSun", serif';
+      const UI = '"PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", sans-serif';
+
+      function mulberry32(seed) {
+        let a = seed >>> 0;
+        return function () {
+          a |= 0;
+          a = (a + 0x6d2b79f5) | 0;
+          let t = Math.imul(a ^ (a >>> 15), 1 | a);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      function roundRect(ctx, x, y, w, h, r) {
+        const rr = Math.max(0, Math.min(r, w / 2, h / 2));
+        ctx.beginPath();
+        ctx.moveTo(x + rr, y);
+        ctx.arcTo(x + w, y, x + w, y + h, rr);
+        ctx.arcTo(x + w, y + h, x, y + h, rr);
+        ctx.arcTo(x, y + h, x, y, rr);
+        ctx.arcTo(x, y, x + w, y, rr);
+        ctx.closePath();
+      }
+
+      function hexA(hex, alpha) {
+        const v = hex.replace('#', '');
+        const n = parseInt(v.length === 3 ? v.split('').map((c) => c + c).join('') : v, 16);
+        return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
+      }
+
+      const FELT_THEMES = [
+        {
+          key: 'indigo',
+          id: 'B',
+          name: '黛蓝锦绒',
+          base: ['#3b6172', '#2c4e5e', '#1f3743'],
+          dark: '#122630',
+          light: '#d6e9f0',
+          accent: '#d9b46f',
+        },
+        {
+          key: 'ink',
+          id: 'C',
+          name: '松烟墨玉',
+          base: ['#3a564c', '#243a33', '#11201c'],
+          dark: '#07110e',
+          light: '#cfe8dc',
+          accent: '#c9a469',
+        },
+        {
+          key: 'cinnabar',
+          id: 'D',
+          name: '朱砂宫绒',
+          base: ['#9c463a', '#762f2b', '#4d1c1b'],
+          dark: '#2a0c0c',
+          light: '#ffe6cf',
+          accent: '#e0b975',
+        },
+      ];
+
+      const TILE_OPTIONS = [
+        {
+          id: 'A',
+          name: '写实骨白',
+          sub: '象牙密胺',
+          desc: '以暖象牙骨白替代纯白，叠加细骨纤维与微颗粒，保留柔和缎面反光；侧面露出背层夹线，字形改为压印而不是卡片描边，最接近真实麻将的手感与耐看度。',
+          tags: ['暖象牙骨白', '细骨纤维', '压印字面', '双层牌体'],
+          swatches: ['#fbf6e9', '#eadcc0', '#c9b48f', '#2f6d60'],
+          seed: 101,
+          texture: 'bone',
+          base: ['#fbf6e9', '#f3e9d4', '#e6d6b8'],
+          topLight: 'rgba(255,255,255,0.5)',
+          bottomShade: 'rgba(140,105,60,0.16)',
+          edgePatina: 'rgba(128,96,58,0.12)',
+          speckDark: 'rgba(120,95,62,0.09)',
+          speckLight: 'rgba(255,255,255,0.12)',
+          grain: 3600,
+          fiberCount: 42,
+          fiberLight: 'rgba(170,140,95,0.08)',
+          fiberDark: 'rgba(130,100,60,0.07)',
+          side: ['#f0e5cd', '#dacaaa', '#c1ac85'],
+          sideBack: '#2c685b',
+          edgeLine: 'rgba(112,82,46,0.24)',
+          edgeShade: 'rgba(78,50,22,0.30)',
+          sheenTop: 'rgba(255,255,255,0.30)',
+          back: ['#3d8f80', '#2a7263', '#1c5145'],
+          backAccent: '#e3c17d',
+          backGlow: 'rgba(255,255,255,0.18)',
+          inkNum: '#203f78',
+          inkWan: '#ae3b2f',
+          inkGreen: '#1e6d50',
+          inkRed: '#b2342b',
+          inkBlue: '#254a78',
+          inkAlpha: 1,
+          pipCream: '#f8f1df',
+          dotBlue: '#254a8a',
+          dotGreen: '#21805a',
+          dotRed: '#bb3830',
+        },
+        {
+          id: 'B',
+          name: '温润玉质',
+          sub: '微透暖玉',
+          desc: '牌面像微透暖白玉，内部有淡云纹、细玉脉与柔和内光，边缘略带温润玉色；和现有云纹、回纹桌布的语言最统一，国风氛围最强，反差也最柔和。',
+          tags: ['微透暖玉', '淡云纹理', '柔和内光', '国风呼应'],
+          swatches: ['#f1f2e5', '#dfe5d2', '#b6c3aa', '#d9b46f'],
+          seed: 212,
+          texture: 'jade',
+          base: ['#f1f2e5', '#e7ead8', '#d7dfc9'],
+          topLight: 'rgba(255,255,255,0.5)',
+          bottomShade: 'rgba(95,120,95,0.14)',
+          edgePatina: 'rgba(120,145,120,0.12)',
+          speckDark: 'rgba(100,120,98,0.07)',
+          speckLight: 'rgba(255,255,255,0.12)',
+          grain: 2600,
+          fiberCount: 12,
+          fiberLight: 'rgba(180,198,172,0.07)',
+          fiberDark: 'rgba(120,145,120,0.06)',
+          side: ['#e7ead9', '#ccd4be', '#b0bca3'],
+          sideBack: '#2b6356',
+          edgeLine: 'rgba(90,108,85,0.24)',
+          edgeShade: 'rgba(58,80,62,0.26)',
+          sheenTop: 'rgba(255,255,255,0.34)',
+          back: ['#4a9282', '#347767', '#225548'],
+          backAccent: '#e0c281',
+          backGlow: 'rgba(255,255,255,0.16)',
+          inkNum: '#284775',
+          inkWan: '#a64036',
+          inkGreen: '#236b52',
+          inkRed: '#a93a32',
+          inkBlue: '#284b74',
+          inkAlpha: 0.94,
+          pipCream: '#f4f3e6',
+          dotBlue: '#2e4f82',
+          dotGreen: '#2a7a5d',
+          dotRed: '#b04038',
+        },
+        {
+          id: 'C',
+          name: '轻做旧树脂',
+          sub: '复古象牙',
+          desc: '略深的蜂蜜象牙底色，带轻微云斑、细纤维与细密纹路，边缘有淡淡包浆加深；整体明度更沉稳，与深色桌布的反差最小，年代感和重量感最强。',
+          tags: ['蜂蜜象牙', '微云斑', '边缘包浆', '低反差沉稳'],
+          swatches: ['#ebdfc7', '#d8c4a0', '#b39a72', '#3f6e62'],
+          seed: 323,
+          texture: 'resin',
+          base: ['#ebdfc7', '#dfcdaa', '#cdb78f'],
+          topLight: 'rgba(255,244,220,0.34)',
+          bottomShade: 'rgba(110,78,38,0.22)',
+          edgePatina: 'rgba(95,68,35,0.20)',
+          speckDark: 'rgba(105,78,45,0.13)',
+          speckLight: 'rgba(255,236,200,0.10)',
+          grain: 4200,
+          fiberCount: 46,
+          fiberLight: 'rgba(170,135,85,0.09)',
+          fiberDark: 'rgba(110,80,45,0.09)',
+          side: ['#dccaa9', '#bea67e', '#a18862'],
+          sideBack: '#2a5b4f',
+          edgeLine: 'rgba(85,62,35,0.30)',
+          edgeShade: 'rgba(64,42,18,0.36)',
+          sheenTop: 'rgba(255,255,255,0.18)',
+          back: ['#39796b', '#296054', '#1b453c'],
+          backAccent: '#d4b172',
+          backGlow: 'rgba(255,255,255,0.13)',
+          inkNum: '#263c55',
+          inkWan: '#9b3a2f',
+          inkGreen: '#225e49',
+          inkRed: '#a1332c',
+          inkBlue: '#293f5a',
+          inkAlpha: 1,
+          pipCream: '#f1e6cd',
+          dotBlue: '#2a4058',
+          dotGreen: '#285f4b',
+          dotRed: '#a53b31',
+        },
+      ];
+
+      /* ---------- 桌布背景 ---------- */
+
+      function drawCloud(ctx, x, y, s, color, alpha, rotation = 0) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(rotation);
+        ctx.scale(s, s);
+        ctx.globalAlpha = alpha;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2.2;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.arc(-19, 2, 14, Math.PI * 0.05, Math.PI * 1.55);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(3, -5, 19, Math.PI * 0.72, Math.PI * 2.02);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(27, 3, 12, Math.PI * 1.16, Math.PI * 2.55);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(-33, 13);
+        ctx.bezierCurveTo(-10, 20, 16, 19, 39, 11);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(-4, 6, 7, Math.PI * 0.2, Math.PI * 1.5);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      function drawFret(ctx, x, y, size, color, alpha) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.globalAlpha = alpha;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.8;
+        ctx.lineCap = 'square';
+        const s = size;
+        ctx.beginPath();
+        ctx.moveTo(0, s);
+        ctx.lineTo(0, 0);
+        ctx.lineTo(s, 0);
+        ctx.lineTo(s, s * 0.78);
+        ctx.lineTo(s * 0.24, s * 0.78);
+        ctx.lineTo(s * 0.24, s * 0.24);
+        ctx.lineTo(s * 0.72, s * 0.24);
+        ctx.lineTo(s * 0.72, s * 0.54);
+        ctx.lineTo(s * 0.48, s * 0.54);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      function drawFelt(ctx, theme) {
+        const bg = ctx.createRadialGradient(W * 0.47, H * 0.4, 40, W * 0.5, H * 0.52, W * 0.78);
+        bg.addColorStop(0, theme.base[0]);
+        bg.addColorStop(0.55, theme.base[1]);
+        bg.addColorStop(1, theme.base[2]);
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, W, H);
+
+        // 织物经纬
+        ctx.save();
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = 'rgba(255,255,255,0.028)';
+        for (let x = 0; x < W; x += 6) {
+          ctx.beginPath();
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x, H);
+          ctx.stroke();
+        }
+        ctx.strokeStyle = 'rgba(0,0,0,0.03)';
+        for (let y = 0; y < H; y += 6) {
+          ctx.beginPath();
+          ctx.moveTo(0, y);
+          ctx.lineTo(W, y);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // 绒面噪点
+        const rnd = mulberry32(theme.id.charCodeAt(0) * 997 + 23);
+        for (let i = 0; i < 5200; i++) {
+          ctx.fillStyle = rnd() < 0.5 ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.042)';
+          ctx.fillRect(rnd() * W, rnd() * H, 1 + rnd() * 1.4, 1 + rnd() * 1.2);
+        }
+
+        // 中心罗盘暗纹
+        ctx.save();
+        ctx.translate(W / 2, H * 0.45);
+        ctx.strokeStyle = hexA(theme.accent, 0.11);
+        ctx.lineWidth = 2;
+        for (const r of [212, 154]) {
+          ctx.beginPath();
+          ctx.arc(0, 0, r, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        for (let i = 0; i < 24; i += 1) {
+          const a = (i / 24) * Math.PI * 2;
+          const r0 = 212;
+          const r1 = i % 6 === 0 ? 198 : 205;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a) * r0, Math.sin(a) * r0);
+          ctx.lineTo(Math.cos(a) * r1, Math.sin(a) * r1);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // 边角纹样
+        drawCloud(ctx, 102, 496, 1.45, theme.accent, 0.09, -0.32);
+        drawCloud(ctx, 804, 78, 1.35, theme.accent, 0.09, Math.PI * 0.96);
+        drawFret(ctx, 38, 42, 26, theme.accent, 0.1);
+        drawFret(ctx, W - 64, H - 82, 26, theme.accent, 0.1);
+
+        // 斜向丝光
+        const sheen = ctx.createLinearGradient(0, 0, W, H);
+        sheen.addColorStop(0, 'rgba(255,255,255,0.07)');
+        sheen.addColorStop(0.38, 'rgba(255,255,255,0)');
+        sheen.addColorStop(0.72, 'rgba(0,0,0,0.04)');
+        sheen.addColorStop(1, 'rgba(0,0,0,0.1)');
+        ctx.fillStyle = sheen;
+        ctx.fillRect(0, 0, W, H);
+
+        // 中心聚光
+        const spot = ctx.createRadialGradient(W * 0.47, H * 0.34, 20, W * 0.5, H * 0.42, W * 0.58);
+        spot.addColorStop(0, hexA(theme.light, 0.11));
+        spot.addColorStop(0.55, hexA(theme.light, 0.035));
+        spot.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = spot;
+        ctx.fillRect(0, 0, W, H);
+
+        // 暗角
+        const vg = ctx.createRadialGradient(W * 0.5, H * 0.46, H * 0.24, W * 0.5, H * 0.5, W * 0.72);
+        vg.addColorStop(0, 'rgba(0,0,0,0)');
+        vg.addColorStop(0.72, 'rgba(0,0,0,0.12)');
+        vg.addColorStop(1, hexA(theme.dark, 0.66));
+        ctx.fillStyle = vg;
+        ctx.fillRect(0, 0, W, H);
+      }
+
+      /* ---------- 牌面材质生成 ---------- */
+
+      const MAT_W = 256;
+      const MAT_H = 340;
+
+      function makeMatCanvas(opt) {
+        const c = document.createElement('canvas');
+        c.width = MAT_W;
+        c.height = MAT_H;
+        const ctx = c.getContext('2d');
+        const rnd = mulberry32(opt.seed);
+
+        const base = ctx.createLinearGradient(0, 0, MAT_W, MAT_H);
+        base.addColorStop(0, opt.base[0]);
+        base.addColorStop(0.52, opt.base[1]);
+        base.addColorStop(1, opt.base[2]);
+        ctx.fillStyle = base;
+        ctx.fillRect(0, 0, MAT_W, MAT_H);
+
+        // 左上柔光
+        const light = ctx.createRadialGradient(MAT_W * 0.3, MAT_H * 0.22, 8, MAT_W * 0.3, MAT_H * 0.22, MAT_W * 0.9);
+        light.addColorStop(0, opt.topLight);
+        light.addColorStop(1, 'rgba(255,255,255,0)');
+        ctx.fillStyle = light;
+        ctx.fillRect(0, 0, MAT_W, MAT_H);
+
+        if (opt.texture === 'jade') {
+          // 玉质云团
+          for (let i = 0; i < 11; i += 1) {
+            const cx = rnd() * MAT_W;
+            const cy = rnd() * MAT_H;
+            const r = 32 + rnd() * 74;
+            const tone =
+              i % 3 === 0
+                ? 'rgba(255,255,255,0.16)'
+                : i % 3 === 1
+                  ? 'rgba(140,165,140,0.1)'
+                  : 'rgba(186,201,172,0.11)';
+            const cg = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+            cg.addColorStop(0, tone);
+            cg.addColorStop(1, 'rgba(255,255,255,0)');
+            ctx.fillStyle = cg;
+            ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+          }
+          // 细玉脉
+          for (let i = 0; i < 6; i += 1) {
+            ctx.strokeStyle = `rgba(110,140,118,${0.1 + rnd() * 0.08})`;
+            ctx.lineWidth = 0.7 + rnd() * 1.1;
+            const x0 = rnd() * MAT_W;
+            const y0 = rnd() * MAT_H;
+            ctx.beginPath();
+            ctx.moveTo(x0, y0);
+            ctx.bezierCurveTo(
+              x0 + (rnd() - 0.5) * 70,
+              y0 + 30 + rnd() * 50,
+              x0 + (rnd() - 0.5) * 90,
+              y0 + 70 + rnd() * 90,
+              x0 + (rnd() - 0.5) * 60,
+              y0 + 120 + rnd() * 90,
+            );
+            ctx.stroke();
+          }
+          // 边缘微透玉色
+          const jadeEdge = ctx.createLinearGradient(0, 0, 0, MAT_H);
+          jadeEdge.addColorStop(0, 'rgba(255,255,255,0.28)');
+          jadeEdge.addColorStop(0.45, 'rgba(255,255,255,0)');
+          jadeEdge.addColorStop(1, 'rgba(128,155,128,0.18)');
+          ctx.fillStyle = jadeEdge;
+          ctx.fillRect(0, 0, MAT_W, MAT_H);
+        } else if (opt.texture === 'resin') {
+          // 树脂云斑
+          for (let i = 0; i < 16; i += 1) {
+            const cx = rnd() * MAT_W;
+            const cy = rnd() * MAT_H;
+            const r = 26 + rnd() * 62;
+            const tone = i % 2 === 0 ? 'rgba(150,110,60,0.1)' : 'rgba(255,245,220,0.12)';
+            const cg = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+            cg.addColorStop(0, tone);
+            cg.addColorStop(1, 'rgba(255,255,255,0)');
+            ctx.fillStyle = cg;
+            ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+          }
+          // 细密纹路
+          for (let i = 0; i < 14; i += 1) {
+            const x0 = rnd() * MAT_W;
+            const y0 = rnd() * MAT_H;
+            const ang = rnd() * Math.PI * 2;
+            const len = 14 + rnd() * 32;
+            ctx.strokeStyle = `rgba(105,80,50,${0.12 + rnd() * 0.08})`;
+            ctx.lineWidth = 0.6 + rnd() * 0.6;
+            ctx.beginPath();
+            ctx.moveTo(x0, y0);
+            ctx.quadraticCurveTo(
+              x0 + Math.cos(ang) * len * 0.5 + (rnd() - 0.5) * 10,
+              y0 + Math.sin(ang) * len * 0.5 + (rnd() - 0.5) * 10,
+              x0 + Math.cos(ang) * len,
+              y0 + Math.sin(ang) * len,
+            );
+            ctx.stroke();
+          }
+        } else {
+          // 骨白浅暖云
+          for (let i = 0; i < 8; i += 1) {
+            const cx = rnd() * MAT_W;
+            const cy = rnd() * MAT_H;
+            const r = 36 + rnd() * 70;
+            const cg = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+            cg.addColorStop(0, i % 2 === 0 ? 'rgba(255,255,255,0.14)' : 'rgba(200,172,124,0.08)');
+            cg.addColorStop(1, 'rgba(255,255,255,0)');
+            ctx.fillStyle = cg;
+            ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+          }
+        }
+
+        // 纤维
+        for (let i = 0; i < opt.fiberCount; i += 1) {
+          ctx.strokeStyle = rnd() < 0.5 ? opt.fiberLight : opt.fiberDark;
+          ctx.lineWidth = 0.5 + rnd() * 1.0;
+          const fx = rnd() * MAT_W;
+          const fy = rnd() * MAT_H;
+          const len = 28 + rnd() * 110;
+          const bend = (rnd() - 0.5) * 26;
+          ctx.beginPath();
+          ctx.moveTo(fx, fy);
+          ctx.quadraticCurveTo(fx + bend, fy + len * 0.5, fx + (rnd() - 0.5) * 16, fy + len);
+          ctx.stroke();
+        }
+
+        // 细颗粒
+        for (let i = 0; i < opt.grain; i += 1) {
+          ctx.fillStyle = rnd() < 0.5 ? opt.speckDark : opt.speckLight;
+          const size = 0.6 + rnd() * 1.5;
+          ctx.fillRect(rnd() * MAT_W, rnd() * MAT_H, size, size);
+        }
+
+        // 底部暖影
+        const bottom = ctx.createLinearGradient(0, MAT_H * 0.68, 0, MAT_H);
+        bottom.addColorStop(0, 'rgba(0,0,0,0)');
+        bottom.addColorStop(1, opt.bottomShade);
+        ctx.fillStyle = bottom;
+        ctx.fillRect(0, 0, MAT_W, MAT_H);
+
+        // 四边包浆 / 压暗
+        const ep = opt.edgePatina;
+        const topEdge = ctx.createLinearGradient(0, 0, 0, 16);
+        topEdge.addColorStop(0, ep);
+        topEdge.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = topEdge;
+        ctx.fillRect(0, 0, MAT_W, 16);
+        const botEdge = ctx.createLinearGradient(0, MAT_H - 18, 0, MAT_H);
+        botEdge.addColorStop(0, 'rgba(0,0,0,0)');
+        botEdge.addColorStop(1, ep);
+        ctx.fillStyle = botEdge;
+        ctx.fillRect(0, MAT_H - 18, MAT_W, 18);
+        const leftEdge = ctx.createLinearGradient(0, 0, 16, 0);
+        leftEdge.addColorStop(0, ep);
+        leftEdge.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = leftEdge;
+        ctx.fillRect(0, 0, 16, MAT_H);
+        const rightEdge = ctx.createLinearGradient(MAT_W - 16, 0, MAT_W, 0);
+        rightEdge.addColorStop(0, 'rgba(0,0,0,0)');
+        rightEdge.addColorStop(1, ep);
+        ctx.fillStyle = rightEdge;
+        ctx.fillRect(MAT_W - 16, 0, 16, MAT_H);
+
+        return c;
+      }
+
+      for (const opt of TILE_OPTIONS) {
+        opt.matCanvas = makeMatCanvas(opt);
+      }
+
+      /* ---------- 牌面绘制 ---------- */
+
+      const HONOR_COLORS = {
+        東: 'inkBlue',
+        南: 'inkBlue',
+        西: 'inkBlue',
+        北: 'inkBlue',
+        中: 'inkRed',
+        發: 'inkGreen',
+      };
+
+      function drawInkText(ctx, text, cx, cy, size, color, opt, s) {
+        ctx.save();
+        ctx.font = `900 ${size}px ${SERIF}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        // 压印下缘高光
+        ctx.globalAlpha = 0.34 * opt.inkAlpha;
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(text, cx + 1.15 * s, cy + 1.6 * s);
+        // 主体墨色
+        ctx.globalAlpha = opt.inkAlpha;
+        ctx.fillStyle = color;
+        ctx.shadowColor = 'rgba(60,40,20,0.16)';
+        ctx.shadowBlur = 1.4 * s;
+        ctx.shadowOffsetY = 0.4 * s;
+        ctx.fillText(text, cx, cy);
+        ctx.restore();
+      }
+
+      function drawPip(ctx, cx, cy, r, color, opt, s) {
+        ctx.save();
+        // 压印浅边
+        ctx.fillStyle = 'rgba(255,255,255,0.34)';
+        ctx.beginPath();
+        ctx.arc(cx + 0.9 * s, cy + 1.2 * s, r, 0, Math.PI * 2);
+        ctx.fill();
+        // 外环
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.fill();
+        // 浅底
+        ctx.fillStyle = opt.pipCream;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r * 0.62, 0, Math.PI * 2);
+        ctx.fill();
+        // 内环
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r * 0.34, 0, Math.PI * 2);
+        ctx.fill();
+        // 圆心
+        ctx.fillStyle = opt.pipCream;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r * 0.12, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      function drawDotFace(ctx, face, x, y, w, h, opt, s) {
+        const cx = x + w / 2;
+        const cy = y + h / 2;
+        if (face === '1筒') {
+          const r = w * 0.31;
+          ctx.save();
+          ctx.fillStyle = 'rgba(255,255,255,0.34)';
+          ctx.beginPath();
+          ctx.arc(cx + 1.2 * s, cy + 1.6 * s, r * 1.08, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = opt.dotBlue;
+          ctx.beginPath();
+          ctx.arc(cx, cy, r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = opt.pipCream;
+          ctx.beginPath();
+          ctx.arc(cx, cy, r * 0.68, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = opt.dotGreen;
+          ctx.beginPath();
+          ctx.arc(cx, cy, r * 0.48, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = opt.pipCream;
+          ctx.beginPath();
+          ctx.arc(cx, cy, r * 0.29, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = opt.dotRed;
+          ctx.beginPath();
+          ctx.arc(cx, cy, r * 0.17, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+          return;
+        }
+        if (face === '5筒') {
+          const r = w * 0.098;
+          const pts = [
+            [0.27, 0.25, opt.dotBlue],
+            [0.73, 0.25, opt.dotBlue],
+            [0.27, 0.75, opt.dotBlue],
+            [0.73, 0.75, opt.dotBlue],
+            [0.5, 0.5, opt.dotRed],
+          ];
+          for (const [px, py, color] of pts) {
+            drawPip(ctx, x + w * px, y + h * py, r, color, opt, s);
+          }
+          return;
+        }
+        if (face === '6筒') {
+          const r = w * 0.09;
+          const rows = [
+            { y: 0.23, color: opt.dotGreen },
+            { y: 0.5, color: opt.dotRed },
+            { y: 0.77, color: opt.dotRed },
+          ];
+          for (const row of rows) {
+            drawPip(ctx, x + w * 0.32, y + h * row.y, r, row.color, opt, s);
+            drawPip(ctx, x + w * 0.68, y + h * row.y, r, row.color, opt, s);
+          }
+          return;
+        }
+        if (face === '8筒') {
+          const r = w * 0.082;
+          for (const py of [0.16, 0.385, 0.615, 0.84]) {
+            drawPip(ctx, x + w * 0.32, y + h * py, r, opt.dotBlue, opt, s);
+            drawPip(ctx, x + w * 0.68, y + h * py, r, opt.dotBlue, opt, s);
+          }
+        }
+      }
+
+      function drawFaceArt(ctx, face, x, y, w, h, opt, s) {
+        if (face.endsWith('萬')) {
+          const digit = face[0];
+          drawInkText(ctx, digit, x + w / 2, y + h * 0.3, h * 0.33, opt.inkNum, opt, s);
+          drawInkText(ctx, '萬', x + w / 2, y + h * 0.67, h * 0.39, opt.inkWan, opt, s);
+          return;
+        }
+        if (HONOR_COLORS[face]) {
+          drawInkText(ctx, face, x + w / 2, y + h * 0.52, h * 0.55, opt[HONOR_COLORS[face]], opt, s);
+          return;
+        }
+        drawDotFace(ctx, face, x, y, w, h, opt, s);
+      }
+
+      function drawBackArt(ctx, x, y, w, h, opt, s) {
+        const g = ctx.createLinearGradient(x, y, x + w, y + h);
+        g.addColorStop(0, opt.back[0]);
+        g.addColorStop(0.5, opt.back[1]);
+        g.addColorStop(1, opt.back[2]);
+        ctx.fillStyle = g;
+        ctx.fillRect(x, y, w, h);
+
+        // 织锦斜纹
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255,255,255,0.05)';
+        ctx.lineWidth = 1 * s;
+        for (let i = -h; i < w + h; i += 7 * s) {
+          ctx.beginPath();
+          ctx.moveTo(x + i, y);
+          ctx.lineTo(x + i + h, y + h);
+          ctx.stroke();
+        }
+        ctx.strokeStyle = 'rgba(0,0,0,0.06)';
+        for (let i = -h; i < w + h; i += 7 * s) {
+          ctx.beginPath();
+          ctx.moveTo(x + i + h, y);
+          ctx.lineTo(x + i, y + h);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // 金线边框
+        const inset = 10 * s;
+        roundRect(ctx, x + inset, y + inset, w - inset * 2, h - inset * 2, 8 * s);
+        ctx.strokeStyle = hexA(opt.backAccent, 0.72);
+        ctx.lineWidth = 2 * s;
+        ctx.stroke();
+        const inset2 = inset + 4.2 * s;
+        roundRect(ctx, x + inset2, y + inset2, w - inset2 * 2, h - inset2 * 2, 5 * s);
+        ctx.strokeStyle = hexA(opt.backAccent, 0.36);
+        ctx.lineWidth = 1 * s;
+        ctx.stroke();
+
+        // 中央菱形与祥云
+        ctx.save();
+        ctx.translate(x + w / 2, y + h / 2);
+        ctx.rotate(Math.PI / 4);
+        const d = 16 * s;
+        roundRect(ctx, -d, -d, d * 2, d * 2, 3.6 * s);
+        ctx.fillStyle = hexA(opt.backAccent, 0.14);
+        ctx.fill();
+        ctx.strokeStyle = hexA(opt.backAccent, 0.68);
+        ctx.lineWidth = 1.8 * s;
+        ctx.stroke();
+        ctx.rotate(-Math.PI / 4);
+        ctx.strokeStyle = hexA(opt.backAccent, 0.5);
+        ctx.lineWidth = 1.5 * s;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(-12 * s, -2 * s, 9 * s, Math.PI * 0.95, Math.PI * 1.9);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(12 * s, 2 * s, 9 * s, Math.PI * 1.95, Math.PI * 2.9);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(-22 * s, 10 * s);
+        ctx.quadraticCurveTo(0, 16 * s, 22 * s, 8 * s);
+        ctx.stroke();
+        ctx.restore();
+
+        // 左上柔光
+        const glow = ctx.createRadialGradient(x + w * 0.32, y + h * 0.26, 4 * s, x + w * 0.32, y + h * 0.26, w * 0.85);
+        glow.addColorStop(0, opt.backGlow);
+        glow.addColorStop(1, 'rgba(255,255,255,0)');
+        ctx.fillStyle = glow;
+        ctx.fillRect(x, y, w, h);
+      }
+
+      function drawTile(ctx, x, y, w, h, face, opt) {
+        const s = w / 128;
+        const r = 11 * s;
+        const t = 14 * s;
+
+        // 大面积接触阴影
+        ctx.save();
+        ctx.translate(x + w / 2, y + h + t + 1.5 * s);
+        ctx.scale(1, 0.115);
+        const rg = ctx.createRadialGradient(0, 0, w * 0.1, 0, 0, w * 0.78);
+        rg.addColorStop(0, 'rgba(0,0,0,0.62)');
+        rg.addColorStop(0.52, 'rgba(0,0,0,0.26)');
+        rg.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = rg;
+        ctx.beginPath();
+        ctx.arc(0, 0, w * 0.78, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // 牌体投影
+        ctx.save();
+        ctx.shadowColor = 'rgba(0,0,0,0.44)';
+        ctx.shadowBlur = 20 * s;
+        ctx.shadowOffsetX = 2 * s;
+        ctx.shadowOffsetY = 12 * s;
+        roundRect(ctx, x, y + 4 * s, w, h + t - 4 * s, r);
+        ctx.fillStyle = 'rgba(0,0,0,0.84)';
+        ctx.fill();
+        ctx.restore();
+
+        // 牌侧厚度与背层夹线
+        ctx.save();
+        roundRect(ctx, x, y + 4 * s, w, h + t - 4 * s, r);
+        ctx.clip();
+        const sideGrad = ctx.createLinearGradient(x, y + h - 4 * s, x, y + h + t + 4 * s);
+        sideGrad.addColorStop(0, opt.side[0]);
+        sideGrad.addColorStop(0.58, opt.side[1]);
+        sideGrad.addColorStop(1, opt.side[2]);
+        ctx.fillStyle = sideGrad;
+        ctx.fillRect(x, y + h - 4 * s, w, t + 14 * s);
+        // 背层夹线
+        ctx.fillStyle = opt.sideBack;
+        ctx.fillRect(x, y + h + t - 3.2 * s, w, 3.2 * s);
+        // 右侧略暗
+        const sideDark = ctx.createLinearGradient(x + w * 0.72, 0, x + w, 0);
+        sideDark.addColorStop(0, 'rgba(0,0,0,0)');
+        sideDark.addColorStop(1, 'rgba(0,0,0,0.16)');
+        ctx.fillStyle = sideDark;
+        ctx.fillRect(x, y + 4 * s, w, h + t);
+        ctx.restore();
+
+        // 牌面
+        roundRect(ctx, x, y, w, h, r);
+        ctx.save();
+        ctx.clip();
+        if (face === 'back') {
+          drawBackArt(ctx, x, y, w, h, opt, s);
+        } else {
+          ctx.drawImage(opt.matCanvas, 0, 0, MAT_W, MAT_H, x, y, w, h);
+          drawFaceArt(ctx, face, x, y, w, h, opt, s);
+        }
+
+        // 倒角亮暗边（不再画卡片式外框）
+        const bev = ctx.createLinearGradient(x, y, x + w, y + h);
+        bev.addColorStop(0, 'rgba(255,255,255,0.52)');
+        bev.addColorStop(0.28, 'rgba(255,255,255,0)');
+        bev.addColorStop(0.7, 'rgba(255,255,255,0)');
+        bev.addColorStop(1, opt.edgeShade);
+        ctx.lineWidth = 2.4 * s;
+        ctx.strokeStyle = bev;
+        roundRect(ctx, x + 1.2 * s, y + 1.2 * s, w - 2.4 * s, h - 2.4 * s, r - 1.2 * s);
+        ctx.stroke();
+
+        // 柔和高光
+        const sheen = ctx.createLinearGradient(x, y, x + w * 0.66, y + h * 0.6);
+        sheen.addColorStop(0, opt.sheenTop);
+        sheen.addColorStop(0.52, 'rgba(255,255,255,0)');
+        ctx.fillStyle = sheen;
+        ctx.fillRect(x, y, w, h);
+        ctx.restore();
+
+        // 最外缘极细暗线
+        roundRect(ctx, x, y, w, h, r);
+        ctx.strokeStyle = opt.edgeLine;
+        ctx.lineWidth = Math.max(0.7, 1 * s);
+        ctx.stroke();
+      }
+
+      /* ---------- 预览渲染 ---------- */
+
+      function renderPreview(canvas, opt, felt) {
+        const ctx = canvas.getContext('2d');
+        canvas.width = W * DPR;
+        canvas.height = H * DPR;
+        ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+        ctx.clearRect(0, 0, W, H);
+
+        drawFelt(ctx, felt);
+
+        // 近景牌组
+        const heroW = 134;
+        const heroH = 179;
+        const heroGap = 16;
+        const heroFaces = ['5萬', '5筒', '發', '中', 'back'];
+        const heroTotal = heroFaces.length * heroW + (heroFaces.length - 1) * heroGap;
+        let hx = (W - heroTotal) / 2;
+        const heroY = 118;
+        for (const face of heroFaces) {
+          drawTile(ctx, hx, heroY, heroW, heroH, face, opt);
+          hx += heroW + heroGap;
+        }
+
+        // 对局尺度说明
+        ctx.save();
+        ctx.font = `600 11px ${UI}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = hexA(felt.light, 0.32);
+        ctx.fillText('——  对 局 手 牌 尺 度  ——', W / 2, 398);
+        ctx.restore();
+
+        // 底部对局尺度手牌
+        const smallFaces = ['1萬', '2萬', '3萬', '4萬', '5萬', '6筒', '8筒', '發', '中', '東'];
+        const sw = 44;
+        const sh = 59;
+        const sgap = 5;
+        const total = smallFaces.length * sw + (smallFaces.length - 1) * sgap;
+        let sx = (W - total) / 2;
+        const sy = 420;
+        for (const face of smallFaces) {
+          drawTile(ctx, sx, sy, sw, sh, face, opt);
+          sx += sw + sgap;
+        }
+      }
+
+      /* ---------- 页面交互 ---------- */
+
+      const grid = document.getElementById('grid');
+      const feltSwitch = document.getElementById('feltSwitch');
+      const footerInfo = document.getElementById('footerInfo');
+      const copyBtn = document.getElementById('copyBtn');
+      const toast = document.getElementById('toast');
+
+      let currentFelt = FELT_THEMES[0];
+      let selected = null;
+      let toastTimer = 0;
+
+      function showToast(text) {
+        toast.textContent = text;
+        toast.classList.add('show');
+        window.clearTimeout(toastTimer);
+        toastTimer = window.setTimeout(() => toast.classList.remove('show'), 1800);
+      }
+
+      function updateFooter() {
+        if (!selected) {
+          footerInfo.textContent = '尚未选择方案，点击上方任意一张卡片进行选择。';
+          copyBtn.disabled = true;
+          return;
+        }
+        footerInfo.innerHTML =
+          `已选牌面方案 <strong>${selected.id} · ${selected.name}</strong>` +
+          `（${selected.sub}） · 当前预览桌布：${currentFelt.id} · ${currentFelt.name}`;
+        copyBtn.disabled = false;
+      }
+
+      const cards = TILE_OPTIONS.map((opt) => {
+        const card = document.createElement('article');
+        card.className = 'card';
+        card.tabIndex = 0;
+        card.setAttribute('role', 'button');
+        card.setAttribute('aria-pressed', 'false');
+
+        const inner = document.createElement('div');
+        inner.className = 'card-inner';
+
+        const previewWrap = document.createElement('div');
+        previewWrap.className = 'preview-wrap';
+        const canvas = document.createElement('canvas');
+        canvas.className = 'preview';
+        canvas.setAttribute('aria-label', `牌面方案 ${opt.id}：${opt.name}`);
+        previewWrap.append(canvas);
+
+        const meta = document.createElement('div');
+        meta.className = 'card-meta';
+        const metaMain = document.createElement('div');
+        metaMain.className = 'meta-main';
+        const titleRow = document.createElement('div');
+        titleRow.className = 'title-row';
+        const badge = document.createElement('span');
+        badge.className = 'badge';
+        badge.textContent = opt.id;
+        const h2 = document.createElement('h2');
+        h2.textContent = opt.name;
+        const sub = document.createElement('span');
+        sub.className = 'sub-pill';
+        sub.textContent = opt.sub;
+        titleRow.append(badge, h2, sub);
+        const desc = document.createElement('p');
+        desc.className = 'card-desc';
+        desc.textContent = opt.desc;
+        const tags = document.createElement('div');
+        tags.className = 'tags';
+        for (const tag of opt.tags) {
+          const span = document.createElement('span');
+          span.className = 'tag';
+          span.textContent = tag;
+          tags.append(span);
+        }
+        metaMain.append(titleRow, desc, tags);
+
+        const metaSide = document.createElement('div');
+        metaSide.className = 'meta-side';
+        const palette = document.createElement('div');
+        palette.className = 'palette';
+        for (const c of opt.swatches) {
+          const swatch = document.createElement('span');
+          swatch.className = 'swatch';
+          swatch.style.background = c;
+          palette.append(swatch);
+        }
+        const check = document.createElement('span');
+        check.className = 'check';
+        check.textContent = '选择此方案';
+        metaSide.append(palette, check);
+        meta.append(metaMain, metaSide);
+
+        inner.append(previewWrap, meta);
+        card.append(inner);
+
+        card.addEventListener('click', () => selectOption(opt, card));
+        card.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter' || ev.key === ' ') {
+            ev.preventDefault();
+            selectOption(opt, card);
+          }
+        });
+
+        grid.append(card);
+        return { opt, canvas, card };
+      });
+
+      function selectOption(opt, card) {
+        selected = opt;
+        for (const entry of cards) {
+          const on = entry.card === card;
+          entry.card.classList.toggle('selected', on);
+          entry.card.setAttribute('aria-pressed', on ? 'true' : 'false');
+        }
+        updateFooter();
+      }
+
+      function renderAll() {
+        for (const entry of cards) {
+          renderPreview(entry.canvas, entry.opt, currentFelt);
+        }
+        updateFooter();
+      }
+
+      FELT_THEMES.forEach((theme, index) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'seg-btn';
+        btn.dataset.felt = theme.key;
+        const dot = document.createElement('span');
+        dot.className = 'seg-dot';
+        dot.style.background = `linear-gradient(145deg, ${theme.base[0]}, ${theme.base[2]})`;
+        btn.append(dot, document.createTextNode(`${theme.id} · ${theme.name}`));
+        btn.addEventListener('click', () => {
+          currentFelt = theme;
+          syncFeltButtons();
+          renderAll();
+        });
+        feltSwitch.append(btn);
+        if (index === 0) btn.classList.add('active');
+      });
+
+      function syncFeltButtons() {
+        for (const btn of feltSwitch.querySelectorAll('.seg-btn')) {
+          btn.classList.toggle('active', btn.dataset.felt === currentFelt.key);
+        }
+      }
+
+      copyBtn.addEventListener('click', async () => {
+        if (!selected) return;
+        const text =
+          `牌面方案${selected.id} · ${selected.name}（${selected.sub}；${selected.tags.join(' / ')}）` +
+          ` + 桌布方案${currentFelt.id} · ${currentFelt.name}`;
+        try {
+          await navigator.clipboard.writeText(text);
+          showToast(`已复制：${selected.name}`);
+        } catch {
+          showToast(text);
+        }
+      });
+
+      renderAll();
+    </script>
+  </body>
+</html>

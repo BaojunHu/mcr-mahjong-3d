@@ -12,6 +12,7 @@ import {
   ClientActionType,
   ConnectionStatus,
   ErrorCode,
+  FeltTheme,
   HandOutcome,
   RoomStatus,
   Wind,
@@ -24,6 +25,7 @@ export {
   ClientActionType,
   ConnectionStatus,
   ErrorCode,
+  FeltTheme,
   HandOutcome,
   RoomStatus,
   Wind,
@@ -59,6 +61,8 @@ export interface RoomSettingsInfo {
   roundWind: Wind;
   /** 机器人强度：简单 / 普通 / 困难 */
   botLevel?: BotLevel;
+  /** 牌桌桌布主题 */
+  feltTheme?: FeltTheme;
   /** 当前房间的起胡番数阈值（8 番起胡为 8，否则为 0） */
   minFan: number;
 }
@@ -103,6 +107,8 @@ export interface PlayerViewPayload {
   view: McrRoundPlayerView;
   /** 牌河按玩家拆分，方便 3D 场景分区渲染；本地模式由规则状态推导。 */
   discardsByPlayer: Record<string, McrPhysicalTile[]>;
+  /** 各玩家已补花的花牌（花牌为明牌，用于桌面花牌区展示牌面）。 */
+  flowersByPlayer: Record<string, McrPhysicalTile[]>;
   /** 牌局开始时的牌墙数量，用于按比例渲染可视化牌墙。 */
   initialWallCount: number;
   /** 最近一张打出的牌（用于桌面指针标记）。 */
@@ -113,6 +119,8 @@ export interface PlayerViewPayload {
   scoreboard?: ScoreboardState;
   /** 仅结算时提供：和牌者完整牌组（暗手、副露、花牌） */
   winningHand?: WinningHandInfo | null;
+  /** 本局已宣言听牌的玩家（听牌后动作受限且和牌 +1 番） */
+  declaredTing?: string[];
 }
 
 export type GameSnapshot = PlayerViewPayload;
@@ -274,5 +282,7 @@ export function toMcrRoundAction(action: ClientAction): McrRoundAction {
         playerId,
         option: action.option as Extract<McrClaimOption, { kind: 'win' }>,
       };
+    case ClientActionType.DeclareTing:
+      throw new Error('declare-ting 不进入规则引擎，应由应用层处理');
   }
 }

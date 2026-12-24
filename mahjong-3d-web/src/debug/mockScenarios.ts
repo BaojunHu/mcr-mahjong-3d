@@ -167,6 +167,7 @@ function buildDiscardClaim(
 }
 
 export enum MockScenarioId {
+  ChiSingle = 'chi-single',
   Chi = 'chi',
   Pung = 'pung',
   ExposedKong = 'exposed-kong',
@@ -174,6 +175,8 @@ export enum MockScenarioId {
   AddedKong = 'added-kong',
   RobbedKong = 'robbed-kong',
   Ting = 'ting',
+  DeclareTing = 'declare-ting',
+  OtherTing = 'other-ting',
   DiscardWin = 'discard-win',
   SelfDraw = 'self-draw',
   BelowEight = 'below-eight',
@@ -187,16 +190,35 @@ export interface MockScenarioInfo {
   description: string;
   /** 画面需要停留观察时暂停机器人/自动动作 */
   pauseBots?: boolean;
+  /** 载入后模拟该玩家宣言听牌，用于验证其他家听字弹出动画 */
+  declareTingPlayer?: string;
 }
 
 export const MOCK_SCENARIOS: readonly MockScenarioInfo[] = [
-  { id: MockScenarioId.Chi, label: '吃', description: '下家（上家位）打出 3条，可吃 3 种顺子（验证去重与牌面）' },
+  {
+    id: MockScenarioId.ChiSingle,
+    label: '吃 · 只有一种吃法',
+    description: '他家打出 3条，手牌只有 1条2条：仅 123条 一种吃法；悬浮吃字可预览浮牌',
+  },
+  {
+    id: MockScenarioId.Chi,
+    label: '吃 · 多种吃法',
+    description: '他家打出 3条，共有 3 种吃法：点「吃」展开选择，可取消或指定吃法',
+  },
   { id: MockScenarioId.Pung, label: '碰', description: '他家打出 5筒，手牌两张 5筒可碰' },
   { id: MockScenarioId.ExposedKong, label: '明杠', description: '他家打出 5筒，手牌三张 5筒：同时出现碰 / 杠' },
   { id: MockScenarioId.ConcealedKong, label: '暗杠', description: '轮到你出牌，手牌四张 5筒可暗杠' },
   { id: MockScenarioId.AddedKong, label: '加杠', description: '已有明刻 5筒，手里第 4 张 5筒可加杠' },
   { id: MockScenarioId.RobbedKong, label: '抢杠胡', description: '他家加杠 3万，你的清一色可抢杠和' },
-  { id: MockScenarioId.Ting, label: '听牌提示', description: '你已听 1筒 / 3筒，查看听牌提示面板（已暂停自动动作）', pauseBots: true },
+  { id: MockScenarioId.Ting, label: '听牌提示', description: '你已听 1筒 / 3筒，悬浮右侧电灯泡查看听牌提示（已暂停自动动作）', pauseBots: true },
+  { id: MockScenarioId.DeclareTing, label: '听牌（点听）', description: '已打完牌且手牌听牌：点右侧「听」宣言听牌 +1 番（已暂停自动动作）', pauseBots: true },
+  {
+    id: MockScenarioId.OtherTing,
+    label: '其他家听牌',
+    description: '对家宣言听牌，观察对家方向弹出的「听」字动画（已暂停自动动作）',
+    pauseBots: true,
+    declareTingPlayer: 'p2',
+  },
   { id: MockScenarioId.DiscardWin, label: '胡（点炮）', description: '他家打出 7万，你的清一色可点和' },
   { id: MockScenarioId.SelfDraw, label: '胡（自摸）', description: '轮到你出牌，清一色自摸和牌' },
   { id: MockScenarioId.BelowEight, label: '不足8番形似胡', description: '牌型已成但只有 4 番：开启「8 番起胡」时只给吃+解释；默认关闭时可胡并只按 4 番结算' },
@@ -215,6 +237,13 @@ export function findMockScenario(id: string): MockScenarioInfo | undefined {
 export function buildMockScenario(id: MockScenarioId): McrRoundState {
   const b = new MockStateBuilder();
   switch (id) {
+    case MockScenarioId.ChiSingle:
+      return buildDiscardClaim(
+        b,
+        '3s',
+        'p3',
+        ['1s', '2s', '1m', '4m', '7m', '2p', '5p', '8p', 'E', 'S', 'W', 'N', 'C'],
+      );
     case MockScenarioId.Chi:
       return buildDiscardClaim(
         b,
@@ -222,6 +251,14 @@ export function buildMockScenario(id: MockScenarioId): McrRoundState {
         'p3',
         ['1s', '2s', '4s', '5s', '1m', '9m', 'E', 'S', 'W', 'N', 'C', 'F', 'P'],
       );
+    case MockScenarioId.OtherTing: {
+      b.addFaces('p0', ['1m', '4m', '7m', '2p', '5p', '8p', '1s', '4s', '7s', 'E', 'S', 'W', 'N']);
+      return b.build({
+        phase: RoundPhase.Draw,
+        activePlayerId: 'p1',
+        targets: { p0: 13, p1: 13, p2: 13, p3: 13 },
+      });
+    }
     case MockScenarioId.Pung:
       return buildDiscardClaim(
         b,
@@ -273,6 +310,14 @@ export function buildMockScenario(id: MockScenarioId): McrRoundState {
       });
     }
     case MockScenarioId.Ting: {
+      b.addFaces('p0', ['1m', '2m', '3m', '4m', '5m', '6m', '7m', '8m', '9m', '1p', '1p', '3p', '3p']);
+      return b.build({
+        phase: RoundPhase.Draw,
+        activePlayerId: 'p1',
+        targets: { p0: 13, p1: 13, p2: 13, p3: 13 },
+      });
+    }
+    case MockScenarioId.DeclareTing: {
       b.addFaces('p0', ['1m', '2m', '3m', '4m', '5m', '6m', '7m', '8m', '9m', '1p', '1p', '3p', '3p']);
       return b.build({
         phase: RoundPhase.Draw,

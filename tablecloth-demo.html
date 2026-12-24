@@ -1,0 +1,932 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>国标麻将 · 桌布质感方案 Demo</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --gold: #e8c27a;
+        --gold-bright: #ffe3a4;
+        --ink: #f6efe2;
+        --muted: #9daf9f;
+        --line: rgba(255, 241, 214, 0.12);
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; min-height: 100%; }
+      body {
+        font-family: "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+        color: var(--ink);
+        background:
+          radial-gradient(1100px 680px at 15% -10%, rgba(64, 128, 108, 0.26), transparent 62%),
+          radial-gradient(950px 620px at 92% 0%, rgba(160, 112, 52, 0.16), transparent 60%),
+          radial-gradient(900px 700px at 50% 110%, rgba(23, 69, 58, 0.34), transparent 65%),
+          linear-gradient(180deg, #0b1512 0%, #08100e 100%);
+      }
+      .page { width: min(1280px, 100%); margin: 0 auto; padding: 44px 28px 122px; }
+      .hero { display: flex; align-items: flex-end; justify-content: space-between; gap: 28px; margin-bottom: 32px; }
+      .kicker {
+        display: inline-flex; align-items: center; gap: 9px;
+        font-size: 11px; font-weight: 700; letter-spacing: 0.24em; color: var(--gold); text-transform: uppercase;
+      }
+      .kicker::before { content: ""; width: 26px; height: 1px; background: linear-gradient(90deg, transparent, var(--gold)); }
+      h1 {
+        margin: 12px 0 10px;
+        font-family: "Songti SC", "STSong", "Noto Serif CJK SC", SimSun, serif;
+        font-size: clamp(30px, 4.2vw, 46px); font-weight: 900; letter-spacing: 0.06em; line-height: 1.15;
+        color: #fbf4e6; text-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+      }
+      .hero p { margin: 0; max-width: 680px; font-size: 13.5px; line-height: 1.8; color: var(--muted); }
+      .hero-note {
+        flex: none; padding: 10px 14px; border-radius: 999px; border: 1px solid var(--line);
+        background: rgba(255, 250, 240, 0.045); font-size: 11.5px; color: #c6d7ca; white-space: nowrap;
+      }
+      .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
+      .card {
+        position: relative; border-radius: 24px; padding: 1px; outline: none; cursor: pointer;
+        background: linear-gradient(145deg, rgba(255, 245, 222, 0.18), rgba(255, 245, 222, 0.04));
+        transition: transform 0.4s cubic-bezier(0.22, 1, 0.36, 1), filter 0.4s ease;
+        -webkit-tap-highlight-color: transparent;
+      }
+      .card:hover { transform: translateY(-5px); filter: drop-shadow(0 24px 46px rgba(0, 0, 0, 0.35)); }
+      .card.selected {
+        background: linear-gradient(145deg, rgba(255, 223, 146, 0.95), rgba(198, 152, 74, 0.4));
+        filter: drop-shadow(0 0 26px rgba(232, 194, 122, 0.28));
+      }
+      .card-inner {
+        height: 100%; border-radius: 23px; padding: 16px;
+        background: linear-gradient(168deg, rgba(25, 39, 34, 0.92), rgba(14, 23, 20, 0.92));
+      }
+      .preview-wrap {
+        position: relative; overflow: hidden; border-radius: 16px; background: #0b1412;
+        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08), 0 14px 30px rgba(0, 0, 0, 0.32);
+      }
+      canvas.preview { display: block; width: 100%; aspect-ratio: 900 / 560; transition: transform 0.5s cubic-bezier(0.22, 1, 0.36, 1); }
+      .card:hover canvas.preview { transform: scale(1.014); }
+      .card-meta { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 16px 4px 4px; }
+      .meta-main { min-width: 0; }
+      .title-row { display: flex; align-items: center; gap: 10px; }
+      .badge {
+        flex: none; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 9px;
+        font-family: "Songti SC", serif; font-size: 14px; font-weight: 900; color: #182a22;
+        background: linear-gradient(160deg, #f8df9e, #c99b51); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6);
+      }
+      .card h2 { margin: 0; font-family: "Songti SC", "STSong", serif; font-size: 21px; font-weight: 900; letter-spacing: 0.05em; color: #f8f1e3; }
+      .card-desc { margin: 8px 0 0; font-size: 12px; line-height: 1.65; color: #97a99b; }
+      .tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+      .tag {
+        padding: 4px 9px; border-radius: 999px; border: 1px solid rgba(255, 244, 214, 0.13);
+        background: rgba(255, 250, 240, 0.04); font-size: 10.5px; color: #c3d2c5; white-space: nowrap;
+      }
+      .meta-side { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
+      .palette { display: flex; gap: 4px; }
+      .swatch {
+        width: 14px; height: 14px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.28);
+        box-shadow: 0 2px 5px rgba(0, 0, 0, 0.3);
+      }
+      .check {
+        display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 999px;
+        border: 1px solid rgba(255, 244, 214, 0.16); font-size: 11px; font-weight: 700; color: #c8d4c8;
+        background: rgba(255, 250, 240, 0.05); transition: all 0.25s ease;
+      }
+      .check::before { content: ""; }
+      .card.selected .check { color: #2a2110; border-color: transparent; background: linear-gradient(160deg, #ffe6ab, #d3a65b); }
+      .card.selected .check::before { content: "✓"; font-weight: 900; }
+      .footer { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; display: flex; justify-content: center; padding: 0 18px 18px; pointer-events: none; }
+      .footer-card {
+        width: min(1040px, 100%); display: flex; align-items: center; justify-content: space-between; gap: 18px;
+        padding: 13px 16px 13px 20px; border-radius: 20px; border: 1px solid rgba(255, 241, 214, 0.16);
+        background: rgba(14, 24, 21, 0.84); box-shadow: 0 20px 50px rgba(0, 0, 0, 0.46), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+        backdrop-filter: blur(18px) saturate(1.2); pointer-events: auto;
+      }
+      .footer-info { min-width: 0; font-size: 13px; color: #c8d4c8; line-height: 1.55; }
+      .footer-info strong { color: var(--gold-bright); font-size: 15px; letter-spacing: 0.03em; }
+      .footer-actions { flex: none; display: flex; align-items: center; gap: 10px; }
+      button.primary {
+        appearance: none; border: none; cursor: pointer; padding: 11px 18px; border-radius: 12px;
+        font: inherit; font-size: 12.5px; font-weight: 800; letter-spacing: 0.04em; color: #261d0b;
+        background: linear-gradient(160deg, #ffe8b2, #d3a558);
+        box-shadow: 0 8px 18px rgba(180, 132, 60, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.65);
+        transition: transform 0.16s ease, filter 0.16s ease;
+      }
+      button.primary:hover { transform: translateY(-1px); filter: brightness(1.05); }
+      button.primary:active { transform: translateY(0) scale(0.98); }
+      button.primary:disabled { opacity: 0.45; cursor: not-allowed; filter: none; transform: none; }
+      .toast {
+        position: fixed; left: 50%; bottom: 106px; z-index: 30; transform: translate(-50%, 12px);
+        padding: 9px 16px; border-radius: 999px; background: rgba(255, 235, 187, 0.95);
+        color: #2b2110; font-size: 12px; font-weight: 700; box-shadow: 0 12px 26px rgba(0, 0, 0, 0.35);
+        opacity: 0; pointer-events: none; transition: opacity 0.22s ease, transform 0.22s ease;
+      }
+      .toast.show { opacity: 1; transform: translate(-50%, 0); }
+      @media (max-width: 920px) {
+        .grid { grid-template-columns: 1fr; }
+        .hero { flex-direction: column; align-items: flex-start; gap: 14px; }
+        .hero-note { display: none; }
+      }
+      @media (max-width: 620px) {
+        .page { padding: 28px 14px 132px; }
+        .card-inner { padding: 11px; }
+        .card-meta { align-items: flex-start; }
+        .footer-card { flex-direction: column; align-items: stretch; gap: 10px; padding: 14px; }
+        .footer-actions { justify-content: flex-end; }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="page">
+      <header class="hero">
+        <div>
+          <div class="kicker">Table Felt Study · 2026</div>
+          <h1>国标麻将 · 桌布质感方案</h1>
+          <p>
+            四款围绕青玉、黛蓝、松烟墨玉与朱砂展开的桌布方案。每张预览都按真实牌桌比例绘制木框、绒布肌理、暗纹提花、中心罗盘与牌面展示，点击卡片选择希望应用的方向。
+          </p>
+        </div>
+        <div class="hero-note">点击卡片选择 · 可复制方案结果</div>
+      </header>
+      <section class="grid" id="grid" aria-label="桌布方案列表"></section>
+    </main>
+    <div class="footer">
+      <div class="footer-card">
+        <div class="footer-info" id="footerInfo">尚未选择方案，点击上方任意一张卡片进行选择。</div>
+        <div class="footer-actions">
+          <button class="primary" id="copyBtn" type="button" disabled>复制选择结果</button>
+        </div>
+      </div>
+    </div>
+    <div class="toast" id="toast">已复制</div>
+
+    <script>
+      const W = 900;
+      const H = 560;
+      const FELT = { x: 30, y: 26, w: 840, h: 490, r: 17 };
+      const DPR = Math.min(window.devicePixelRatio || 1, 2);
+      const SERIF = '"Songti SC", "STSong", "Noto Serif CJK SC", "SimSun", serif';
+      const UI = '"PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", sans-serif';
+
+      const THEMES = [
+        {
+          id: 'A',
+          name: '青玉流光',
+          desc: '延续现有青绿基调：温润玉青丝绒、柔和中心聚光、水波与祥云暗纹，耐看稳妥，长时间对局不累眼。',
+          tags: ['玉青丝绒', '水波流光', '低调祥云', '克制高级'],
+          swatches: ['#c2e3d6', '#8ec2ae', '#3b7d70', '#d9b875'],
+          kind: 'jade',
+          base: ['#c3e4d8', '#aad5c4', '#8dbfab'],
+          dark: '#3d7767',
+          light: '#effff8',
+          accent: '#d7b878',
+          patternAlpha: 0.12,
+          goldAlpha: 0.42,
+        },
+        {
+          id: 'B',
+          name: '黛蓝锦绒',
+          desc: '沉静黛蓝底配细金线云纹提花与斜纹丝光，压得住牌面与操作字，整体更沉稳、更有高定质感。',
+          tags: ['黛蓝锦绒', '金线云纹', '斜纹丝光', '沉稳高级'],
+          swatches: ['#3d6474', '#2c4d5c', '#1f3742', '#d8b46e'],
+          kind: 'indigo',
+          base: ['#3b6172', '#2c4e5e', '#1f3743'],
+          dark: '#122630',
+          light: '#d6e9f0',
+          accent: '#d9b46f',
+          patternAlpha: 0.2,
+          goldAlpha: 0.55,
+        },
+        {
+          id: 'C',
+          name: '松烟墨玉',
+          desc: '墨绿与松烟交融的深色绒布，古铜金回纹环绕、墨玉般深邃聚光，适合夜间与沉浸式对局。',
+          tags: ['松烟墨玉', '古铜回纹', '深邃聚光', '夜间护眼'],
+          swatches: ['#3d5a50', '#263c35', '#13221e', '#c9a469'],
+          kind: 'ink',
+          base: ['#3a564c', '#243a33', '#11201c'],
+          dark: '#07110e',
+          light: '#cfe8dc',
+          accent: '#c9a469',
+          patternAlpha: 0.16,
+          goldAlpha: 0.5,
+        },
+        {
+          id: 'D',
+          name: '朱砂宫绒',
+          desc: '宫墙朱砂色丝绒配金线祥云暗花，暖调聚光烘托国风仪式感；整体压暗提纯，不抢白色牌面的清晰度。',
+          tags: ['宫墙朱砂', '金线祥云', '暖调丝绒', '国风礼仪'],
+          swatches: ['#a54a3c', '#7e332d', '#531f1d', '#e0b975'],
+          kind: 'cinnabar',
+          base: ['#9c463a', '#762f2b', '#4d1c1b'],
+          dark: '#2a0c0c',
+          light: '#ffe6cf',
+          accent: '#e0b975',
+          patternAlpha: 0.18,
+          goldAlpha: 0.58,
+        },
+      ];
+
+      function mulberry32(seed) {
+        let a = seed >>> 0;
+        return function () {
+          a |= 0;
+          a = (a + 0x6d2b79f5) | 0;
+          let t = Math.imul(a ^ (a >>> 15), 1 | a);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      function roundRect(ctx, x, y, w, h, r) {
+        const rr = Math.min(r, w / 2, h / 2);
+        ctx.beginPath();
+        ctx.moveTo(x + rr, y);
+        ctx.arcTo(x + w, y, x + w, y + h, rr);
+        ctx.arcTo(x + w, y + h, x, y + h, rr);
+        ctx.arcTo(x, y + h, x, y, rr);
+        ctx.arcTo(x, y, x + w, y, rr);
+        ctx.closePath();
+      }
+
+      function hexA(hex, alpha) {
+        const v = hex.replace('#', '');
+        const n = parseInt(v.length === 3 ? v.split('').map((c) => c + c).join('') : v, 16);
+        return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
+      }
+
+      function makeWeavePattern() {
+        const c = document.createElement('canvas');
+        c.width = 18;
+        c.height = 18;
+        const g = c.getContext('2d');
+        g.strokeStyle = 'rgba(255,255,255,0.055)';
+        g.lineWidth = 1;
+        g.beginPath();
+        g.moveTo(0, 4.5);
+        g.lineTo(18, 4.5);
+        g.moveTo(0, 13.5);
+        g.lineTo(18, 13.5);
+        g.stroke();
+        g.strokeStyle = 'rgba(0,0,0,0.055)';
+        g.beginPath();
+        g.moveTo(4.5, 0);
+        g.lineTo(4.5, 18);
+        g.moveTo(13.5, 0);
+        g.lineTo(13.5, 18);
+        g.stroke();
+        g.fillStyle = 'rgba(255,255,255,0.03)';
+        g.fillRect(7, 7, 4, 4);
+        return c;
+      }
+      const weaveCanvas = makeWeavePattern();
+
+      function drawCloud(ctx, x, y, s, color, alpha, rotation = 0) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(rotation);
+        ctx.scale(s, s);
+        ctx.globalAlpha = alpha;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2.2;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.arc(-19, 2, 14, Math.PI * 0.05, Math.PI * 1.55);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(3, -5, 19, Math.PI * 0.72, Math.PI * 2.02);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(27, 3, 12, Math.PI * 1.16, Math.PI * 2.55);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(-33, 13);
+        ctx.bezierCurveTo(-10, 20, 16, 19, 39, 11);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(-4, 6, 7, Math.PI * 0.2, Math.PI * 1.5);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      function drawFret(ctx, x, y, size, color, alpha) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.globalAlpha = alpha;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.7;
+        ctx.lineCap = 'square';
+        const s = size;
+        ctx.beginPath();
+        ctx.moveTo(0, s);
+        ctx.lineTo(0, 0);
+        ctx.lineTo(s, 0);
+        ctx.lineTo(s, s * 0.78);
+        ctx.lineTo(s * 0.24, s * 0.78);
+        ctx.lineTo(s * 0.24, s * 0.24);
+        ctx.lineTo(s * 0.72, s * 0.24);
+        ctx.lineTo(s * 0.72, s * 0.54);
+        ctx.lineTo(s * 0.48, s * 0.54);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      function drawCloudField(ctx, theme) {
+        const { accent, patternAlpha, goldAlpha } = theme;
+        const rnd = mulberry32(theme.id.charCodeAt(0) * 997 + 31);
+        if (theme.kind === 'jade') {
+          ctx.save();
+          ctx.strokeStyle = theme.light;
+          ctx.lineCap = 'round';
+          for (let i = 0; i < 13; i++) {
+            const y = 46 + i * 40;
+            ctx.globalAlpha = 0.035 + (i % 3) * 0.014;
+            ctx.lineWidth = 1.2 + (i % 2);
+            ctx.beginPath();
+            ctx.moveTo(-30, y);
+            ctx.bezierCurveTo(180, y - 28 + i * 3, 380, y + 30 - i * 2, 920, y - 8);
+            ctx.stroke();
+          }
+          ctx.restore();
+          for (let row = 0; row < 5; row++) {
+            for (let col = 0; col < 5; col++) {
+              drawCloud(
+                ctx,
+                115 + col * 185 + (row % 2) * 92,
+                78 + row * 105,
+                1.15,
+                theme.light,
+                patternAlpha * (0.65 + rnd() * 0.35),
+                -0.08 + rnd() * 0.16,
+              );
+            }
+          }
+          ctx.save();
+          ctx.strokeStyle = theme.accent;
+          ctx.globalAlpha = 0.2;
+          ctx.lineWidth = 1.4;
+          for (const r of [142, 152]) {
+            ctx.beginPath();
+            ctx.arc(450, 258, r, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          ctx.restore();
+        } else if (theme.kind === 'indigo') {
+          for (let row = 0; row < 6; row++) {
+            for (let col = 0; col < 7; col++) {
+              drawCloud(
+                ctx,
+                48 + col * 128 + (row % 2) * 64,
+                46 + row * 94,
+                0.86,
+                accent,
+                patternAlpha * (0.55 + rnd() * 0.45),
+                (row % 2 ? -1 : 1) * 0.22 + 0.12,
+              );
+            }
+          }
+          ctx.save();
+          ctx.strokeStyle = theme.light;
+          ctx.globalAlpha = 0.05;
+          ctx.lineWidth = 1;
+          for (let x = -H; x < W + H; x += 46) {
+            ctx.beginPath();
+            ctx.moveTo(x, 0);
+            ctx.lineTo(x + H, H);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(x, 0);
+            ctx.lineTo(x - H, H);
+            ctx.stroke();
+          }
+          ctx.restore();
+        } else if (theme.kind === 'ink') {
+          ctx.save();
+          ctx.strokeStyle = theme.accent;
+          ctx.globalAlpha = 0.18;
+          ctx.lineWidth = 1.4;
+          for (let r = 60; r <= 330; r += 54) {
+            ctx.beginPath();
+            ctx.arc(450, 258, r, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          ctx.globalAlpha = 0.1;
+          ctx.strokeStyle = theme.light;
+          for (let r = 88; r <= 330; r += 54) {
+            ctx.setLineDash([2, 14]);
+            ctx.beginPath();
+            ctx.arc(450, 258, r, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          ctx.setLineDash([]);
+          ctx.restore();
+          for (let i = 0; i < 28; i++) {
+            const a = (i / 28) * Math.PI * 2;
+            drawFret(ctx, 450 + Math.cos(a) * 296, 258 + Math.sin(a) * 196, 14, accent, goldAlpha * 0.55);
+          }
+          for (let row = 0; row < 4; row++) {
+            for (let col = 0; col < 4; col++) {
+              drawCloud(ctx, 120 + col * 220, 105 + row * 125, 1.15, theme.light, patternAlpha * 0.55, 0.1);
+            }
+          }
+        } else {
+          ctx.save();
+          ctx.strokeStyle = accent;
+          ctx.globalAlpha = 0.13;
+          ctx.lineWidth = 1.2;
+          for (let j = -4; j < 16; j++) {
+            for (let i = -4; i < 16; i++) {
+              const cx = i * 78 + (j % 2 ? 39 : 0);
+              const cy = j * 54;
+              ctx.beginPath();
+              ctx.moveTo(cx, cy - 16);
+              ctx.lineTo(cx + 22, cy);
+              ctx.lineTo(cx, cy + 16);
+              ctx.lineTo(cx - 22, cy);
+              ctx.closePath();
+              ctx.stroke();
+            }
+          }
+          ctx.restore();
+          for (let row = 0; row < 5; row++) {
+            for (let col = 0; col < 6; col++) {
+              drawCloud(
+                ctx,
+                70 + col * 152 + (row % 2) * 76,
+                70 + row * 108,
+                0.95,
+                accent,
+                patternAlpha * (0.55 + rnd() * 0.45),
+                row % 2 ? 0.15 : -0.12,
+              );
+            }
+          }
+        }
+      }
+
+      function drawOrnamentBorder(ctx, theme) {
+        const { accent, goldAlpha } = theme;
+        ctx.save();
+        roundRect(ctx, FELT.x + 15, FELT.y + 15, FELT.w - 30, FELT.h - 30, 10);
+        ctx.strokeStyle = accent;
+        ctx.globalAlpha = goldAlpha;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        roundRect(ctx, FELT.x + 24, FELT.y + 24, FELT.w - 48, FELT.h - 48, 8);
+        ctx.globalAlpha = goldAlpha * 0.45;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        const corners = [
+          [FELT.x + 36, FELT.y + 36, 1, 1],
+          [FELT.x + FELT.w - 36, FELT.y + 36, -1, 1],
+          [FELT.x + 36, FELT.y + FELT.h - 36, 1, -1],
+          [FELT.x + FELT.w - 36, FELT.y + FELT.h - 36, -1, -1],
+        ];
+        for (const [x, y, sx, sy] of corners) {
+          ctx.save();
+          ctx.translate(x, y);
+          ctx.scale(sx, sy);
+          ctx.globalAlpha = goldAlpha * 0.85;
+          ctx.strokeStyle = accent;
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.moveTo(0, 24);
+          ctx.lineTo(0, 0);
+          ctx.lineTo(24, 0);
+          ctx.moveTo(6, 18);
+          ctx.lineTo(6, 6);
+          ctx.lineTo(18, 6);
+          ctx.stroke();
+          ctx.restore();
+        }
+        ctx.restore();
+      }
+
+      function buildFeltTexture(theme) {
+        const canvas = document.createElement('canvas');
+        canvas.width = W;
+        canvas.height = H;
+        const ctx = canvas.getContext('2d');
+        const rnd = mulberry32(theme.id.charCodeAt(0) * 1973 + 7);
+
+        const grad = ctx.createRadialGradient(W * 0.45, H * 0.4, 40, W * 0.5, H * 0.52, W * 0.72);
+        grad.addColorStop(0, theme.base[0]);
+        grad.addColorStop(0.55, theme.base[1]);
+        grad.addColorStop(1, theme.base[2]);
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, W, H);
+
+        const wash = ctx.createLinearGradient(0, 0, W, H);
+        wash.addColorStop(0, 'rgba(255,255,255,0.08)');
+        wash.addColorStop(0.38, 'rgba(255,255,255,0)');
+        wash.addColorStop(0.72, 'rgba(0,0,0,0.06)');
+        wash.addColorStop(1, 'rgba(0,0,0,0.16)');
+        ctx.fillStyle = wash;
+        ctx.fillRect(0, 0, W, H);
+
+        ctx.save();
+        ctx.globalAlpha = theme.kind === 'ink' ? 0.75 : 0.95;
+        ctx.fillStyle = ctx.createPattern(weaveCanvas, 'repeat');
+        ctx.fillRect(0, 0, W, H);
+        ctx.restore();
+
+        const img = ctx.getImageData(0, 0, W, H);
+        const data = img.data;
+        const amp = theme.kind === 'ink' ? 10 : 14;
+        for (let i = 0; i < data.length; i += 4) {
+          const n = (rnd() - 0.5) * amp;
+          data[i] = Math.max(0, Math.min(255, data[i] + n));
+          data[i + 1] = Math.max(0, Math.min(255, data[i + 1] + n));
+          data[i + 2] = Math.max(0, Math.min(255, data[i + 2] + n));
+        }
+        ctx.putImageData(img, 0, 0);
+
+        for (let i = 0; i < 5200; i++) {
+          ctx.fillStyle = rnd() < 0.5 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.055)';
+          ctx.fillRect(rnd() * W, rnd() * H, 1 + rnd() * 1.6, 1 + rnd() * 1.4);
+        }
+
+        drawCloudField(ctx, theme);
+
+        const sheen = ctx.createLinearGradient(0, 0, W, H);
+        sheen.addColorStop(0, 'rgba(255,255,255,0.13)');
+        sheen.addColorStop(0.25, 'rgba(255,255,255,0.03)');
+        sheen.addColorStop(0.55, 'rgba(255,255,255,0)');
+        sheen.addColorStop(0.78, 'rgba(0,0,0,0.05)');
+        sheen.addColorStop(1, 'rgba(0,0,0,0.13)');
+        ctx.fillStyle = sheen;
+        ctx.fillRect(0, 0, W, H);
+
+        const spot = ctx.createRadialGradient(W * 0.5, H * 0.43, 40, W * 0.5, H * 0.5, 500);
+        spot.addColorStop(0, `rgba(255,255,255,${theme.kind === 'ink' ? 0.11 : 0.13})`);
+        spot.addColorStop(0.45, 'rgba(255,255,255,0.03)');
+        spot.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = spot;
+        ctx.fillRect(0, 0, W, H);
+
+        const vignette = ctx.createRadialGradient(W * 0.5, H * 0.5, 260, W * 0.5, H * 0.5, 640);
+        vignette.addColorStop(0, 'rgba(0,0,0,0)');
+        vignette.addColorStop(0.72, hexA(theme.dark, 0.08));
+        vignette.addColorStop(1, hexA(theme.dark, 0.55));
+        ctx.fillStyle = vignette;
+        ctx.fillRect(0, 0, W, H);
+
+        drawOrnamentBorder(ctx, theme);
+        return canvas;
+      }
+
+      function drawCompass(ctx, cx, cy, theme) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(cx, cy + 8, 86, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(0,0,0,0.22)';
+        ctx.filter = 'blur(10px)';
+        ctx.fill();
+        ctx.filter = 'none';
+        const plate = ctx.createRadialGradient(cx - 22, cy - 28, 8, cx, cy, 88);
+        plate.addColorStop(0, '#fffdf4');
+        plate.addColorStop(0.68, '#f4e6cd');
+        plate.addColorStop(1, '#d5b88f');
+        ctx.beginPath();
+        ctx.arc(cx, cy, 84, 0, Math.PI * 2);
+        ctx.fillStyle = plate;
+        ctx.fill();
+        ctx.lineWidth = 7;
+        ctx.strokeStyle = '#3b7d70';
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(cx, cy, 71, 0, Math.PI * 2);
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = 'rgba(201, 154, 82, 0.9)';
+        ctx.stroke();
+        ctx.save();
+        ctx.translate(cx, cy);
+        for (let i = 0; i < 24; i++) {
+          ctx.rotate(Math.PI / 12);
+          ctx.beginPath();
+          ctx.moveTo(0, -63);
+          ctx.lineTo(0, i % 3 === 0 ? -55 : -59);
+          ctx.strokeStyle = i % 3 === 0 ? 'rgba(59,125,112,.55)' : 'rgba(59,125,112,.28)';
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+        }
+        ctx.restore();
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = 'rgba(47, 95, 82, 0.86)';
+        ctx.font = `700 12px ${UI}`;
+        ctx.fillText('圈 风', cx, cy - 43);
+        ctx.fillStyle = '#b84535';
+        ctx.font = `900 54px ${SERIF}`;
+        ctx.fillText('东', cx, cy + 2);
+        ctx.fillStyle = 'rgba(47, 95, 82, 0.78)';
+        ctx.font = `600 11px ${UI}`;
+        ctx.fillText('牌墙 · 89', cx, cy + 47);
+        ctx.beginPath();
+        ctx.arc(cx, cy, 90, 0, Math.PI * 2);
+        ctx.strokeStyle = hexA(theme.accent, 0.3);
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      function drawTile(ctx, x, y, w, h, top, bottom, color, mini = false) {
+        ctx.save();
+        ctx.shadowColor = 'rgba(0,0,0,0.3)';
+        ctx.shadowBlur = mini ? 5 : 9;
+        ctx.shadowOffsetY = mini ? 2 : 4;
+        roundRect(ctx, x, y, w, h, mini ? 4 : 7);
+        const body = ctx.createLinearGradient(x, y, x + w, y + h);
+        body.addColorStop(0, '#fffdf6');
+        body.addColorStop(0.65, '#f8f0df');
+        body.addColorStop(1, '#e9dcc4');
+        ctx.fillStyle = body;
+        ctx.fill();
+        ctx.shadowColor = 'transparent';
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = 'rgba(120, 92, 58, 0.3)';
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(x + 4, y + 2);
+        ctx.lineTo(x + w - 4, y + 2);
+        ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(60,125,108,0.14)';
+        roundRect(ctx, x + 2, y + h - 4, w - 4, 3.2, 1.5);
+        ctx.fill();
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = color;
+        if (bottom) {
+          ctx.font = `900 ${mini ? 12 : 18}px ${SERIF}`;
+          ctx.fillText(top, x + w / 2, y + h * 0.32);
+          ctx.font = `900 ${mini ? 11 : 16}px ${SERIF}`;
+          ctx.fillText(bottom, x + w / 2, y + h * 0.67);
+        } else {
+          ctx.font = `900 ${mini ? 16 : 27}px ${SERIF}`;
+          ctx.fillText(top, x + w / 2, y + h * 0.52);
+        }
+        ctx.restore();
+      }
+
+      function drawSampleTiles(ctx, theme) {
+        const discards = [
+          ['1', '萬', '#b4492f'],
+          ['5', '萬', '#b4492f'],
+          ['9', '萬', '#b4492f'],
+          ['東', '', '#2b4f70'],
+          ['中', '', '#c23b32'],
+          ['發', '', '#2f7a5e'],
+          ['3', '筒', '#2b4f70'],
+        ];
+        const dw = 34;
+        const dh = 45;
+        const dgap = 6;
+        const total = discards.length * dw + (discards.length - 1) * dgap;
+        let dx = (W - total) / 2;
+        for (const [top, bottom, color] of discards) {
+          drawTile(ctx, dx, 78, dw, dh, top, bottom, color, true);
+          dx += dw + dgap;
+        }
+
+        const hand = [
+          ['1', '萬', '#b4492f'],
+          ['7', '萬', '#b4492f'],
+          ['9', '萬', '#b4492f'],
+          ['東', '', '#2b4f70'],
+          ['南', '', '#2b4f70'],
+          ['西', '', '#2b4f70'],
+          ['北', '', '#2b4f70'],
+          ['中', '', '#c23b32'],
+          ['發', '', '#2f7a5e'],
+        ];
+        const tw = 62;
+        const th = 86;
+        const gap = 8;
+        const handTotal = hand.length * tw + (hand.length - 1) * gap;
+        let tx = (W - handTotal) / 2;
+        const glow = ctx.createRadialGradient(W / 2, 468, 40, W / 2, 470, 360);
+        glow.addColorStop(0, hexA(theme.light, 0.12));
+        glow.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = glow;
+        ctx.fillRect(120, 400, W - 240, 145);
+        for (const [top, bottom, color] of hand) {
+          drawTile(ctx, tx, 428, tw, th, top, bottom, color, false);
+          tx += tw + gap;
+        }
+      }
+
+      function renderPreview(canvas, theme) {
+        const ctx = canvas.getContext('2d');
+        canvas.width = W * DPR;
+        canvas.height = H * DPR;
+        ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+        ctx.clearRect(0, 0, W, H);
+
+        ctx.save();
+        ctx.shadowColor = 'rgba(0,0,0,0.55)';
+        ctx.shadowBlur = 34;
+        ctx.shadowOffsetY = 16;
+        roundRect(ctx, 16, 12, W - 32, H - 34, 26);
+        ctx.fillStyle = '#9d6f43';
+        ctx.fill();
+        ctx.restore();
+
+        const wood = ctx.createLinearGradient(0, 0, W, H);
+        wood.addColorStop(0, '#dfaf78');
+        wood.addColorStop(0.35, '#c9935e');
+        wood.addColorStop(0.7, '#b7804e');
+        wood.addColorStop(1, '#99683d');
+        roundRect(ctx, 16, 12, W - 32, H - 34, 26);
+        ctx.fillStyle = wood;
+        ctx.fill();
+        ctx.save();
+        roundRect(ctx, 16, 12, W - 32, H - 34, 26);
+        ctx.clip();
+        const rnd = mulberry32(97);
+        for (let i = 0; i < 90; i++) {
+          const y = 12 + rnd() * (H - 34);
+          const x = rnd() * W;
+          const len = 70 + rnd() * 260;
+          ctx.strokeStyle =
+            rnd() < 0.5
+              ? `rgba(96,58,30,${0.06 + rnd() * 0.08})`
+              : `rgba(255,226,184,${0.05 + rnd() * 0.07})`;
+          ctx.lineWidth = 0.8 + rnd() * 1.8;
+          ctx.beginPath();
+          ctx.moveTo(x, y);
+          ctx.bezierCurveTo(x + len * 0.3, y - 5, x + len * 0.7, y + 5, x + len, y + (rnd() - 0.5) * 6);
+          ctx.stroke();
+        }
+        ctx.restore();
+        roundRect(ctx, 16, 12, W - 32, H - 34, 26);
+        ctx.strokeStyle = 'rgba(255,240,212,0.42)';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        roundRect(ctx, 23, 19, W - 46, H - 48, 22);
+        ctx.strokeStyle = 'rgba(80,45,22,0.28)';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        ctx.save();
+        roundRect(ctx, FELT.x, FELT.y, FELT.w, FELT.h, FELT.r);
+        ctx.clip();
+        ctx.drawImage(theme.texture, 0, 0);
+        roundRect(ctx, FELT.x, FELT.y, FELT.w, FELT.h, FELT.r);
+        ctx.strokeStyle = 'rgba(0,0,0,0.38)';
+        ctx.lineWidth = 8;
+        ctx.filter = 'blur(5px)';
+        ctx.stroke();
+        ctx.filter = 'none';
+        ctx.restore();
+
+        roundRect(ctx, FELT.x, FELT.y, FELT.w, FELT.h, FELT.r);
+        ctx.strokeStyle = 'rgba(255,236,198,0.35)';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+
+        const studs = [
+          [28, 24],
+          [W - 28, 24],
+          [28, H - 24],
+          [W - 28, H - 24],
+        ];
+        for (const [sx, sy] of studs) {
+          const sg = ctx.createRadialGradient(sx - 2, sy - 2, 1, sx, sy, 9);
+          sg.addColorStop(0, '#fff4c9');
+          sg.addColorStop(0.5, '#d7ad65');
+          sg.addColorStop(1, '#7f5a2d');
+          ctx.beginPath();
+          ctx.arc(sx, sy, 7, 0, Math.PI * 2);
+          ctx.fillStyle = sg;
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(60,38,16,0.45)';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
+
+        drawCompass(ctx, W / 2, 258, theme);
+        drawSampleTiles(ctx, theme);
+      }
+
+      const grid = document.getElementById('grid');
+      const footerInfo = document.getElementById('footerInfo');
+      const copyBtn = document.getElementById('copyBtn');
+      const toast = document.getElementById('toast');
+      let selected = null;
+      let toastTimer = null;
+
+      function showToast(text) {
+        toast.textContent = text;
+        toast.classList.add('show');
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toast.classList.remove('show'), 1800);
+      }
+
+      function selectTheme(theme) {
+        selected = theme;
+        document.querySelectorAll('.card').forEach((card) => {
+          const active = card.dataset.id === theme.id;
+          card.classList.toggle('selected', active);
+          card.setAttribute('aria-pressed', active ? 'true' : 'false');
+          const label = card.querySelector('.check');
+          if (label) label.textContent = active ? '已选择' : '选择此方案';
+        });
+        footerInfo.innerHTML = `当前选择：<strong>方案 ${theme.id} · ${theme.name}</strong><br />${theme.tags.join(' · ')}`;
+        copyBtn.disabled = false;
+      }
+
+      const cards = THEMES.map((themeData) => {
+        const theme = { ...themeData, texture: null };
+        theme.texture = buildFeltTexture(theme);
+
+        const card = document.createElement('article');
+        card.className = 'card';
+        card.dataset.id = theme.id;
+        card.tabIndex = 0;
+        card.setAttribute('role', 'button');
+        card.setAttribute('aria-pressed', 'false');
+
+        const inner = document.createElement('div');
+        inner.className = 'card-inner';
+
+        const previewWrap = document.createElement('div');
+        previewWrap.className = 'preview-wrap';
+        const canvas = document.createElement('canvas');
+        canvas.className = 'preview';
+        canvas.setAttribute('aria-label', `桌布方案 ${theme.id}：${theme.name}`);
+        previewWrap.append(canvas);
+
+        const meta = document.createElement('div');
+        meta.className = 'card-meta';
+        const metaMain = document.createElement('div');
+        metaMain.className = 'meta-main';
+        const titleRow = document.createElement('div');
+        titleRow.className = 'title-row';
+        const badge = document.createElement('span');
+        badge.className = 'badge';
+        badge.textContent = theme.id;
+        const h2 = document.createElement('h2');
+        h2.textContent = theme.name;
+        titleRow.append(badge, h2);
+        const desc = document.createElement('p');
+        desc.className = 'card-desc';
+        desc.textContent = theme.desc;
+        const tags = document.createElement('div');
+        tags.className = 'tags';
+        for (const tag of theme.tags) {
+          const span = document.createElement('span');
+          span.className = 'tag';
+          span.textContent = tag;
+          tags.append(span);
+        }
+        metaMain.append(titleRow, desc, tags);
+
+        const metaSide = document.createElement('div');
+        metaSide.className = 'meta-side';
+        const palette = document.createElement('div');
+        palette.className = 'palette';
+        for (const c of theme.swatches) {
+          const sw = document.createElement('span');
+          sw.className = 'swatch';
+          sw.style.background = c;
+          palette.append(sw);
+        }
+        const check = document.createElement('span');
+        check.className = 'check';
+        check.textContent = '选择此方案';
+        metaSide.append(palette, check);
+        meta.append(metaMain, metaSide);
+
+        inner.append(previewWrap, meta);
+        card.append(inner);
+        card.addEventListener('click', () => {
+          selectTheme(theme);
+        });
+        card.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter' || ev.key === ' ') {
+            ev.preventDefault();
+            selectTheme(theme);
+          }
+        });
+        grid.append(card);
+        return { theme, canvas, card, check };
+      });
+
+      for (const { theme, canvas } of cards) {
+        renderPreview(canvas, theme);
+      }
+
+      copyBtn.addEventListener('click', async () => {
+        if (!selected) return;
+        const text = `方案${selected.id} · ${selected.name}（${selected.tags.join(' / ')}）`;
+        try {
+          await navigator.clipboard.writeText(text);
+          showToast(`已复制：${text}`);
+        } catch {
+          showToast(text);
+        }
+      });
+    </script>
+  </body>
+</html>

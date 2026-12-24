@@ -11,6 +11,7 @@ import type {
 } from 'miaoda-game-mcr-mahjong-rules';
 import type { Clock } from '../ports/clock.js';
 import { applyFanGate } from './fanGate.js';
+import { applyTingToView, canDeclareTing as canDeclareTingState } from './ting.js';
 import { ClientActionType, ErrorCode, RejectionCode } from './enums.js';
 import { RULES_VERSION, toMcrRoundAction } from './protocol.js';
 import type { ClientAction, PlayerViewPayload, ProjectedRuleEvent } from './protocol.js';
@@ -25,6 +26,8 @@ export interface ViewMeta {
   initialWallCount: number;
   lastDiscard: { tileId: string; playerId: string } | null;
   scoreboard: ScoreboardState;
+  /** 本局已宣言听牌的玩家 */
+  tingPlayers?: readonly string[];
 }
 
 export interface ApplyActionSuccess {
@@ -86,6 +89,12 @@ export class GameController {
     };
   }
 
+  /** 校验玩家当前能否宣言听牌。 */
+  canDeclareTing(state: McrRoundState, settings: RoomSettings, playerId: string): boolean {
+    applyFanGate(settings.requireEightFan);
+    return canDeclareTingState(state, playerId);
+  }
+
   /** 供服务端机器人读取某个座位的合法动作安全视图。 */
   playerView(state: McrRoundState, viewerId: string, settings: RoomSettings): McrRoundPlayerView {
     applyFanGate(settings.requireEightFan);
@@ -99,7 +108,7 @@ export class GameController {
     meta: ViewMeta,
   ): PlayerViewPayload {
     applyFanGate(settings.requireEightFan);
-    const view = createMcrRoundPlayerView(state, viewerId);
+    const view = applyTingToView(createMcrRoundPlayerView(state, viewerId), meta.tingPlayers);
     // rulesetId 在两个包里都是 'mcr-single-hand-v1'，这里直接沿用视图字段。
     const rulesetId = String(view.rulesetId);
     return {
@@ -112,15 +121,18 @@ export class GameController {
       viewerId,
       view,
       discardsByPlayer: deriveDiscards(state),
+      flowersByPlayer: deriveFlowers(state),
       initialWallCount: meta.initialWallCount,
       lastDiscard: meta.lastDiscard,
       roomSettings: {
         requireEightFan: settings.requireEightFan,
         roundWind: settings.roundWind,
         botLevel: settings.botLevel,
+        feltTheme: settings.feltTheme,
         minFan: settings.requireEightFan ? 8 : 0,
       },
       scoreboard: meta.scoreboard,
+      declaredTing: [...(meta.tingPlayers ?? [])],
       winningHand: buildWinningHand(state),
     };
   }
@@ -141,6 +153,14 @@ export function buildWinningHand(state: McrRoundState): WinningHandInfo | null {
     })),
     flowers: (state.flowers[win.winnerId] ?? []).map((tile) => ({ ...tile })),
   };
+}
+
+export function deriveFlowers(state: McrRoundState): Record<string, McrPhysicalTile[]> {
+  const byPlayer: Record<string, McrPhysicalTile[]> = {};
+  for (const playerId of state.playerOrder) {
+    byPlayer[playerId] = [...(state.flowers[playerId] ?? [])];
+  }
+  return byPlayer;
 }
 
 export function deriveDiscards(state: McrRoundState): Record<string, McrPhysicalTile[]> {

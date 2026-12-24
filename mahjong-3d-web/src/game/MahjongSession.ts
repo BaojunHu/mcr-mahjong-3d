@@ -1,12 +1,16 @@
 import {
   analyzeMcrHand,
   analyzeMcrHandProgress,
-  type McrDeclaredMeld,
   type McrPhysicalTile,
   type McrStructureTile,
 } from 'miaoda-game-mcr-mahjong-analysis-core';
 import type { McrClaimOption } from 'miaoda-game-mcr-mahjong-rules';
-import { HUMAN_ID as FALLBACK_PLAYER_ID, WIND_CHARS } from '../config';
+import {
+  DEFAULT_FELT_THEME,
+  HUMAN_ID as FALLBACK_PLAYER_ID,
+  WIND_CHARS,
+  parseFeltThemeInput,
+} from '../config';
 import { AudioManager } from '../audio/AudioManager';
 import { DataPort } from '../net/DataPort';
 import { LocalGateway, makeClientAction } from '../net/LocalGateway';
@@ -15,6 +19,7 @@ import { WebSocketTransport } from '../net/Transport';
 import { parseRoute, routeHash, AppRoute } from '../router';
 import {
   ActionSource,
+  ActionSprite,
   ActionTone,
   AnalysisRejectReason,
   AppMode,
@@ -25,6 +30,7 @@ import {
   ClientActionType,
   ConnectionStatus,
   ErrorCode,
+  FeltTheme,
   MeldKind,
   ProgressAction,
   RoomStatus,
@@ -49,6 +55,8 @@ import {
 } from '../net/protocol';
 import { decideBotClaim, decideBotTurn, describeDecision } from '../rules/bot';
 import { describeClaimOption, faceLabel, isFlowerFace, parseTileId, sortTiles } from '../rules/faces';
+import { applyFanGate } from '../rules/ruleGate';
+import { isTingPhaseAllowed, TING_BONUS_FAN, toDeclaredMelds } from '../rules/ting';
 import { GameScene } from '../scene/GameScene';
 import { buildMockScenario, findMockScenario } from '../debug/mockScenarios';
 import {
@@ -66,6 +74,7 @@ interface RoomSettingsState {
   requireEightFan: boolean;
   roundWind: Wind;
   botLevel: BotLevel;
+  feltTheme: FeltTheme;
 }
 
 const SETTINGS_STORAGE_KEY = 'mahjong3d.roomSettings.v1';
@@ -172,6 +181,10 @@ export class MahjongSession {
   private disposed = false;
   private tingCacheKey = '';
   private tingCache: TingHintView[] = [];
+  private tingSubmitPending = false;
+  private seenTingPlayers = new Set<string>();
+  private chiMenuOpen = false;
+  private chiClaimKey = '';
   private botsPaused = false;
   private settings: RoomSettingsState = this.loadSettings();
 
@@ -187,6 +200,7 @@ export class MahjongSession {
         seed: Math.floor(Math.random() * 0x7fffffff),
         roundWind: this.settings.roundWind,
         requireEightFan: this.settings.requireEightFan,
+        feltTheme: this.settings.feltTheme,
       });
       this.localGateway = local;
       this.gateway = local;
@@ -221,9 +235,11 @@ export class MahjongSession {
       onStartGame: () => this.remoteGateway?.startGame(),
       onLeaveRoom: () => this.requestLeaveRoom(),
       onPlayerNameChange: (name) => this.onPlayerNameChange(name),
+      onDeclareTing: () => this.declareTing(),
     });
     this.hud.configureRoomModal(this.mode);
     this.hud.setPlayerName(this.playerName);
+    this.scene.setFeltTheme(this.settings.feltTheme);
 
     this.scene.setCallbacks({
       onTileTap: (tileId) => this.handleTileTap(tileId),
@@ -462,7 +478,13 @@ export class MahjongSession {
 
   private handleViewportResize = (): void => {
     const anchor = this.scene.getHandAnchorPosition();
-    this.hud.setActionAnchor(anchor.x, anchor.y);
+    const bounds = this.scene.getHandRowBounds();
+    this.hud.setActionAnchor(anchor.x, anchor.y, bounds.right, bounds.left, bounds.top);
+    this.hud.setTileDockAnchor(anchor.x, anchor.y);
+    this.hud.setTingDockPosition(
+      this.scene.getHandRowPosition().y,
+      this.scene.getTableRightEdgePosition().x,
+    );
   };
 
   private thumbForFace(face: string): string {
@@ -500,18 +522,36 @@ export class MahjongSession {
   }
 
   private loadSettings(): RoomSettingsState {
+    const fromQuery = parseFeltThemeInput(new URLSearchParams(window.location.search).get('felt'));
     try {
       const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
       if (raw) {
-        const parsed = JSON.parse(raw) as { requireEightFan?: unknown; roundWind?: unknown; botLevel?: unknown };
+        const parsed = JSON.parse(raw) as {
+          requireEightFan?: unknown;
+          roundWind?: unknown;
+          botLevel?: unknown;
+          feltTheme?: unknown;
+        };
         const roundWind = isWind(parsed.roundWind) ? parsed.roundWind : Wind.East;
         const botLevel: BotLevel = isBotLevel(parsed.botLevel) ? parsed.botLevel : BotLevel.Easy;
-        return { requireEightFan: Boolean(parsed.requireEightFan), roundWind, botLevel };
+        const feltTheme =
+          fromQuery ?? parseFeltThemeInput(typeof parsed.feltTheme === 'string' ? parsed.feltTheme : null);
+        return {
+          requireEightFan: Boolean(parsed.requireEightFan),
+          roundWind,
+          botLevel,
+          feltTheme: feltTheme ?? DEFAULT_FELT_THEME,
+        };
       }
     } catch {
       // ignore storage errors
     }
-    return { requireEightFan: false, roundWind: Wind.East, botLevel: BotLevel.Easy };
+    return {
+      requireEightFan: false,
+      roundWind: Wind.East,
+      botLevel: BotLevel.Easy,
+      feltTheme: fromQuery ?? DEFAULT_FELT_THEME,
+    };
   }
 
   private saveSettings(): void {
@@ -535,6 +575,7 @@ export class MahjongSession {
       requireEightFan: settings.requireEightFan,
       roundWind: settings.roundWind,
       botLevel: settings.botLevel ?? BotLevel.Easy,
+      feltTheme: settings.feltTheme,
     };
     this.saveSettings();
     this.hud.hideRoomSettings();
@@ -546,6 +587,7 @@ export class MahjongSession {
             requireEightFan: settings.requireEightFan,
             roundWind: settings.roundWind,
             botLevel: settings.botLevel ?? BotLevel.Easy,
+            feltTheme: settings.feltTheme,
           },
         });
       });
@@ -619,10 +661,12 @@ export class MahjongSession {
     this.hud.setBotsPaused(false);
     this.hud.hideResult();
     this.audio.play(AudioCue.Deal);
+    this.scene.setFeltTheme(settings.feltTheme);
     local.newRound({
       seed,
       roundWind: settings.roundWind,
       requireEightFan: settings.requireEightFan,
+      feltTheme: settings.feltTheme,
     });
     this.logRoundInit();
     this.queuePump();
@@ -652,6 +696,9 @@ export class MahjongSession {
     this.botsPaused = Boolean(scenario.pauseBots);
     this.hud.setBotsPaused(this.botsPaused);
     local.loadMockState(buildMockScenario(scenario.id));
+    if (scenario.declareTingPlayer) {
+      local.debugDeclareTing(scenario.declareTingPlayer);
+    }
     const env = this.port.emit('mock_scenario', {
       id: scenario.id,
       label: scenario.label,
@@ -717,6 +764,26 @@ export class MahjongSession {
       this.goRoute(AppRoute.Game);
     }
     const view = snap.view;
+    const declaredTing = snap.declaredTing ?? [];
+    if (roundChanged) {
+      this.seenTingPlayers = new Set(declaredTing);
+    } else {
+      const viewerIdx = view.playerOrder.indexOf(view.viewerId);
+      for (const pid of declaredTing) {
+        if (this.seenTingPlayers.has(pid)) continue;
+        this.seenTingPlayers.add(pid);
+        const playerIdx = view.playerOrder.indexOf(pid);
+        if (viewerIdx >= 0 && playerIdx >= 0) {
+          this.hud.playTingBurst((playerIdx - viewerIdx + 4) % 4);
+        }
+      }
+    }
+    const claimWindow = view.claimWindow;
+    const claimKey = `${snap.roundId}:${claimWindow?.kind ?? ''}:${claimWindow?.tileId ?? ''}:${claimWindow?.sourcePlayerId ?? ''}`;
+    if (claimKey !== this.chiClaimKey) {
+      this.chiClaimKey = claimKey;
+      this.chiMenuOpen = false;
+    }
     const humanCanDiscard =
       view.phase === RoundPhase.Discard &&
       view.activePlayerId === this.selfId() &&
@@ -934,6 +1001,14 @@ export class MahjongSession {
       if (view.phase === RoundPhase.Flower && la.canDiscardFlower) {
         return { input: { type: ClientActionType.DiscardFlower, playerId: this.selfId() }, delayMs: 220, source: ActionSource.Auto };
       }
+      if (snap.declaredTing?.includes(this.selfId())) {
+        if (la.selfDrawAnalysis) return null; // 已听牌：等待玩家点击「自摸」
+        const drawn = view.lastDrawnTileId;
+        if (view.phase === RoundPhase.Discard && drawn && la.discardTileIds.includes(drawn)) {
+          return { input: { type: ClientActionType.Discard, playerId: this.selfId(), tileId: drawn }, delayMs: 280, source: ActionSource.Auto };
+        }
+        return null;
+      }
       if (la.selfDrawAnalysis && la.discardTileIds.length === 0) {
         return { input: { type: ClientActionType.DeclareSelfDraw, playerId: this.selfId() }, delayMs: 320, source: ActionSource.Auto };
       }
@@ -996,6 +1071,14 @@ export class MahjongSession {
     if (view.phase === RoundPhase.Flower && la.canDiscardFlower) {
       return { input: { type: ClientActionType.DiscardFlower, playerId: selfId }, delayMs: 180, source: ActionSource.Auto };
     }
+    if (snap.declaredTing?.includes(selfId)) {
+      if (la.selfDrawAnalysis) return null; // 已听牌：等待玩家点击「自摸」
+      const drawn = view.lastDrawnTileId;
+      if (view.phase === RoundPhase.Discard && drawn && la.discardTileIds.includes(drawn)) {
+        return { input: { type: ClientActionType.Discard, playerId: selfId, tileId: drawn }, delayMs: 240, source: ActionSource.Auto };
+      }
+      return null;
+    }
     if (la.selfDrawAnalysis && la.discardTileIds.length === 0) {
       return { input: { type: ClientActionType.DeclareSelfDraw, playerId: selfId }, delayMs: 240, source: ActionSource.Auto };
     }
@@ -1005,8 +1088,8 @@ export class MahjongSession {
     return null;
   }
 
-  private async executeAction(input: HumanActionInput, source: ActionSource): Promise<void> {
-    if (!this.snapshot) return;
+  private async executeAction(input: HumanActionInput, source: ActionSource): Promise<boolean> {
+    if (!this.snapshot) return false;
     const action = makeClientAction(input, this.snapshot);
     this.logAction(action, source);
     const result = await this.gateway.submit(action);
@@ -1021,6 +1104,7 @@ export class MahjongSession {
       this.hud.showToast(result.error?.message ? `操作失败：${result.error.message}` : '操作未被规则允许', ToastTone.Error);
       this.audio.play(AudioCue.Error);
     }
+    return result.ok;
   }
 
   private logAction(action: ClientAction, source: ActionSource): void {
@@ -1056,6 +1140,25 @@ export class MahjongSession {
           action: previewAction,
         },
       }),
+    });
+  }
+
+  private hoverPreview(tileIds: readonly string[]): Pick<ActionButton, 'onHoverChange'> {
+    const ids = [...tileIds];
+    return {
+      onHoverChange: (hovering: boolean) => {
+        if (hovering) this.scene.setClaimPreview(ids);
+        else this.scene.clearClaimPreview();
+      },
+    };
+  }
+
+  private declareTing(): void {
+    if (!this.snapshot || this.pending || this.isFinished() || this.tingSubmitPending) return;
+    this.tingSubmitPending = true;
+    void this.submitHumanAction({ type: ClientActionType.DeclareTing, playerId: this.selfId() }).finally(() => {
+      this.tingSubmitPending = false;
+      if (this.snapshot) this.syncHud();
     });
   }
 
@@ -1143,6 +1246,7 @@ export class MahjongSession {
       return;
     }
     this.pending = true;
+    this.scene.clearClaimPreview();
     const wasDiscard =
       input.type === ClientActionType.Discard ||
       input.type === ClientActionType.ClaimDiscard ||
@@ -1152,7 +1256,10 @@ export class MahjongSession {
     this.syncScene(false);
     this.syncHud();
     try {
-      await this.executeAction(input, ActionSource.Human);
+      const ok = await this.executeAction(input, ActionSource.Human);
+      if (ok && input.type === ClientActionType.DeclareTing) {
+        this.hud.showToast(`已宣言听牌 · 和牌 +${TING_BONUS_FAN} 番`);
+      }
     } finally {
       this.pending = false;
       if (this.snapshot) {
@@ -1167,11 +1274,13 @@ export class MahjongSession {
     const snap = this.snapshot;
     if (!snap) return;
     const view = snap.view;
+    const selfDeclared = Boolean(snap.declaredTing?.includes(this.selfId()));
     const canDiscard =
       view.phase === RoundPhase.Discard &&
       view.activePlayerId === this.selfId() &&
       !view.winResult &&
-      !view.drawResult;
+      !view.drawResult &&
+      !selfDeclared;
     const discardable = new Set<string>(canDiscard ? view.legalActions.discardTileIds : []);
     this.scene.applySnapshot(
       snap,
@@ -1191,9 +1300,13 @@ export class MahjongSession {
     const la = view.legalActions;
     const finished = this.isFinished();
     const buttons: ActionButton[] = [];
+    const tileButtons: ActionButton[] = [];
     let hint = '';
     let turnText = '';
     let notice = '';
+    applyFanGate(Boolean(snap.roomSettings?.requireEightFan));
+    const selfId = this.selfId();
+    const selfDeclared = Boolean(snap.declaredTing?.includes(selfId));
 
     const humanClaim =
       view.phase === RoundPhase.Claim && la.claimOptions.length > 0 && !finished;
@@ -1203,78 +1316,137 @@ export class MahjongSession {
       hint = '点击「再来一局」或右上角「新开一局」继续';
     } else if (humanClaim) {
       turnText = '请响应';
-      hint = '点击手牌上方的牌型选择吃 / 碰 / 杠 / 胡，或点击「过」';
+      hint = selfDeclared
+        ? '已听牌 · 点击「胡」和牌，或点击「过」'
+        : this.chiMenuOpen
+          ? '选择一种吃法，或点击「取消」'
+          : '点击手牌上方的操作字选择吃 / 碰 / 杠 / 胡，或点击「过」';
       if (!la.claimOptions.some((o) => o.kind === ClaimKind.Win)) {
         notice = this.computeClaimNotice(snap);
       }
       const claimedFace = this.resolveClaimedFace(snap);
       const options = [...la.claimOptions].sort((a, b) => rankClaim(a) - rankClaim(b));
       const seen = new Set<string>();
+      const chowOptions: Array<{ option: McrClaimOption; faces: string[] }> = [];
       options.forEach((option, index) => {
         const faces = this.claimFaces(option, claimedFace);
         const dedupeKey = `${option.kind}:${faces.join(',')}`;
         if (seen.has(dedupeKey)) return;
         seen.add(dedupeKey);
+        if (option.kind === ClaimKind.Chow) {
+          chowOptions.push({ option, faces });
+          return;
+        }
         const label =
-          option.kind === ClaimKind.Win
-            ? '胡'
-            : option.kind === ClaimKind.Kong
-              ? '杠'
-              : option.kind === ClaimKind.Pung
-                ? '碰'
-                : '吃';
+          option.kind === ClaimKind.Win ? '胡' : option.kind === ClaimKind.Kong ? '杠' : '碰';
         const tone =
           option.kind === ClaimKind.Win
             ? ActionTone.Win
             : option.kind === ClaimKind.Kong
               ? ActionTone.Danger
-              : option.kind === ClaimKind.Pung
-                ? ActionTone.Amber
-                : ActionTone.Primary;
-        const sub =
+              : ActionTone.Amber;
+        const sprite =
           option.kind === ClaimKind.Win
-            ? `${option.analysis.total} 番`
-            : option.kind === ClaimKind.Chow
-              ? '顺子'
-              : option.kind === ClaimKind.Pung
-                ? '刻子'
-                : '杠';
+            ? ActionSprite.Win
+            : option.kind === ClaimKind.Kong
+              ? ActionSprite.Kong
+              : ActionSprite.Pung;
         buttons.push({
           key: `claim-${option.kind}-${index}`,
           label,
-          sublabel: sub,
-          tiles: this.tileIcons(faces),
+          sprite,
           tone,
+          ...(option.kind === ClaimKind.Win ? {} : this.hoverPreview(option.handTileIds)),
           onClick: () => this.submitClaim(option),
         });
       });
+      if (chowOptions.length === 1) {
+        const entry = chowOptions[0];
+        buttons.push({
+          key: 'claim-chow-0',
+          label: '吃',
+          sprite: ActionSprite.Chi,
+          tone: ActionTone.Primary,
+          ...this.hoverPreview(entry.option.handTileIds),
+          onClick: () => this.submitClaim(entry.option),
+        });
+      } else if (chowOptions.length > 1) {
+        if (!this.chiMenuOpen) {
+          buttons.push({
+            key: 'open-chi-menu',
+            label: '吃',
+            sprite: ActionSprite.Chi,
+            tone: ActionTone.Primary,
+            onClick: () => {
+              this.chiMenuOpen = true;
+              this.syncHud();
+            },
+          });
+        } else {
+          chowOptions.forEach((entry, index) => {
+            tileButtons.push({
+              key: `chi-option-${index}`,
+              label: `吃 ${entry.faces.map(faceLabel).join(' ')}`,
+              tileOnly: true,
+              tiles: this.tileIcons(entry.faces),
+              tone: ActionTone.Primary,
+              ...this.hoverPreview(entry.option.handTileIds),
+              onClick: () => {
+                this.chiMenuOpen = false;
+                this.submitClaim(entry.option);
+              },
+            });
+          });
+          buttons.push({
+            key: 'cancel-chi',
+            label: '取消',
+            sprite: ActionSprite.Cancel,
+            tone: ActionTone.Ghost,
+            onClick: () => {
+              this.chiMenuOpen = false;
+              this.scene.clearClaimPreview();
+              this.syncHud();
+            },
+          });
+        }
+      }
       if (la.canPassClaim) {
         buttons.push({
           key: 'pass-claim',
           label: '过',
+          sprite: ActionSprite.Pass,
           tone: ActionTone.Ghost,
           onClick: () => this.passClaim(),
         });
       }
     } else if (view.phase === RoundPhase.Claim) {
-      turnText = '等待响应';
-      hint = la.canPassClaim ? '等待其他玩家响应…' : '等待响应结果…';
+      turnText = selfDeclared ? '已听牌' : '等待响应';
+      hint = selfDeclared
+        ? '已听牌 · 等待响应结果…'
+        : la.canPassClaim
+          ? '等待其他玩家响应…'
+          : '等待响应结果…';
     } else if (view.activePlayerId === this.selfId()) {
       if (
         view.phase === RoundPhase.Draw ||
         view.phase === RoundPhase.Replacement ||
         view.phase === RoundPhase.Flower
       ) {
-        turnText = '轮到你摸牌';
-        hint = '正在摸牌 / 补花…';
+        turnText = selfDeclared ? '已听牌 · 摸牌中' : '轮到你摸牌';
+        hint = selfDeclared ? '已听牌 · 摸什么打什么' : '正在摸牌 / 补花…';
       } else {
         const selected = this.selectedTileId;
         const selectedFace = selected ? parseTileId(selected).face : null;
-        turnText = selectedFace ? `已选 ${faceLabel(selectedFace)}` : '轮到你出牌';
-        hint = selected
-          ? '再次点击该牌、点击「打出」或把牌拖到出牌区'
-          : '点击手牌选中，再点一次直接打出（也可拖到出牌区）';
-        if (selected && selectedFace) {
+        if (selfDeclared) {
+          turnText = '已听牌';
+          hint = la.selfDrawAnalysis ? '已听牌 · 点击「自摸」和牌' : '已听牌 · 摸什么打什么';
+        } else {
+          turnText = selectedFace ? `已选 ${faceLabel(selectedFace)}` : '轮到你出牌';
+          hint = selected
+            ? '再次点击该牌、点击「打出」或把牌拖到出牌区'
+            : '点击手牌选中，再点一次直接打出（也可拖到出牌区）';
+        }
+        if (!selfDeclared && selected && selectedFace) {
           buttons.push({
             key: 'discard',
             label: '打出',
@@ -1285,89 +1457,109 @@ export class MahjongSession {
           });
         }
         if (la.selfDrawAnalysis) {
-          const winTileId = view.lastDrawnTileId ?? selected;
-          const winFace = winTileId ? parseTileId(winTileId).face : undefined;
           buttons.push({
             key: 'self-draw',
             label: '自摸',
-            sublabel: `${la.selfDrawAnalysis.total} 番`,
-            tiles: winFace ? this.tileIcons([winFace]) : undefined,
+            sprite: ActionSprite.Win,
             tone: ActionTone.Win,
             onClick: () => {
               void this.submitHumanAction({ type: ClientActionType.DeclareSelfDraw, playerId: this.selfId() });
             },
           });
         }
-        la.concealedKongOptions.forEach((opt, idx) => {
-          const faces = opt.tileIds.map((id) => parseTileId(id).face);
-          buttons.push({
-            key: `concealed-kong-${idx}`,
-            label: '暗杠',
-            sublabel: faces[0] ? faceLabel(faces[0]) : '',
-            tiles: this.tileIcons(faces),
-            tone: ActionTone.Amber,
-            onClick: () => {
-              void this.submitHumanAction({
-                type: ClientActionType.DeclareConcealedKong,
-                playerId: this.selfId(),
-                tileIds: [...opt.tileIds],
-              });
-            },
+        if (!selfDeclared) {
+          la.concealedKongOptions.forEach((opt, idx) => {
+            buttons.push({
+              key: `concealed-kong-${idx}`,
+              label: '暗杠',
+              sprite: ActionSprite.Kong,
+              tone: ActionTone.Amber,
+              ...this.hoverPreview(opt.tileIds),
+              onClick: () => {
+                void this.submitHumanAction({
+                  type: ClientActionType.DeclareConcealedKong,
+                  playerId: this.selfId(),
+                  tileIds: [...opt.tileIds],
+                });
+              },
+            });
           });
-        });
-        la.addedKongOptions.forEach((opt, idx) => {
-          const face = parseTileId(opt.tileId).face;
-          buttons.push({
-            key: `added-kong-${idx}`,
-            label: '加杠',
-            sublabel: faceLabel(face),
-            tiles: this.tileIcons([face, face, face, face]),
-            tone: ActionTone.Amber,
-            onClick: () => {
-              void this.submitHumanAction({
-                type: ClientActionType.DeclareAddedKong,
-                playerId: this.selfId(),
-                meldIndex: opt.meldIndex,
-                tileId: opt.tileId,
-              });
-            },
+          la.addedKongOptions.forEach((opt, idx) => {
+            const melds = view.melds[this.selfId()] ?? [];
+            const meld = melds[opt.meldIndex];
+            const meldIds = meld && 'tiles' in meld ? meld.tiles.map((tile) => tile.id) : [];
+            buttons.push({
+              key: `added-kong-${idx}`,
+              label: '加杠',
+              sprite: ActionSprite.Kong,
+              tone: ActionTone.Amber,
+              ...this.hoverPreview([opt.tileId, ...meldIds]),
+              onClick: () => {
+                void this.submitHumanAction({
+                  type: ClientActionType.DeclareAddedKong,
+                  playerId: this.selfId(),
+                  meldIndex: opt.meldIndex,
+                  tileId: opt.tileId,
+                });
+              },
+            });
           });
-        });
-        if (la.canDiscardFlower) {
-          const flowerFace = view.pendingFlowerTileId ? parseTileId(view.pendingFlowerTileId).face : undefined;
-          buttons.push({
-            key: 'discard-flower',
-            label: '打花',
-            tiles: flowerFace ? this.tileIcons([flowerFace]) : undefined,
-            tone: ActionTone.Ghost,
-            onClick: () => {
-              void this.submitHumanAction({ type: ClientActionType.DiscardFlower, playerId: this.selfId() });
-            },
-          });
+          if (la.canDiscardFlower) {
+            const flowerFace = view.pendingFlowerTileId ? parseTileId(view.pendingFlowerTileId).face : undefined;
+            buttons.push({
+              key: 'discard-flower',
+              label: '打花',
+              tiles: flowerFace ? this.tileIcons([flowerFace]) : undefined,
+              tone: ActionTone.Ghost,
+              onClick: () => {
+                void this.submitHumanAction({ type: ClientActionType.DiscardFlower, playerId: this.selfId() });
+              },
+            });
+          }
         }
       }
     } else {
-      turnText = `等待 ${roleLabel(snap, view.activePlayerId)}`;
-      hint = `等待 ${roleLabel(snap, view.activePlayerId)} 行动…`;
+      turnText = selfDeclared ? '已听牌' : `等待 ${roleLabel(snap, view.activePlayerId)}`;
+      hint = selfDeclared
+        ? `已听牌 · 等待 ${roleLabel(snap, view.activePlayerId)} 行动…`
+        : `等待 ${roleLabel(snap, view.activePlayerId)} 行动…`;
     }
 
     const roundWind = WIND_CHARS[view.roundWind] ?? '东';
     const requireEight = Boolean(snap.roomSettings?.requireEightFan);
     const engineLabel = this.mode === AppMode.Remote ? '联机服务端' : '本地规则引擎';
     const modeText = `${engineLabel} · ${snap.rulesetId} · 圈风${roundWind} · ${requireEight ? '8番起胡' : '不足8番可胡'}`;
+    const tingHints = this.getTingHints(snap);
+    const handBounds = this.scene.getHandRowBounds();
     const update: HudUpdate = {
       snapshot: snap,
       selectedTileId: this.selectedTileId,
       buttons,
+      tileButtons,
       hint,
       turnText: this.pending ? '正在提交…' : turnText,
       modeText,
       pending: this.pending,
       anchor: this.scene.getHandAnchorPosition(),
-      tingHints: this.getTingHints(snap),
+      handLeftX: handBounds.left,
+      handRightX: handBounds.right,
+      handTopY: handBounds.top,
+      handRowY: this.scene.getHandRowPosition().y,
+      tableRightEdgeX: this.scene.getTableRightEdgePosition().x,
+      tingHints,
       notice,
     };
     this.hud.update(update);
+    const waitingTing = isTingPhaseAllowed(view) && tingHints.length > 0;
+    const actionVisible = buttons.length > 0 || tileButtons.length > 0 || this.pending || Boolean(notice);
+    const showTingDeclare =
+      !finished &&
+      !selfDeclared &&
+      !actionVisible &&
+      !this.tingSubmitPending &&
+      waitingTing &&
+      tingHints.some((hint) => hint.qualified);
+    this.hud.setTingDeclare(showTingDeclare, false, this.pending);
   }
 
   /**
@@ -1380,7 +1572,7 @@ export class MahjongSession {
     if (!windowInfo) return '';
     const claimedFace = this.resolveClaimedFace(snap);
     if (!claimedFace || isFlowerFace(claimedFace)) return '';
-    const melds = this.analysisMelds(view, this.selfId());
+    const melds = toDeclaredMelds(view, this.selfId());
     if (!melds) return '';
     const expected = 13 - 3 * melds.length;
     if (view.ownHand.length !== expected) return '';
@@ -1417,43 +1609,22 @@ export class MahjongSession {
 
   private getTingHints(snap: GameSnapshot): TingHintView[] {
     const view = snap.view;
-    // 响应窗口期间优先展示吃/碰/杠/胡浮动卡，避免听牌面板抢注意力
-    if (view.phase === RoundPhase.Claim || view.phase === RoundPhase.Finished || view.winResult || view.drawResult) {
+    if (view.phase === RoundPhase.Finished || view.winResult || view.drawResult) {
       return [];
     }
-    const key = `${snap.roundId}:${snap.lastEventSeq}:${view.ownHand.map((t) => t.id).join(',')}:${view.ownFlowers.length}`;
+    const key = `${snap.roundId}:${snap.lastEventSeq}:${snap.declaredTing?.join(',') ?? ''}:${view.ownHand.map((t) => t.id).join(',')}:${view.ownFlowers.length}`;
     if (key === this.tingCacheKey) return this.tingCache;
     this.tingCacheKey = key;
     this.tingCache = this.computeTingHints(snap);
     return this.tingCache;
   }
 
-  private analysisMelds(view: GameSnapshot['view'], playerId: string): McrDeclaredMeld[] | null {
-    const list = view.melds[playerId] ?? [];
-    const out: McrDeclaredMeld[] = [];
-    for (const meld of list) {
-      if (!('tiles' in meld)) return null;
-      if (meld.kind === MeldKind.Chow) {
-        const sorted = sortTiles(meld.tiles).map((t) => t.face);
-        if (sorted.length !== 3) return null;
-        out.push({ kind: 'sequence', tiles: [sorted[0], sorted[1], sorted[2]] } as McrDeclaredMeld);
-      } else if (meld.kind === MeldKind.Pung) {
-        const face = meld.tiles[0]?.face;
-        if (!face) return null;
-        out.push({ kind: 'triplet', tile: face as McrStructureTile });
-      } else if (meld.kind === MeldKind.Kong) {
-        const face = meld.tiles[0]?.face;
-        if (!face) return null;
-        out.push({ kind: 'kong', tile: face as McrStructureTile, exposure: meld.exposure });
-      }
-    }
-    return out;
-  }
-
   private computeTingHints(snap: GameSnapshot): TingHintView[] {
     const view = snap.view;
     if (view.winResult || view.drawResult) return [];
-    const humanMelds = this.analysisMelds(view, this.selfId());
+    applyFanGate(Boolean(snap.roomSettings?.requireEightFan));
+    const selfDeclared = Boolean(snap.declaredTing?.includes(this.selfId()));
+    const humanMelds = toDeclaredMelds(view, this.selfId());
     if (!humanMelds) return [];
     const concealed = view.ownHand;
     const expected = 13 - 3 * humanMelds.length;
@@ -1492,6 +1663,7 @@ export class MahjongSession {
 
       return waits.map((w) => {
         let fanText = '未成 8 番';
+        let qualified = false;
         try {
           const analysis = analyzeMcrHand({
             concealedTilesBeforeWin: concealedFaces,
@@ -1501,7 +1673,11 @@ export class MahjongSession {
             seatWind,
             event: { source: WinEventSource.Discard, flowerCount: view.ownFlowers.length },
           });
-          if (analysis.ok) fanText = `${analysis.analysis.total} 番`;
+          if (analysis.ok) {
+            qualified = true;
+            const bonus = selfDeclared ? TING_BONUS_FAN : 0;
+            fanText = `${analysis.analysis.total + bonus} 番`;
+          }
         } catch {
           // 忽略算番异常，保留基础提示
         }
@@ -1511,6 +1687,7 @@ export class MahjongSession {
           src: this.thumbForFace(face),
           fanText,
           remaining: w.remainingCopies,
+          qualified,
         };
       });
     } catch {
@@ -1579,6 +1756,8 @@ function describeAction(action: ClientAction): string {
       return '加杠';
     case ClientActionType.DeclareSelfDraw:
       return '自摸和牌';
+    case ClientActionType.DeclareTing:
+      return '宣言听牌';
     default:
       return '操作';
   }

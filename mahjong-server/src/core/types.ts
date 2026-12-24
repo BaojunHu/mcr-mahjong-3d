@@ -1,6 +1,6 @@
 import type { McrPhysicalTile } from 'miaoda-game-mcr-mahjong-analysis-core';
 import type { McrRoundState } from 'miaoda-game-mcr-mahjong-rules';
-import { BotLevel, HandOutcome, RoomStatus, WinMethod, Wind } from './enums.js';
+import { BotLevel, FeltTheme, HandOutcome, RoomStatus, WinMethod, Wind } from './enums.js';
 
 /** 结算时公开的和牌者牌组（暗手含和牌张）。 */
 export interface WinningHandInfo {
@@ -20,6 +20,7 @@ export interface RoomSettings {
   requireEightFan: boolean;
   roundWind: Wind;
   botLevel: BotLevel;
+  feltTheme: FeltTheme;
 }
 
 export interface RoomSettingsInfo extends RoomSettings {
@@ -30,6 +31,7 @@ export const DEFAULT_ROOM_SETTINGS: RoomSettings = {
   requireEightFan: false,
   roundWind: Wind.East,
   botLevel: BotLevel.Easy,
+  feltTheme: FeltTheme.Indigo,
 };
 
 export interface PlayerRecord {
@@ -78,6 +80,8 @@ export interface PersistedGame {
   eventSeq: number;
   lastDiscard: { tileId: string; playerId: string } | null;
   initialWallCount: number;
+  /** 已宣言听牌的玩家（旧快照缺省为空） */
+  tingPlayers?: string[];
 }
 
 export interface RoomSnapshot {
@@ -127,5 +131,5 @@ export interface RoomSummary {
   createdAt: number;
 }
 
-export { BotLevel, RoomStatus, Wind };
+export { BotLevel, FeltTheme, RoomStatus, Wind };
 

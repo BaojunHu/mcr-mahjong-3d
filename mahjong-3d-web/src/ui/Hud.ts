@@ -1,12 +1,19 @@
-import { WIND_CHARS } from '../config';
+import {
+  DEFAULT_FELT_THEME,
+  FELT_THEME_LABELS,
+  FELT_THEME_ORDER,
+  WIND_CHARS,
+} from '../config';
 import { MOCK_SCENARIOS } from '../debug/mockScenarios';
 import type { GameSnapshot, HandRecord, LobbyState, RoomSummary, ScoreboardState } from '../net/protocol';
 import {
+  ActionSprite,
   ActionTone,
   AppMode,
   AppRoute,
   BotLevel,
   ConnectionStatus,
+  FeltTheme,
   HandOutcome,
   RoomStatus,
   RoundPhase,
@@ -14,6 +21,7 @@ import {
   Wind,
   WinMethod,
 } from '../net/enums';
+import { ACTION_SPRITE_ALT, ACTION_SPRITE_SRC } from './actionSprites';
 import { faceLabel, normalizeFanName } from '../rules/faces';
 
 export interface ActionTileIcon {
@@ -30,11 +38,17 @@ export interface ResultHandGroup {
 export interface ActionButton {
   key: string;
   label: string;
+  /** 使用精灵图替代文字 label 显示 */
+  sprite?: ActionSprite;
+  /** 只显示牌面缩略图（如多种吃法选项），不显示文字 */
+  tileOnly?: boolean;
   sublabel?: string;
   tiles?: ActionTileIcon[];
   tone?: ActionTone;
   disabled?: boolean;
   title?: string;
+  /** 鼠标悬浮在按钮上时触发，用于 3D 手牌预览 */
+  onHoverChange?: (hovering: boolean) => void;
   onClick: () => void;
 }
 
@@ -43,17 +57,29 @@ export interface TingHintView {
   src: string;
   fanText: string;
   remaining: number;
+  /** 是否满足当前起胡番数（可宣言听牌） */
+  qualified: boolean;
 }
 
 export interface HudUpdate {
   snapshot: GameSnapshot | null;
   selectedTileId: string | null;
   buttons: ActionButton[];
+  /** 吃法牌组选项：独立显示在自己手牌正上方 */
+  tileButtons: ActionButton[];
   hint: string;
   turnText: string;
   modeText: string;
   pending: boolean;
   anchor: { x: number; y: number };
+  /** 自己手牌行左右边界与上边缘 x/y 坐标（操作区靠右并超出牌组右侧） */
+  handLeftX: number;
+  handRightX: number;
+  handTopY: number;
+  /** 自己手牌行中心 y 坐标（与听牌按钮垂直对齐） */
+  handRowY: number;
+  /** 自己这侧牌桌右外边缘 x 坐标（听牌控件放在桌外边缘） */
+  tableRightEdgeX: number;
   tingHints: TingHintView[];
   notice?: string;
 }
@@ -71,6 +97,7 @@ export interface RoomFormSettings {
   requireEightFan: boolean;
   roundWind: Wind;
   botLevel?: BotLevel;
+  feltTheme: FeltTheme;
 }
 
 export interface HudCallbacks {
@@ -90,6 +117,7 @@ export interface HudCallbacks {
   onStartGame: () => void;
   onLeaveRoom: () => void;
   onPlayerNameChange: (name: string) => void;
+  onDeclareTing: () => void;
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -104,6 +132,57 @@ function el<K extends keyof HTMLElementTagNameMap>(
 }
 
 const ROLE_BY_INDEX = ['你', '下家', '对家', '上家'];
+const TING_BULB_SVG = (id: string): string => `
+  <svg class="ting-bulb" viewBox="0 0 64 64" aria-hidden="true">
+    <defs>
+      <radialGradient id="tingHalo-${id}" cx="50%" cy="44%" r="52%">
+        <stop offset="0%" stop-color="#fffbd8" stop-opacity="0.95"/>
+        <stop offset="42%" stop-color="#ffd869" stop-opacity="0.48"/>
+        <stop offset="100%" stop-color="#ffb52e" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="tingGlass-${id}" cx="40%" cy="32%" r="68%">
+        <stop offset="0%" stop-color="#fffef6"/>
+        <stop offset="32%" stop-color="#fff4bd"/>
+        <stop offset="68%" stop-color="#ffd35c"/>
+        <stop offset="100%" stop-color="#ef9a1c"/>
+      </radialGradient>
+      <linearGradient id="tingBase-${id}" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="#f6ead0"/>
+        <stop offset="45%" stop-color="#b99d76"/>
+        <stop offset="100%" stop-color="#6f5739"/>
+      </linearGradient>
+      <linearGradient id="tingFilament-${id}" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="#fffdf0"/>
+        <stop offset="100%" stop-color="#ffd35c"/>
+      </linearGradient>
+    </defs>
+    <circle class="bulb-halo" cx="32" cy="29" r="30" fill="url(#tingHalo-${id})"/>
+    <g class="bulb-rays" stroke="#ffcf5a" stroke-width="2.2" stroke-linecap="round">
+      <path d="M32 3.5v5"/>
+      <path d="M10.5 11l3.8 3.8"/>
+      <path d="M53.5 11l-3.8 3.8"/>
+      <path d="M4 29h5"/>
+      <path d="M60 29h-5"/>
+    </g>
+    <path class="bulb-glass" d="M32 11c-9 0-16 6.8-16 15.2 0 5.1 2.5 9 5.4 11.7 1.5 1.4 2.5 3 2.9 5.1h15.4c.4-2.1 1.4-3.7 2.9-5.1 2.9-2.7 5.4-6.6 5.4-11.7C48 17.8 41 11 32 11Z" fill="url(#tingGlass-${id})" stroke="#b47616" stroke-width="1.5"/>
+    <path d="M23 22.5c1.6-4 4.9-6.4 9-6.4" fill="none" stroke="#fffce9" stroke-width="2.2" stroke-linecap="round" opacity="0.8"/>
+    <path class="bulb-filament" d="M25 34c1.4-6.3 4.4-6.3 5.8 0s4.4 6.3 5.8 0" fill="none" stroke="url(#tingFilament-${id})" stroke-width="2.3" stroke-linecap="round"/>
+    <path d="M32 26v6.2" fill="none" stroke="#ffe07a" stroke-width="1.6" stroke-linecap="round"/>
+    <rect x="24.6" y="43" width="14.8" height="3.4" rx="1.7" fill="url(#tingBase-${id})"/>
+    <rect x="25.8" y="47" width="12.4" height="3" rx="1.5" fill="url(#tingBase-${id})"/>
+    <rect x="27.3" y="50.6" width="9.4" height="2.8" rx="1.4" fill="#8b7050"/>
+    <path d="M29.4 54.2h5.2" stroke="#6b5335" stroke-width="2" stroke-linecap="round"/>
+  </svg>`;
+
+function spriteImage(sprite: ActionSprite, className: string): HTMLImageElement {
+  const img = new Image();
+  img.src = ACTION_SPRITE_SRC[sprite];
+  img.alt = ACTION_SPRITE_ALT[sprite];
+  img.className = className;
+  img.draggable = false;
+  return img;
+}
+
 const BOT_LEVEL_LABELS: Record<BotLevel, string> = {
   [BotLevel.Easy]: '简单',
   [BotLevel.Normal]: '普通',
@@ -123,6 +202,14 @@ export class Hud {
   private readonly playerList: HTMLElement;
   private readonly tingHint: HTMLElement;
   private readonly tingList: HTMLElement;
+  private readonly tingDock: HTMLElement;
+  private readonly tingFab: HTMLButtonElement;
+  private readonly tingFabCount: HTMLElement;
+  private readonly tingDeclareBtn: HTMLButtonElement;
+  private tingOpen = false;
+  private tingHasHints = false;
+  private tingHideTimer: number | null = null;
+  private lastPointerType: 'mouse' | 'touch' = 'mouse';
   private readonly portPanel: HTMLElement;
   private readonly portStatus: HTMLElement;
   private readonly portLog: HTMLElement;
@@ -130,6 +217,8 @@ export class Hud {
   private readonly actionDock: HTMLElement;
   private readonly actionNotice: HTMLElement;
   private readonly actionRow: HTMLElement;
+  private readonly tileDock: HTMLElement;
+  private readonly tileRow: HTMLElement;
   private readonly modal: HTMLElement;
   private readonly modalKicker: HTMLElement;
   private readonly modalTitle: HTMLElement;
@@ -185,11 +274,13 @@ export class Hud {
   private readonly roomEightFan: HTMLInputElement;
   private readonly roomWindButtons: HTMLButtonElement[] = [];
   private readonly roomBotLevelButtons: HTMLButtonElement[] = [];
+  private readonly roomFeltButtons: HTMLButtonElement[] = [];
   private readonly nameModal: HTMLElement;
   private readonly namePromptInput: HTMLInputElement;
   private namePromptConfirm: ((name: string) => void) | null = null;
   private roomWind: Wind = Wind.East;
   private roomBotLevel: BotLevel = BotLevel.Easy;
+  private roomFeltTheme: FeltTheme = DEFAULT_FELT_THEME;
   private hasRoomCode = false;
   private remoteMode = false;
   private toastTimer: number | null = null;
@@ -255,16 +346,73 @@ export class Hud {
     topbar.append(brand, status, topActions);
     this.root.append(topbar);
 
-    // 听牌 / 可和牌提示
+    // 听牌 / 可和牌提示（右侧牌桌旁垂直控制区：灯泡在上，听牌按钮在下）
+    this.tingDock = el('div', 'ting-dock');
+    this.root.append(this.tingDock);
     this.tingHint = el('div', 'ting-hint panel hidden');
     const tingHead = el('div', 'ting-head');
-    const tingBadge = el('span', 'ting-badge', '听');
+    const tingBadge = el('span', 'ting-badge', '');
+    tingBadge.innerHTML = TING_BULB_SVG('badge');
     const tingTitles = el('div', 'ting-titles');
     tingTitles.append(el('span', 'ting-title', '可和牌张'), el('span', 'ting-sub', '听牌提示'));
     tingHead.append(tingBadge, tingTitles);
     this.tingList = el('div', 'ting-list');
     this.tingHint.append(tingHead, this.tingList);
-    this.root.append(this.tingHint);
+    this.tingHint.addEventListener('mouseenter', () => this.cancelTingHide());
+    this.tingHint.addEventListener('mouseleave', () => this.scheduleTingHide());
+    this.tingDock.append(this.tingHint);
+
+    this.tingFab = el('button', 'ting-fab hidden', '');
+    this.tingFab.type = 'button';
+    this.tingFab.title = '听牌提示';
+    this.tingFab.setAttribute('aria-label', '查看听牌提示');
+    this.tingFab.innerHTML = TING_BULB_SVG('fab');
+    this.tingFabCount = el('span', 'ting-fab-count', '');
+    this.tingFab.append(this.tingFabCount);
+    this.tingFab.addEventListener('pointerdown', (ev) => {
+      this.lastPointerType = ev.pointerType === 'mouse' ? 'mouse' : 'touch';
+    });
+    this.tingFab.addEventListener('mouseenter', () => {
+      if (!this.tingHasHints) return;
+      this.cancelTingHide();
+      this.tingOpen = true;
+      this.syncTingVisibility();
+    });
+    this.tingFab.addEventListener('mouseleave', () => this.scheduleTingHide());
+    this.tingFab.addEventListener('click', () => {
+      if (!this.tingHasHints) return;
+      if (this.lastPointerType === 'mouse') {
+        this.cancelTingHide();
+        this.tingOpen = true;
+      } else {
+        this.tingOpen = !this.tingOpen;
+      }
+      this.syncTingVisibility();
+    });
+    this.tingDock.append(this.tingFab);
+
+    this.tingDeclareBtn = el('button', 'ting-declare-btn hidden', '');
+    this.tingDeclareBtn.type = 'button';
+    this.tingDeclareBtn.title = '宣言听牌，和牌 +1 番';
+    this.tingDeclareBtn.setAttribute('aria-label', '宣言听牌');
+    this.tingDeclareBtn.append(
+      spriteImage(ActionSprite.Ting, 'ting-sprite'),
+      el('span', 'ting-declared-label', '已听'),
+    );
+    this.tingDeclareBtn.addEventListener('pointerdown', () => {
+      if (this.tingDeclareBtn.disabled) return;
+      this.tingDeclareBtn.classList.remove('hit');
+      void this.tingDeclareBtn.offsetWidth;
+      this.tingDeclareBtn.classList.add('hit');
+    });
+    this.tingDeclareBtn.addEventListener('animationend', (ev) => {
+      if (ev.animationName === 'spriteHit') this.tingDeclareBtn.classList.remove('hit');
+    });
+    this.tingDeclareBtn.addEventListener('click', () => {
+      if (this.tingDeclareBtn.disabled) return;
+      this.callbacks.onDeclareTing();
+    });
+    this.tingDock.append(this.tingDeclareBtn);
 
     // 左侧座位面板
     const players = el('aside', 'players panel');
@@ -309,6 +457,12 @@ export class Hud {
     this.actionRow = el('div', 'action-row');
     this.actionDock.append(this.actionNotice, this.actionRow);
     this.root.append(this.actionDock);
+
+    // 吃法牌组选项：独立保持在手牌正上方
+    this.tileDock = el('div', 'tile-dock hidden');
+    this.tileRow = el('div', 'tile-row');
+    this.tileDock.append(this.tileRow);
+    this.root.append(this.tileDock);
 
     // 结果弹窗（方案一 · 鎏金庆功）
     this.modal = el('div', 'modal-backdrop result-backdrop hidden');
@@ -467,7 +621,27 @@ export class Hud {
     }
     botRow.append(botInfo, botGroup);
 
-    settingList.append(ruleRow, windRow, botRow);
+    const feltRow = el('div', 'setting-row');
+    const feltInfo = el('div', 'setting-info');
+    feltInfo.append(
+      el('span', 'setting-name', '桌布质感'),
+      el('span', 'setting-desc', '本房间的桌布主题，房间内所有玩家同步显示。'),
+    );
+    const feltGroup = el('div', 'segmented');
+    for (const value of FELT_THEME_ORDER) {
+      const btn = el('button', 'segmented-item', FELT_THEME_LABELS[value]);
+      btn.type = 'button';
+      btn.dataset.feltTheme = value;
+      btn.addEventListener('click', () => {
+        this.roomFeltTheme = value;
+        this.syncRoomFeltButtons();
+      });
+      this.roomFeltButtons.push(btn);
+      feltGroup.append(btn);
+    }
+    feltRow.append(feltInfo, feltGroup);
+
+    settingList.append(ruleRow, windRow, botRow, feltRow);
 
     const roomActions = el('div', 'room-actions');
     const roomCancel = el('button', 'btn ghost', '取消');
@@ -483,6 +657,7 @@ export class Hud {
         requireEightFan: this.roomEightFan.checked,
         roundWind: this.roomWind,
         botLevel: this.roomBotLevel,
+        feltTheme: this.roomFeltTheme,
       };
       this.hideRoomSettings();
       this.callbacks.onStartRoom(settings);
@@ -740,6 +915,13 @@ export class Hud {
     this.pauseChip.addEventListener('click', () => this.callbacks.onResumeBots());
     this.root.append(this.pauseChip);
 
+    // 移动端记分板入口（座位面板在窄屏下隐藏）
+    const scoreFab = el('button', 'score-fab', '记分板');
+    scoreFab.type = 'button';
+    scoreFab.title = '查看累计得分与每局记录';
+    scoreFab.addEventListener('click', () => this.openScoreboard());
+    this.root.append(scoreFab);
+
     this.applyPortVisibility();
   }
 
@@ -753,6 +935,7 @@ export class Hud {
 
   setBotsPaused(paused: boolean): void {
     this.pauseChip.classList.toggle('hidden', !paused);
+    this.root.classList.toggle('bots-paused', paused);
   }
 
   private syncRoomWindButtons(): void {
@@ -767,12 +950,20 @@ export class Hud {
     }
   }
 
+  private syncRoomFeltButtons(): void {
+    for (const btn of this.roomFeltButtons) {
+      btn.classList.toggle('active', btn.dataset.feltTheme === this.roomFeltTheme);
+    }
+  }
+
   openRoomSettings(settings: RoomFormSettings): void {
     this.roomWind = settings.roundWind;
     this.roomBotLevel = settings.botLevel ?? BotLevel.Easy;
+    this.roomFeltTheme = settings.feltTheme ?? DEFAULT_FELT_THEME;
     this.roomEightFan.checked = settings.requireEightFan;
     this.syncRoomWindButtons();
     this.syncRoomBotLevelButtons();
+    this.syncRoomFeltButtons();
     this.roomModal.classList.remove('hidden');
   }
 
@@ -1127,9 +1318,12 @@ export class Hud {
     }
     this.hintText.textContent = update.hint;
 
-    this.setActionAnchor(update.anchor.x, update.anchor.y);
+    this.setActionAnchor(update.anchor.x, update.anchor.y, update.handRightX, update.handLeftX, update.handTopY);
+    this.setTileDockAnchor(update.anchor.x, update.anchor.y);
+    this.setTingDockPosition(update.handRowY, update.tableRightEdgeX);
     this.renderPlayers(snap);
     this.renderButtons(update.buttons, update.pending);
+    this.renderTileButtons(update.tileButtons, update.pending);
     if (update.notice) {
       this.actionNotice.textContent = update.notice;
       this.actionNotice.classList.remove('hidden');
@@ -1139,17 +1333,60 @@ export class Hud {
     }
     const showDock = update.buttons.length > 0 || update.pending || Boolean(update.notice);
     this.actionDock.classList.toggle('hidden', !showDock);
+    this.tileDock.classList.toggle('hidden', update.tileButtons.length === 0);
     this.renderTingHints(update.tingHints);
   }
 
-  setActionAnchor(x: number, y: number): void {
+  setActionAnchor(
+    x: number,
+    y: number,
+    handRightX?: number,
+    handLeftX?: number,
+    handTopY?: number,
+  ): void {
     const width = this.root.clientWidth || window.innerWidth;
     const height = this.root.clientHeight || window.innerHeight;
-    const maxX = Math.max(60, width - 60);
-    const clampedX = Math.min(maxX, Math.max(60, x));
-    const clampedY = Math.min(height - 96, Math.max(116, y));
-    this.actionDock.style.left = `${clampedX}px`;
+    const anchorY = typeof handTopY === 'number' && Number.isFinite(handTopY) ? handTopY : y;
+    const clampedY = Math.min(height - 40, Math.max(110, anchorY));
     this.actionDock.style.top = `${clampedY}px`;
+    if (typeof handRightX === 'number' && Number.isFinite(handRightX)) {
+      const handWidth =
+        typeof handLeftX === 'number' && Number.isFinite(handLeftX)
+          ? Math.max(0, handRightX - handLeftX)
+          : 220;
+      const overhang = Math.max(64, Math.min(210, handWidth * 0.24));
+      const rightEdgeX = handRightX + overhang;
+      this.actionDock.style.left = 'auto';
+      this.actionDock.style.right = `${Math.max(8, width - rightEdgeX)}px`;
+    } else {
+      const maxX = Math.max(60, width - 60);
+      const clampedX = Math.min(maxX, Math.max(60, x));
+      this.actionDock.style.left = `${clampedX}px`;
+      this.actionDock.style.right = 'auto';
+    }
+  }
+
+  setTileDockAnchor(x: number, y: number): void {
+    const width = this.root.clientWidth || window.innerWidth;
+    const height = this.root.clientHeight || window.innerHeight;
+    const clampedX = Math.min(Math.max(60, width - 60), Math.max(60, x));
+    const clampedY = Math.min(height - 96, Math.max(116, y));
+    this.tileDock.style.left = `${clampedX}px`;
+    this.tileDock.style.top = `${clampedY}px`;
+  }
+
+  /** 让右侧听牌控件与自己的手牌行水平齐平，并放在牌桌右外边缘之外。 */
+  setTingDockPosition(handRowY: number, tableRightEdgeX: number): void {
+    const width = this.root.clientWidth || window.innerWidth;
+    const height = this.root.clientHeight || window.innerHeight;
+    const clampedY = Math.min(height - 46, Math.max(100, handRowY));
+    this.tingDock.style.top = `${clampedY}px`;
+    if (Number.isFinite(tableRightEdgeX)) {
+      const dockWidth = this.tingDock.offsetWidth || 92;
+      const gap = 10;
+      const right = Math.max(8, width - tableRightEdgeX - gap - dockWidth);
+      this.tingDock.style.right = `${right}px`;
+    }
   }
 
   private renderPlayers(snap: GameSnapshot): void {
@@ -1212,6 +1449,61 @@ export class Hud {
     });
   }
 
+  private createActionButton(b: ActionButton, pending: boolean): HTMLButtonElement {
+    const btn = el(
+      'button',
+      `btn ${b.tone ?? ActionTone.Ghost} action-btn${b.tiles?.length ? ' has-tiles' : ''}${b.sprite ? ' has-sprite' : ''}${b.tileOnly ? ' tile-only' : ''}`,
+    );
+    btn.type = 'button';
+    if (b.title) btn.title = b.title;
+    if (b.tiles?.length) {
+      const strip = el('div', 'btn-tiles');
+      for (const tile of b.tiles) {
+        const img = new Image();
+        img.src = tile.src;
+        img.alt = tile.alt;
+        img.className = 'tile-thumb';
+        img.draggable = false;
+        strip.append(img);
+      }
+      btn.append(strip);
+    }
+    if (b.sprite) {
+      const spriteWrap = el('span', 'btn-sprite-wrap');
+      spriteWrap.append(spriteImage(b.sprite, 'action-sprite'));
+      btn.append(spriteWrap);
+      btn.setAttribute('aria-label', b.label);
+      if (!btn.title) btn.title = b.label;
+    } else if (!b.tileOnly) {
+      const textWrap = el('span', 'btn-text');
+      textWrap.append(el('span', 'btn-main', b.label));
+      if (b.sublabel) textWrap.append(el('span', 'btn-sub', b.sublabel));
+      btn.append(textWrap);
+    } else {
+      btn.setAttribute('aria-label', b.label);
+      if (!btn.title) btn.title = b.label;
+    }
+    btn.disabled = Boolean(b.disabled) || pending;
+    if (b.onHoverChange) {
+      btn.addEventListener('mouseenter', () => b.onHoverChange?.(true));
+      btn.addEventListener('mouseleave', () => b.onHoverChange?.(false));
+    }
+    btn.addEventListener('pointerdown', () => {
+      if (btn.disabled) return;
+      btn.classList.remove('hit');
+      void btn.offsetWidth;
+      btn.classList.add('hit');
+    });
+    btn.addEventListener('animationend', (ev) => {
+      if (ev.animationName === 'spriteHit') btn.classList.remove('hit');
+    });
+    btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      if (!btn.disabled) b.onClick();
+    });
+    return btn;
+  }
+
   private renderButtons(buttons: ActionButton[], pending: boolean): void {
     this.actionRow.innerHTML = '';
     const show = buttons.length > 0 || pending;
@@ -1223,41 +1515,31 @@ export class Hud {
       return;
     }
     for (const b of buttons) {
-      const btn = el('button', `btn ${b.tone ?? ActionTone.Ghost} action-btn${b.tiles?.length ? ' has-tiles' : ''}`);
-      btn.type = 'button';
-      if (b.title) btn.title = b.title;
-      if (b.tiles?.length) {
-        const strip = el('div', 'btn-tiles');
-        for (const tile of b.tiles) {
-          const img = new Image();
-          img.src = tile.src;
-          img.alt = tile.alt;
-          img.className = 'tile-thumb';
-          img.draggable = false;
-          strip.append(img);
-        }
-        btn.append(strip);
-      }
-      const textWrap = el('span', 'btn-text');
-      textWrap.append(el('span', 'btn-main', b.label));
-      if (b.sublabel) textWrap.append(el('span', 'btn-sub', b.sublabel));
-      btn.append(textWrap);
-      btn.disabled = Boolean(b.disabled) || pending;
-      btn.addEventListener('click', (ev) => {
-        ev.stopPropagation();
-        if (!btn.disabled) b.onClick();
-      });
-      this.actionRow.append(btn);
+      this.actionRow.append(this.createActionButton(b, pending));
+    }
+  }
+
+  private renderTileButtons(buttons: ActionButton[], pending: boolean): void {
+    this.tileRow.innerHTML = '';
+    if (buttons.length === 0) return;
+    for (const b of buttons) {
+      this.tileRow.append(this.createActionButton(b, pending));
     }
   }
 
   private renderTingHints(hints: TingHintView[]): void {
     if (!hints.length) {
-      this.tingHint.classList.add('hidden');
+      this.tingHasHints = false;
+      this.tingOpen = false;
+      this.cancelTingHide();
+      this.tingFab.classList.add('hidden');
       this.tingList.innerHTML = '';
+      this.syncTingVisibility();
       return;
     }
-    this.tingHint.classList.remove('hidden');
+    this.tingHasHints = true;
+    this.tingFab.classList.remove('hidden');
+    this.tingFabCount.textContent = String(hints.length);
     this.tingList.innerHTML = '';
     for (const hint of hints) {
       const item = el('div', 'ting-item');
@@ -1271,6 +1553,54 @@ export class Hud {
       item.append(img, meta);
       this.tingList.append(item);
     }
+    this.syncTingVisibility();
+  }
+
+  private cancelTingHide(): void {
+    if (this.tingHideTimer !== null) {
+      window.clearTimeout(this.tingHideTimer);
+      this.tingHideTimer = null;
+    }
+  }
+
+  private scheduleTingHide(): void {
+    this.cancelTingHide();
+    this.tingHideTimer = window.setTimeout(() => {
+      this.tingHideTimer = null;
+      this.tingOpen = false;
+      this.syncTingVisibility();
+    }, 160);
+  }
+
+  private syncTingVisibility(): void {
+    const show = this.tingHasHints && this.tingOpen;
+    this.tingHint.classList.toggle('hidden', !show);
+    this.tingFab.classList.toggle('active', show);
+  }
+
+  /** 播放某位玩家宣言听牌时的「听」字弹出动画（按相对座位方向定位） */
+  playTingBurst(relativeSeat: number): void {
+    const seatClass =
+      relativeSeat === 0
+        ? 'seat-self'
+        : relativeSeat === 1
+          ? 'seat-right'
+          : relativeSeat === 2
+            ? 'seat-opposite'
+            : 'seat-left';
+    const burst = el('div', `ting-burst ${seatClass}`);
+    burst.append(spriteImage(ActionSprite.Ting, 'ting-burst-img'));
+    this.root.append(burst);
+    window.setTimeout(() => burst.remove(), 1300);
+  }
+
+  /** 右侧「听」入口：出牌后手牌听牌时显示，自己摸牌/获得牌后隐藏 */
+  setTingDeclare(visible: boolean, declared: boolean, pending: boolean): void {
+    this.tingDeclareBtn.classList.toggle('hidden', !visible);
+    this.tingDeclareBtn.classList.toggle('declared', declared);
+    this.tingDeclareBtn.disabled = pending || declared;
+    this.tingDeclareBtn.title = declared ? '已宣言听牌，和牌 +1 番' : '宣言听牌，和牌 +1 番';
+    this.tingDeclareBtn.setAttribute('aria-label', declared ? '已听牌' : '宣言听牌');
   }
 
   appendPortEntry(entry: PortEntry): void {

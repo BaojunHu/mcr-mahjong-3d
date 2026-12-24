@@ -7,8 +7,6 @@
 5、增加’听‘的操作，可以主动点听加一番，点了听后 只能操作胡 ，不能胡的时候只能默认什么打什么。  并且听了牌就算不点听，也希望告诉用户当前他听什么牌，分别是多少番。右下角给个icon 然后可以点开就行
 
 
-
-
 6、计分的疑问
 <div class="result-card panel"><div class="result-head"><div class="result-title-wrap"><div class="result-kicker">本局结束</div><h2 class="result-title">上家 和牌</h2><p class="result-subtitle">自摸 · 共 4 番</p></div><div class="result-tile"><span class="result-tile-label">和牌张</span></div></div><div class="fan-list"><div class="fan-item"><div class="fan-name"><span class="fan-label">不求人</span></div><span class="fan-points">4 番</span></div></div><div class="settle-list"><div class="settle-item"><span class="settle-name">你</span><span class="settle-value minus">-12</span></div><div class="settle-item"><span class="settle-name">下家</span><span class="settle-value minus">-12</span></div><div class="settle-item"><span class="settle-name">对家</span><span class="settle-value minus">-12</span></div><div class="settle-item"><span class="settle-name">上家</span><span class="settle-value plus">+36</span></div></div><button class="btn primary result-again" type="button">再来一局</button></div>
 
@@ -24,3 +22,13 @@
 9、移动端 没有显示记分板
 
 打牌的声音，叫牌、吃碰胡杠、听 这些 要有人的声音
+
+增加测试  所有人都有花牌的场景
+
+操作完毕后  能不能弄一个字体特效，
+比如 "碰"的时候 选择了碰，“碰”字 就会有个放大，有光散出来，然后渐渐透明的效果（要求有视觉冲击力），先写个DEMO 我 看看效果
+
+
+
+出牌需要  第二次点击的逻辑， 第二次点击也要落在 上一次点击的牌上才能打出去
+不能像现在一样点击任意位置 就出发了 [出牌】操作

@@ -24,6 +24,7 @@ import {
   ClientMessageType,
   ConnectionStatus,
   ErrorCode,
+  FeltTheme,
   ServerMessageType,
   TransportState,
   Wind,
@@ -102,6 +103,7 @@ export class RemoteGateway implements GameGateway {
       requireEightFan: boolean;
       roundWind: Wind;
       botLevel?: BotLevel;
+      feltTheme?: FeltTheme;
     };
     name?: string;
   }): void {

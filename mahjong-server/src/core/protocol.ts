@@ -14,6 +14,7 @@ import {
   ClientActionType,
   ClientMessageType,
   ErrorCode,
+  FeltTheme,
   MeldKind,
   ServerMessageType,
   Wind,
@@ -36,6 +37,7 @@ export {
   ClientActionType,
   ClientMessageType,
   ErrorCode,
+  FeltTheme,
   MeldKind,
   ServerMessageType,
   Wind,
@@ -76,12 +78,16 @@ export interface PlayerViewPayload {
   viewerId: string;
   view: McrRoundPlayerView;
   discardsByPlayer: Record<string, McrPhysicalTile[]>;
+  /** 各玩家已补花的花牌（花牌为明牌，用于桌面花牌区展示牌面）。 */
+  flowersByPlayer: Record<string, McrPhysicalTile[]>;
   initialWallCount: number;
   lastDiscard: { tileId: string; playerId: string } | null;
   roomSettings: RoomSettingsInfoPayload;
   scoreboard: ScoreboardState;
   /** 仅结算时提供：和牌者的完整牌组（暗手、副露、花牌）。 */
   winningHand?: WinningHandInfo | null;
+  /** 本局已宣言听牌的玩家（听牌后动作受限且和牌 +1 番） */
+  declaredTing: string[];
 }
 
 /** 已按观看者裁剪的规则事件（隐藏信息置 null），附带牌局级递增序号。 */
@@ -226,12 +232,14 @@ export interface ServerMessagePayloads {
 
 const windSchema = z.nativeEnum(Wind) satisfies z.ZodType<McrWind>;
 const botLevelSchema = z.nativeEnum(BotLevel) satisfies z.ZodType<BotLevel>;
+const feltThemeSchema = z.nativeEnum(FeltTheme) satisfies z.ZodType<FeltTheme>;
 
 const roomSettingsSchema = z
   .object({
     requireEightFan: z.boolean().optional(),
     roundWind: windSchema.optional(),
     botLevel: botLevelSchema.optional(),
+    feltTheme: feltThemeSchema.optional(),
   })
   .strict();
 
@@ -270,6 +278,7 @@ const clientActionSchema = z.union([
   simpleAction(ClientActionType.DiscardFlower),
   simpleAction(ClientActionType.PassClaim),
   simpleAction(ClientActionType.DeclareSelfDraw),
+  simpleAction(ClientActionType.DeclareTing),
   z.object({ ...actionBase, type: z.literal(ClientActionType.Discard), tileId: z.string().min(1) }),
   z.object({ ...actionBase, type: z.literal(ClientActionType.ClaimDiscard), option: claimOptionSchema }),
   z.object({
@@ -303,8 +312,7 @@ const payloadSchemas = {
     settings: roomSettingsSchema.optional(),
     seed: z.number().finite().optional(),
     userId: z.string().min(1).max(64).optional(),
-  }),
-  [ClientMessageType.JoinRoom]: z.object({
+  }),  [ClientMessageType.JoinRoom]: z.object({
     roomId: roomIdSchema,
     playerName: z.string().trim().min(1).max(24),
     userId: z.string().min(1).max(64).optional(),
@@ -440,6 +448,8 @@ export function toMcrRoundAction(action: ClientAction): McrRoundAction {
         playerId,
         option: action.option as Extract<McrClaimOption, { kind: 'win' }>,
       };
+    case ClientActionType.DeclareTing:
+      throw new Error('declare-ting 不进入规则引擎，应由应用层处理');
   }
 }
 
