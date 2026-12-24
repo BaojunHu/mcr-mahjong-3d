@@ -1578,8 +1578,8 @@ export class Hud {
     this.tingFab.classList.toggle('active', show);
   }
 
-  /** 播放某位玩家宣言听牌时的「听」字弹出动画（按相对座位方向定位） */
-  playTingBurst(relativeSeat: number): void {
+  /** 播放某位玩家操作（吃/碰/杠/胡/听）时的字牌弹出动画（按相对座位方向定位） */
+  playActionBurst(sprite: ActionSprite, relativeSeat: number): void {
     const seatClass =
       relativeSeat === 0
         ? 'seat-self'
@@ -1588,10 +1588,10 @@ export class Hud {
           : relativeSeat === 2
             ? 'seat-opposite'
             : 'seat-left';
-    const burst = el('div', `ting-burst ${seatClass}`);
-    burst.append(spriteImage(ActionSprite.Ting, 'ting-burst-img'));
+    const burst = el('div', `action-burst action-burst-${sprite} ${seatClass}`);
+    burst.append(spriteImage(sprite, 'action-burst-img'));
     this.root.append(burst);
-    window.setTimeout(() => burst.remove(), 1300);
+    window.setTimeout(() => burst.remove(), sprite === ActionSprite.Win ? 1500 : 1300);
   }
 
   /** 右侧「听」入口：出牌后手牌听牌时显示，自己摸牌/获得牌后隐藏 */

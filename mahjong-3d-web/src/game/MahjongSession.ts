@@ -768,14 +768,10 @@ export class MahjongSession {
     if (roundChanged) {
       this.seenTingPlayers = new Set(declaredTing);
     } else {
-      const viewerIdx = view.playerOrder.indexOf(view.viewerId);
       for (const pid of declaredTing) {
         if (this.seenTingPlayers.has(pid)) continue;
         this.seenTingPlayers.add(pid);
-        const playerIdx = view.playerOrder.indexOf(pid);
-        if (viewerIdx >= 0 && playerIdx >= 0) {
-          this.hud.playTingBurst((playerIdx - viewerIdx + 4) % 4);
-        }
+        this.playSeatBurst(ActionSprite.Ting, pid);
       }
     }
     const claimWindow = view.claimWindow;
@@ -885,12 +881,14 @@ export class MahjongSession {
         break;
       case RuleEventType.MeldDeclared:
         this.audio.play(AudioCue.Meld);
+        this.playSeatBurst(MELD_BURST_SPRITE[event.kind as MeldKind], event.playerId);
         break;
       case RuleEventType.FlowerReplaced:
         this.audio.play(AudioCue.Draw);
         break;
       case RuleEventType.HandWon:
         this.audio.play(AudioCue.Win);
+        this.playSeatBurst(ActionSprite.Win, event.result.winnerId);
         break;
       case RuleEventType.HandDrawn:
         this.audio.play(AudioCue.Pass);
@@ -898,6 +896,16 @@ export class MahjongSession {
       default:
         break;
     }
+  }
+
+  /** 按玩家相对座位播放操作字牌弹出动画（自己/下家/对家/上家） */
+  private playSeatBurst(sprite: ActionSprite, playerId: string): void {
+    const view = this.snapshot?.view;
+    if (!view) return;
+    const viewerIdx = view.playerOrder.indexOf(view.viewerId);
+    const playerIdx = view.playerOrder.indexOf(playerId);
+    if (viewerIdx < 0 || playerIdx < 0) return;
+    this.hud.playActionBurst(sprite, (playerIdx - viewerIdx + 4) % 4);
   }
 
   private isFinished(): boolean {
@@ -1724,6 +1732,13 @@ export class MahjongSession {
     this.gateway.close();
   }
 }
+
+/** 副露类型 → 弹出字牌精灵 */
+const MELD_BURST_SPRITE: Record<MeldKind, ActionSprite> = {
+  [MeldKind.Chow]: ActionSprite.Chi,
+  [MeldKind.Pung]: ActionSprite.Pung,
+  [MeldKind.Kong]: ActionSprite.Kong,
+};
 
 function rankClaim(option: McrClaimOption): number {
   if (option.kind === ClaimKind.Win) return 0;

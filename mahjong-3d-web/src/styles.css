@@ -1276,8 +1276,8 @@ html.force-landscape #app {
   }
 }
 
-/* ---------- 宣言听牌的弹出动画 ---------- */
-.ting-burst {
+/* ---------- 操作字牌（吃/碰/杠/胡/听）的弹出动画 ---------- */
+.action-burst {
   position: absolute;
   z-index: 28;
   width: 120px;
@@ -1285,30 +1285,36 @@ html.force-landscape #app {
   pointer-events: none;
   transform: translate(-50%, -50%) scale(0.22);
   opacity: 0;
-  animation: tingBurst 1.15s cubic-bezier(0.2, 0.9, 0.3, 1.1) forwards;
+  animation: actionBurst 1.15s cubic-bezier(0.2, 0.9, 0.3, 1.1) forwards;
 }
 
-.ting-burst.seat-self {
+.action-burst.action-burst-win {
+  width: 168px;
+  height: 168px;
+  animation-duration: 1.35s;
+}
+
+.action-burst.seat-self {
   left: 50%;
   top: 66%;
 }
 
-.ting-burst.seat-right {
+.action-burst.seat-right {
   left: 78%;
   top: 50%;
 }
 
-.ting-burst.seat-opposite {
+.action-burst.seat-opposite {
   left: 50%;
   top: 26%;
 }
 
-.ting-burst.seat-left {
+.action-burst.seat-left {
   left: 22%;
   top: 50%;
 }
 
-.ting-burst-img {
+.action-burst-img {
   width: 100%;
   height: 100%;
   object-fit: contain;
@@ -1316,7 +1322,12 @@ html.force-landscape #app {
   filter: drop-shadow(0 0 16px rgba(255, 214, 102, 0.85)) brightness(1.15);
 }
 
-@keyframes tingBurst {
+.action-burst-win .action-burst-img {
+  filter: drop-shadow(0 0 22px rgba(255, 214, 102, 0.95)) drop-shadow(0 0 42px rgba(255, 120, 60, 0.55))
+    brightness(1.2);
+}
+
+@keyframes actionBurst {
   0% {
     opacity: 0;
     transform: translate(-50%, -50%) scale(0.22);
