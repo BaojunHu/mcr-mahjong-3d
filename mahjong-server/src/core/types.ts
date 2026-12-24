@@ -1,5 +1,5 @@
 import type { McrRoundState } from 'miaoda-game-mcr-mahjong-rules';
-import { BotLevel, HandOutcome, RoomStatus, WinMethod, Wind } from './enums.js';
+import { BotLevel, FeltTheme, HandOutcome, RoomStatus, WinMethod, Wind } from './enums.js';
 
 export type SeatIndex = 0 | 1 | 2 | 3;
 export const SEAT_IDS = ['p0', 'p1', 'p2', 'p3'] as const;
@@ -10,6 +10,7 @@ export interface RoomSettings {
   allowBelowMinFan: boolean;
   roundWind: Wind;
   botLevel: BotLevel;
+  feltTheme: FeltTheme;
 }
 
 export interface RoomSettingsInfo extends RoomSettings {
@@ -20,6 +21,7 @@ export const DEFAULT_ROOM_SETTINGS: RoomSettings = {
   allowBelowMinFan: false,
   roundWind: Wind.East,
   botLevel: BotLevel.Easy,
+  feltTheme: FeltTheme.Indigo,
 };
 
 export interface PlayerRecord {
@@ -119,5 +121,5 @@ export interface RoomSummary {
   createdAt: number;
 }
 
-export { BotLevel, RoomStatus, Wind };
+export { BotLevel, FeltTheme, RoomStatus, Wind };
 

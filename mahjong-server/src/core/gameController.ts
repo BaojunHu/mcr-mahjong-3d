@@ -127,6 +127,7 @@ export class GameController {
         allowBelowMinFan: settings.allowBelowMinFan,
         roundWind: settings.roundWind,
         botLevel: settings.botLevel,
+        feltTheme: settings.feltTheme,
         minFan: settings.allowBelowMinFan ? 0 : 8,
       },
       scoreboard: meta.scoreboard,

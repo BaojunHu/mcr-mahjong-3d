@@ -17,6 +17,13 @@ export enum Wind {
   North = 'N',
 }
 
+/** 牌桌桌布主题 */
+export enum FeltTheme {
+  Indigo = 'indigo',
+  Ink = 'ink',
+  Cinnabar = 'cinnabar',
+}
+
 export enum ClientActionType {
   Draw = 'draw',
   DrawReplacement = 'draw-replacement',

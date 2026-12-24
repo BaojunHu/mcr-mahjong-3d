@@ -14,6 +14,7 @@ import {
   ClientActionType,
   ClientMessageType,
   ErrorCode,
+  FeltTheme,
   MeldKind,
   ServerMessageType,
   Wind,
@@ -35,6 +36,7 @@ export {
   ClientActionType,
   ClientMessageType,
   ErrorCode,
+  FeltTheme,
   MeldKind,
   ServerMessageType,
   Wind,
@@ -225,12 +227,14 @@ export interface ServerMessagePayloads {
 
 const windSchema = z.nativeEnum(Wind) satisfies z.ZodType<McrWind>;
 const botLevelSchema = z.nativeEnum(BotLevel) satisfies z.ZodType<BotLevel>;
+const feltThemeSchema = z.nativeEnum(FeltTheme) satisfies z.ZodType<FeltTheme>;
 
 const roomSettingsSchema = z
   .object({
     allowBelowMinFan: z.boolean().optional(),
     roundWind: windSchema.optional(),
     botLevel: botLevelSchema.optional(),
+    feltTheme: feltThemeSchema.optional(),
   })
   .strict();
 
@@ -303,8 +307,7 @@ const payloadSchemas = {
     settings: roomSettingsSchema.optional(),
     seed: z.number().finite().optional(),
     userId: z.string().min(1).max(64).optional(),
-  }),
-  [ClientMessageType.JoinRoom]: z.object({
+  }),  [ClientMessageType.JoinRoom]: z.object({
     roomId: roomIdSchema,
     playerName: z.string().trim().min(1).max(24),
     userId: z.string().min(1).max(64).optional(),

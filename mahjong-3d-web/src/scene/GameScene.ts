@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { COLORS, TABLE, TILE, WIND_CHARS } from '../config';
-import { RoundPhase, TileZone, Wind } from '../net/enums';
+import { COLORS, TABLE, TILE } from '../config';
+import { FeltTheme, RoundPhase, TileZone, Wind } from '../net/enums';
 import type { GameSnapshot } from '../net/protocol';
 import {
   buildRenderModel,
@@ -21,11 +21,10 @@ import {
 } from '../ui/screenOrientation';
 import {
   buildEnvironment,
-  createCenterTexture,
+  createCenterPlateTexture,
   createDropZoneTexture,
   createFeltTexture,
   createGlowTexture,
-  createPlaqueTexture,
   createShadowTexture,
   createTileAtlas,
   createWoodTexture,
@@ -43,14 +42,7 @@ export interface SceneCallbacks {
   onDiscardDrop?: (tileId: string) => void;
 }
 
-const Y_AXIS = new THREE.Vector3(0, 1, 0);
-const X_AXIS = new THREE.Vector3(1, 0, 0);
-
-function makeQuat(yaw: number, rotX: number): THREE.Quaternion {
-  const qY = new THREE.Quaternion().setFromAxisAngle(Y_AXIS, yaw);
-  const qX = new THREE.Quaternion().setFromAxisAngle(X_AXIS, rotX);
-  return qY.multiply(qX);
-}
+const SEAT_WINDS: readonly Wind[] = [Wind.East, Wind.South, Wind.West, Wind.North];
 
 export class GameScene {
   readonly renderer: THREE.WebGLRenderer;
@@ -89,9 +81,10 @@ export class GameScene {
 
   private centerMat: THREE.MeshStandardMaterial;
   private centerKey = '';
-  private plaques: THREE.Mesh[] = [];
-  private plaqueKeys = new Map<string, string>();
-  private plaqueTextures = new Map<string, THREE.CanvasTexture>();
+  private feltMaterial: THREE.MeshStandardMaterial | null = null;
+  private feltTheme: FeltTheme = FeltTheme.Indigo;
+  private feltKey = '';
+  private feltLabels: Array<string | null> = [null, null, null, null];
 
   private raycaster = new THREE.Raycaster();
   private pointer = new THREE.Vector2();
@@ -209,34 +202,42 @@ export class GameScene {
     this.discardMarker.add(this.discardCone, this.discardRing);
     this.scene.add(this.discardMarker);
 
-    // 中央罗盘
+    // 中央方形风向盘
     this.centerMat = new THREE.MeshStandardMaterial({
-      roughness: 0.55,
-      metalness: 0.02,
-      envMapIntensity: 0.3,
+      roughness: 0.5,
+      metalness: 0.04,
+      envMapIntensity: 0.35,
       transparent: true,
+      alphaTest: 0.02,
     });
-    const centerDisc = new THREE.Mesh(new THREE.CircleGeometry(0.52, 64), this.centerMat);
-    centerDisc.rotation.x = -Math.PI / 2;
-    centerDisc.position.set(0, 0.034, 0);
-    centerDisc.renderOrder = 1;
-    this.scene.add(centerDisc);
-
-    // 玩家铭牌
-    for (let i = 0; i < 4; i++) {
-      const tex = createPlaqueTexture('玩家', '东');
-      const mat = new THREE.MeshBasicMaterial({
-        map: tex,
-        transparent: true,
-        depthWrite: false,
-        opacity: 0.96,
-      });
-      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 0.32), mat);
-      mesh.renderOrder = 2;
-      mesh.visible = false;
-      this.scene.add(mesh);
-      this.plaques.push(mesh);
-    }
+    const plateSize = 1.16;
+    const plateShape = roundedRectShape(plateSize, plateSize, 0.1);
+    const plateGeo = new THREE.ExtrudeGeometry(plateShape, {
+      depth: 0.032,
+      bevelEnabled: true,
+      bevelThickness: 0.01,
+      bevelSize: 0.01,
+      bevelSegments: 2,
+      curveSegments: 10,
+    });
+    plateGeo.rotateX(-Math.PI / 2);
+    const plateBody = new THREE.Mesh(
+      plateGeo,
+      new THREE.MeshStandardMaterial({
+        color: '#cbd4c0',
+        roughness: 0.55,
+        metalness: 0.02,
+        envMapIntensity: 0.25,
+      }),
+    );
+    plateBody.position.y = 0.018;
+    plateBody.renderOrder = 0;
+    this.scene.add(plateBody);
+    const centerPlate = new THREE.Mesh(new THREE.PlaneGeometry(plateSize, plateSize), this.centerMat);
+    centerPlate.rotation.x = -Math.PI / 2;
+    centerPlate.position.set(0, 0.066, 0);
+    centerPlate.renderOrder = 1;
+    this.scene.add(centerPlate);
 
     this.bindPointer();
     this.bindResize();
@@ -336,13 +337,14 @@ export class GameScene {
     slabMesh.receiveShadow = false;
     this.scene.add(slabMesh);
 
-    const feltTex = createFeltTexture();
+    const feltTex = createFeltTexture(this.feltTheme);
     const feltMat = new THREE.MeshStandardMaterial({
       map: feltTex,
       roughness: 0.93,
       metalness: 0,
       envMapIntensity: 0.2,
     });
+    this.feltMaterial = feltMat;
     const felt = new THREE.Mesh(new THREE.PlaneGeometry(TABLE.feltSize, TABLE.feltSize), feltMat);
     felt.rotation.x = -Math.PI / 2;
     felt.position.y = 0.012;
@@ -474,6 +476,27 @@ export class GameScene {
     }
   }
 
+  /** 切换桌布质感主题（供预览与实际对局使用） */
+  setFeltTheme(theme: FeltTheme): void {
+    if (this.feltTheme === theme) return;
+    this.feltTheme = theme;
+    this.refreshFeltTexture();
+  }
+
+  /** 重新生成桌布贴图（含压印昵称），仅在主题或昵称变化时触发 */
+  private refreshFeltTexture(): void {
+    const material = this.feltMaterial;
+    if (!material) return;
+    const key = `${this.feltTheme}:${this.feltLabels.join('\u0001')}`;
+    if (key === this.feltKey) return;
+    this.feltKey = key;
+    const next = createFeltTexture(this.feltTheme, this.feltLabels);
+    const old = material.map;
+    material.map = next;
+    material.needsUpdate = true;
+    old?.dispose();
+  }
+
   setCallbacks(callbacks: SceneCallbacks): void {
     this.callbacks = callbacks;
   }
@@ -555,8 +578,8 @@ export class GameScene {
       view.setDimmed(viewerDeclaredTing && placement?.zone === TileZone.Hand);
     }
 
+    this.updateFelt(snapshot);
     this.updateCenter(snapshot);
-    this.updatePlaques(snapshot);
     this.updateDiscardMarker(snapshot);
     this.updateSelectionAndHint();
   }
@@ -630,58 +653,47 @@ export class GameScene {
   }
 
   private updateCenter(snapshot: GameSnapshot): void {
-    const roundLabel = WIND_CHARS[snapshot.view.roundWind] ?? '东';
-    const key = `${roundLabel}:${snapshot.view.wallCount}`;
+    const view = snapshot.view;
+    const order = view.playerOrder;
+    const viewerIdx = Math.max(0, order.indexOf(view.viewerId));
+    const dealerIdx = Math.max(0, order.indexOf(view.dealerId));
+    const viewerWind = SEAT_WINDS[(viewerIdx - dealerIdx + 4) % 4];
+    const activeIdx = order.indexOf(view.activePlayerId);
+    const activeWind =
+      view.phase !== RoundPhase.Finished && activeIdx >= 0
+        ? SEAT_WINDS[(activeIdx - dealerIdx + 4) % 4]
+        : null;
+    const key = `${viewerWind}:${activeWind ?? ''}`;
     if (key === this.centerKey) return;
     this.centerKey = key;
     const old = this.centerMat.map;
     if (old) old.dispose();
-    const tex = createCenterTexture(roundLabel, snapshot.view.wallCount);
+    const tex = createCenterPlateTexture(viewerWind, activeWind);
     this.centerMat.map = tex;
     this.centerMat.needsUpdate = true;
   }
 
-  private updatePlaques(snapshot: GameSnapshot): void {
+  /** 将各座位昵称压印进桌布贴图，昵称变化时才重新生成 */
+  private updateFelt(snapshot: GameSnapshot): void {
     const view = snapshot.view;
     const order = view.playerOrder;
-    const dealerIdx = Math.max(0, order.indexOf(view.dealerId));
     const viewerIdx = Math.max(0, order.indexOf(view.viewerId));
     const roleByRel = ['你', '下家', '对家', '上家'];
-    const winds = [Wind.East, Wind.South, Wind.West, Wind.North];
-    for (let i = 0; i < 4; i++) {
+    const labels: Array<string | null> = [null, null, null, null];
+    for (let i = 0; i < Math.min(order.length, 4); i += 1) {
       const pid = order[i];
-      const mesh = this.plaques[i];
-      if (!pid) {
-        mesh.visible = false;
-        continue;
-      }
-      const wind = winds[(i - dealerIdx + 4) % 4];
       const rel = (i - viewerIdx + 4) % 4;
       const role = pid === view.viewerId ? '你' : roleByRel[rel] ?? `玩家${i + 1}`;
       const playerName = snapshot.scoreboard?.names[pid]?.trim();
-      const plaqueLabel = playerName ? `${role} ${playerName}` : role;
-      const key = `${plaqueLabel}:${wind}`;
-      if (this.plaqueKeys.get(pid) !== key) {
-        this.plaqueKeys.set(pid, key);
-        const oldMat = mesh.material as THREE.MeshBasicMaterial;
-        const cached = this.plaqueTextures.get(key);
-        const tex = cached ?? createPlaqueTexture(plaqueLabel, wind);
-        if (!cached) this.plaqueTextures.set(key, tex);
-        oldMat.map = tex;
-        oldMat.needsUpdate = true;
-      }
-      const yaw = playerYaw(snapshot, pid);
-      const localZ = 4.18;
-      const wx = Math.sin(yaw) * localZ;
-      const wz = Math.cos(yaw) * localZ;
-      mesh.position.set(wx, 0.03, wz);
-      mesh.quaternion.copy(makeQuat(yaw, -Math.PI / 2));
-      const active = pid === view.activePlayerId && view.phase !== RoundPhase.Finished;
-      mesh.scale.setScalar(active ? 1.04 : 0.95);
-      const mat = mesh.material as THREE.MeshBasicMaterial;
-      mat.color.set(active ? '#ffffff' : '#d2c1ab');
-      mesh.visible = true;
+      labels[rel] = playerName || role;
     }
+    const theme = snapshot.roomSettings?.feltTheme ?? this.feltTheme;
+    const themeChanged = theme !== this.feltTheme;
+    const labelsChanged = labels.some((label, idx) => label !== this.feltLabels[idx]);
+    if (!themeChanged && !labelsChanged) return;
+    this.feltTheme = theme;
+    this.feltLabels = labels;
+    this.refreshFeltTexture();
   }
 
   private updateSelectionAndHint(): void {

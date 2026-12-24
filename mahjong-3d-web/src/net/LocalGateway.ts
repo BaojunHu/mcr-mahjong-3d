@@ -32,6 +32,7 @@ import {
   ClientActionType,
   ConnectionStatus,
   ErrorCode,
+  FeltTheme,
   RuleEventType,
   Wind,
 } from './enums';
@@ -44,12 +45,14 @@ export interface LocalGatewayOptions {
   viewerId?: string;
   roundWind?: Wind;
   allowBelowMinFan?: boolean;
+  feltTheme?: FeltTheme;
 }
 
 export interface NewRoundOptions {
   seed?: number;
   roundWind?: Wind;
   allowBelowMinFan?: boolean;
+  feltTheme?: FeltTheme;
 }
 
 /**
@@ -71,6 +74,7 @@ export class LocalGateway implements GameGateway {
   private viewerId: string;
   private roundWind: Wind;
   private allowBelowMinFan: boolean;
+  private feltTheme: FeltTheme;
   private tingPlayers = new Set<string>();
 
   private readonly snapshotHandlers = new Set<(s: GameSnapshot) => void>();
@@ -82,6 +86,7 @@ export class LocalGateway implements GameGateway {
     this.viewerId = options.viewerId ?? HUMAN_ID;
     this.roundWind = options.roundWind ?? Wind.East;
     this.allowBelowMinFan = options.allowBelowMinFan ?? false;
+    this.feltTheme = options.feltTheme ?? FeltTheme.Indigo;
     applyFanGate(this.allowBelowMinFan);
     this.state = this.createInitialState(this.seed);
     this.syncDerived();
@@ -114,6 +119,7 @@ export class LocalGateway implements GameGateway {
     this.seed = opts.seed ?? Math.floor(Math.random() * 0x7fffffff);
     if (opts.roundWind) this.roundWind = opts.roundWind;
     if (opts.allowBelowMinFan !== undefined) this.allowBelowMinFan = opts.allowBelowMinFan;
+    if (opts.feltTheme) this.feltTheme = opts.feltTheme;
     applyFanGate(this.allowBelowMinFan);
     this.state = this.createInitialState(this.seed);
     this.syncDerived();
@@ -272,6 +278,7 @@ export class LocalGateway implements GameGateway {
         allowBelowMinFan: this.allowBelowMinFan,
         roundWind: this.roundWind,
         botLevel: BotLevel.Easy,
+        feltTheme: this.feltTheme,
         minFan: this.allowBelowMinFan ? RELAXED_MIN_FAN : STANDARD_MIN_FAN,
       },
       declaredTing,

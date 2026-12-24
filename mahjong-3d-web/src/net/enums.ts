@@ -453,6 +453,16 @@ export enum ActionSprite {
   Ink = 'ink',
 }
 
+/** 牌桌桌布主题 */
+export enum FeltTheme {
+  /** 黛蓝锦绒（默认） */
+  Indigo = 'indigo',
+  /** 松烟墨玉 */
+  Ink = 'ink',
+  /** 朱砂宫绒 */
+  Cinnabar = 'cinnabar',
+}
+
 export enum ToastTone {
   /** 普通提示 */
   Info = 'info',

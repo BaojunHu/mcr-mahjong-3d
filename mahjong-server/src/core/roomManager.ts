@@ -11,6 +11,7 @@ import {
   ClaimKind,
   ClientActionType,
   ErrorCode,
+  FeltTheme,
   HandOutcome,
   RoomStatus,
   RoundPhase,
@@ -185,6 +186,7 @@ export class RoomManager {
       allowBelowMinFan: input.settings?.allowBelowMinFan ?? DEFAULT_ROOM_SETTINGS.allowBelowMinFan,
       roundWind: input.settings?.roundWind ?? DEFAULT_ROOM_SETTINGS.roundWind,
       botLevel: input.settings?.botLevel ?? DEFAULT_ROOM_SETTINGS.botLevel,
+      feltTheme: input.settings?.feltTheme ?? DEFAULT_ROOM_SETTINGS.feltTheme,
     };
     const userId = input.userId ?? `user-${randomUUID()}`;
     this.assertUserNotInRoom(userId);
@@ -956,6 +958,7 @@ export class RoomManager {
         allowBelowMinFan: meta.settings.allowBelowMinFan,
         roundWind: meta.settings.roundWind,
         botLevel: meta.settings.botLevel ?? DEFAULT_ROOM_SETTINGS.botLevel,
+        feltTheme: meta.settings.feltTheme ?? FeltTheme.Indigo,
       },
       seed: meta.seed,
       players: playerMap,

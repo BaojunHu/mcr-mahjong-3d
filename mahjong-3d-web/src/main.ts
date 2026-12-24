@@ -1,7 +1,7 @@
 import './styles.css';
 import { AudioManager } from './audio/AudioManager';
 import { MahjongSession } from './game/MahjongSession';
-import { AppMode, RoundPhase, Wind } from './net/enums';
+import { AppMode, FeltTheme, RoundPhase, Wind } from './net/enums';
 import {
   PROTOCOL_VERSION,
   RULES_VERSION,
@@ -35,7 +35,7 @@ interface MahjongDebugApi {
   getTileClientPosition(tileId: string): { x: number; y: number } | null;
   getTileIds(): string[];
   selectTile(tileId: string): void;
-  startRoom(settings: { allowBelowMinFan: boolean; roundWind: Wind }): void;
+  startRoom(settings: { allowBelowMinFan: boolean; roundWind: Wind; feltTheme?: FeltTheme }): void;
   loadMock(id: string): void;
   setBotsPaused(paused: boolean): void;
   openMock: () => void;
@@ -104,7 +104,7 @@ window.__mahjong = {
   discardTile: (tileId) => session.debugDiscard(tileId),
   getTileClientPosition: (tileId) => scene.getTileClientPosition(tileId),
   getTileIds: () => scene.getTileIds(),
-  startRoom: (settings) => session.startRoom(settings),
+  startRoom: (settings) => session.startRoom({ ...settings, feltTheme: settings.feltTheme ?? FeltTheme.Indigo }),
   loadMock: (id) => session.loadMock(id),
   setBotsPaused: (paused) => session.setBotsPaused(paused),
   openMock: () => session.hud.openMockModal(),

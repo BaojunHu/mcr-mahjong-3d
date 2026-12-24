@@ -1,4 +1,4 @@
-import { Wind } from './net/enums';
+import { FeltTheme, Wind } from './net/enums';
 
 export const COLORS = {
   horizon: '#e9f6f0',
@@ -44,6 +44,30 @@ export const WIND_CHARS: Record<string, string> = {
   [Wind.West]: '西',
   [Wind.North]: '北',
 };
+
+export const FELT_THEME_ORDER: readonly FeltTheme[] = [
+  FeltTheme.Indigo,
+  FeltTheme.Ink,
+  FeltTheme.Cinnabar,
+];
+
+export const FELT_THEME_LABELS: Record<FeltTheme, string> = {
+  [FeltTheme.Indigo]: '黛蓝',
+  [FeltTheme.Ink]: '墨玉',
+  [FeltTheme.Cinnabar]: '朱砂',
+};
+
+export const DEFAULT_FELT_THEME = FeltTheme.Indigo;
+
+/** 解析 B/C/D（对应黛蓝 / 墨玉 / 朱砂）或完整枚举值。 */
+export function parseFeltThemeInput(raw: string | null | undefined): FeltTheme | null {
+  if (!raw) return null;
+  const value = raw.trim().toLowerCase();
+  if (value === 'b' || value === FeltTheme.Indigo) return FeltTheme.Indigo;
+  if (value === 'c' || value === FeltTheme.Ink) return FeltTheme.Ink;
+  if (value === 'd' || value === FeltTheme.Cinnabar) return FeltTheme.Cinnabar;
+  return null;
+}
 
 export const HUMAN_ID = 'p0';
 export const PLAYER_ORDER = ['p0', 'p1', 'p2', 'p3'] as const;

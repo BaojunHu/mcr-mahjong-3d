@@ -1,4 +1,9 @@
-import { WIND_CHARS } from '../config';
+import {
+  DEFAULT_FELT_THEME,
+  FELT_THEME_LABELS,
+  FELT_THEME_ORDER,
+  WIND_CHARS,
+} from '../config';
 import { MOCK_SCENARIOS } from '../debug/mockScenarios';
 import type { GameSnapshot, HandRecord, LobbyState, RoomSummary, ScoreboardState } from '../net/protocol';
 import {
@@ -8,6 +13,7 @@ import {
   AppRoute,
   BotLevel,
   ConnectionStatus,
+  FeltTheme,
   HandOutcome,
   RoomStatus,
   RoundPhase,
@@ -85,6 +91,7 @@ export interface RoomFormSettings {
   allowBelowMinFan: boolean;
   roundWind: Wind;
   botLevel?: BotLevel;
+  feltTheme: FeltTheme;
 }
 
 export interface HudCallbacks {
@@ -243,11 +250,13 @@ export class Hud {
   private readonly roomBelowMin: HTMLInputElement;
   private readonly roomWindButtons: HTMLButtonElement[] = [];
   private readonly roomBotLevelButtons: HTMLButtonElement[] = [];
+  private readonly roomFeltButtons: HTMLButtonElement[] = [];
   private readonly nameModal: HTMLElement;
   private readonly namePromptInput: HTMLInputElement;
   private namePromptConfirm: ((name: string) => void) | null = null;
   private roomWind: Wind = Wind.East;
   private roomBotLevel: BotLevel = BotLevel.Easy;
+  private roomFeltTheme: FeltTheme = DEFAULT_FELT_THEME;
   private hasRoomCode = false;
   private toastTimer: number | null = null;
   private portOpen = window.innerWidth >= 1500;
@@ -528,7 +537,27 @@ export class Hud {
     }
     botRow.append(botInfo, botGroup);
 
-    settingList.append(ruleRow, windRow, botRow);
+    const feltRow = el('div', 'setting-row');
+    const feltInfo = el('div', 'setting-info');
+    feltInfo.append(
+      el('span', 'setting-name', '桌布质感'),
+      el('span', 'setting-desc', '本房间的桌布主题，房间内所有玩家同步显示。'),
+    );
+    const feltGroup = el('div', 'segmented');
+    for (const value of FELT_THEME_ORDER) {
+      const btn = el('button', 'segmented-item', FELT_THEME_LABELS[value]);
+      btn.type = 'button';
+      btn.dataset.feltTheme = value;
+      btn.addEventListener('click', () => {
+        this.roomFeltTheme = value;
+        this.syncRoomFeltButtons();
+      });
+      this.roomFeltButtons.push(btn);
+      feltGroup.append(btn);
+    }
+    feltRow.append(feltInfo, feltGroup);
+
+    settingList.append(ruleRow, windRow, botRow, feltRow);
 
     const roomActions = el('div', 'room-actions');
     const roomCancel = el('button', 'btn ghost', '取消');
@@ -544,6 +573,7 @@ export class Hud {
         allowBelowMinFan: this.roomBelowMin.checked,
         roundWind: this.roomWind,
         botLevel: this.roomBotLevel,
+        feltTheme: this.roomFeltTheme,
       };
       this.hideRoomSettings();
       this.callbacks.onStartRoom(settings);
@@ -808,12 +838,20 @@ export class Hud {
     }
   }
 
+  private syncRoomFeltButtons(): void {
+    for (const btn of this.roomFeltButtons) {
+      btn.classList.toggle('active', btn.dataset.feltTheme === this.roomFeltTheme);
+    }
+  }
+
   openRoomSettings(settings: RoomFormSettings): void {
     this.roomWind = settings.roundWind;
     this.roomBotLevel = settings.botLevel ?? BotLevel.Easy;
+    this.roomFeltTheme = settings.feltTheme ?? DEFAULT_FELT_THEME;
     this.roomBelowMin.checked = settings.allowBelowMinFan;
     this.syncRoomWindButtons();
     this.syncRoomBotLevelButtons();
+    this.syncRoomFeltButtons();
     this.roomModal.classList.remove('hidden');
   }
 

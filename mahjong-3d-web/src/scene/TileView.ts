@@ -93,21 +93,23 @@ export class TileAssets {
     this.atlas = atlas;
     this.shadowTexture = shadowTexture;
     this.bodyGeometry = createTileBodyGeometry();
-    this.bodyMaterial = new THREE.MeshStandardMaterial({
-      color: '#fff7e8',
-      roughness: 0.34,
-      metalness: 0.02,
-      envMapIntensity: 0.55,
+    this.bodyMaterial = new THREE.MeshPhysicalMaterial({
+      color: '#e7ead9',
+      roughness: 0.46,
+      metalness: 0,
+      envMapIntensity: 0.3,
+      clearcoat: 0.2,
+      clearcoatRoughness: 0.62,
     });
     this.faceMaterial = new THREE.MeshStandardMaterial({
       map: atlas.texture,
-      roughness: 0.4,
-      metalness: 0.0,
-      envMapIntensity: 0.32,
+      roughness: 0.5,
+      metalness: 0,
+      envMapIntensity: 0.24,
     });
     this.backGeometry = makeFaceGeometry(atlas, TileSpecialFace.Back);
     this.backGeometry.rotateY(Math.PI);
-    this.shadowGeometry = new THREE.PlaneGeometry(TILE.w * 1.38, TILE.h * 1.38);
+    this.shadowGeometry = new THREE.PlaneGeometry(TILE.w * 1.32, TILE.h * 1.32);
     this.shadowGeometry.rotateX(-Math.PI / 2);
   }
 
@@ -174,7 +176,7 @@ export class TileView {
       map: assets.shadowTexture,
       transparent: true,
       depthWrite: false,
-      opacity: 0.78,
+      opacity: 0.7,
       color: 0xffffff,
     });
     this.shadow = new THREE.Mesh(assets.shadowGeometry, this.shadowMaterial);
@@ -281,10 +283,10 @@ export class TileView {
     const p = this.root.position;
     const lift = THREE.MathUtils.clamp(p.y - 0.1, 0, 1.4);
     const scaleBase = this.root.scale.x || 1;
-    const s = scaleBase * (1 + lift * 0.22) * multiplier;
+    const s = scaleBase * (1 + lift * 0.24) * multiplier;
     this.shadow.position.set(p.x, 0.015, p.z);
     this.shadow.scale.set(s, 1, s);
-    this.shadowMaterial.opacity = 0.78 * THREE.MathUtils.clamp(1 - lift * 0.62, 0.22, 1);
+    this.shadowMaterial.opacity = 0.7 * THREE.MathUtils.clamp(1 - lift * 0.6, 0.24, 1);
   }
 
   dispose(): void {

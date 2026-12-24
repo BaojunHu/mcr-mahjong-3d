@@ -4,7 +4,12 @@ import {
   type McrStructureTile,
 } from 'miaoda-game-mcr-mahjong-analysis-core';
 import type { McrClaimOption } from 'miaoda-game-mcr-mahjong-rules';
-import { HUMAN_ID as FALLBACK_PLAYER_ID, WIND_CHARS } from '../config';
+import {
+  DEFAULT_FELT_THEME,
+  HUMAN_ID as FALLBACK_PLAYER_ID,
+  WIND_CHARS,
+  parseFeltThemeInput,
+} from '../config';
 import { AudioManager } from '../audio/AudioManager';
 import { DataPort } from '../net/DataPort';
 import { LocalGateway, makeClientAction } from '../net/LocalGateway';
@@ -24,6 +29,7 @@ import {
   ClientActionType,
   ConnectionStatus,
   ErrorCode,
+  FeltTheme,
   MeldKind,
   ProgressAction,
   RoomStatus,
@@ -60,6 +66,7 @@ interface RoomSettingsState {
   allowBelowMinFan: boolean;
   roundWind: Wind;
   botLevel: BotLevel;
+  feltTheme: FeltTheme;
 }
 
 const SETTINGS_STORAGE_KEY = 'mahjong3d.roomSettings.v1';
@@ -185,6 +192,7 @@ export class MahjongSession {
         seed: Math.floor(Math.random() * 0x7fffffff),
         roundWind: this.settings.roundWind,
         allowBelowMinFan: this.settings.allowBelowMinFan,
+        feltTheme: this.settings.feltTheme,
       });
       this.localGateway = local;
       this.gateway = local;
@@ -223,6 +231,7 @@ export class MahjongSession {
     });
     this.hud.configureRoomModal(this.mode);
     this.hud.setPlayerName(this.playerName);
+    this.scene.setFeltTheme(this.settings.feltTheme);
 
     this.scene.setCallbacks({
       onTileTap: (tileId) => this.handleTileTap(tileId),
@@ -466,18 +475,36 @@ export class MahjongSession {
   }
 
   private loadSettings(): RoomSettingsState {
+    const fromQuery = parseFeltThemeInput(new URLSearchParams(window.location.search).get('felt'));
     try {
       const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
       if (raw) {
-        const parsed = JSON.parse(raw) as { allowBelowMinFan?: unknown; roundWind?: unknown; botLevel?: unknown };
+        const parsed = JSON.parse(raw) as {
+          allowBelowMinFan?: unknown;
+          roundWind?: unknown;
+          botLevel?: unknown;
+          feltTheme?: unknown;
+        };
         const roundWind = isWind(parsed.roundWind) ? parsed.roundWind : Wind.East;
         const botLevel: BotLevel = isBotLevel(parsed.botLevel) ? parsed.botLevel : BotLevel.Easy;
-        return { allowBelowMinFan: Boolean(parsed.allowBelowMinFan), roundWind, botLevel };
+        const feltTheme =
+          fromQuery ?? parseFeltThemeInput(typeof parsed.feltTheme === 'string' ? parsed.feltTheme : null);
+        return {
+          allowBelowMinFan: Boolean(parsed.allowBelowMinFan),
+          roundWind,
+          botLevel,
+          feltTheme: feltTheme ?? DEFAULT_FELT_THEME,
+        };
       }
     } catch {
       // ignore storage errors
     }
-    return { allowBelowMinFan: false, roundWind: Wind.East, botLevel: BotLevel.Easy };
+    return {
+      allowBelowMinFan: false,
+      roundWind: Wind.East,
+      botLevel: BotLevel.Easy,
+      feltTheme: fromQuery ?? DEFAULT_FELT_THEME,
+    };
   }
 
   private saveSettings(): void {
@@ -501,6 +528,7 @@ export class MahjongSession {
       allowBelowMinFan: settings.allowBelowMinFan,
       roundWind: settings.roundWind,
       botLevel: settings.botLevel ?? BotLevel.Easy,
+      feltTheme: settings.feltTheme,
     };
     this.saveSettings();
     this.hud.hideRoomSettings();
@@ -512,6 +540,7 @@ export class MahjongSession {
             allowBelowMinFan: settings.allowBelowMinFan,
             roundWind: settings.roundWind,
             botLevel: settings.botLevel ?? BotLevel.Easy,
+            feltTheme: settings.feltTheme,
           },
         });
       });
@@ -585,10 +614,12 @@ export class MahjongSession {
     this.hud.setBotsPaused(false);
     this.hud.hideResult();
     this.audio.play(AudioCue.Deal);
+    this.scene.setFeltTheme(settings.feltTheme);
     local.newRound({
       seed,
       roundWind: settings.roundWind,
       allowBelowMinFan: settings.allowBelowMinFan,
+      feltTheme: settings.feltTheme,
     });
     this.logRoundInit();
     this.queuePump();

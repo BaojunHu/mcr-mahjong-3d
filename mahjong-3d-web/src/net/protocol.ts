@@ -12,6 +12,7 @@ import {
   ClientActionType,
   ConnectionStatus,
   ErrorCode,
+  FeltTheme,
   HandOutcome,
   RoomStatus,
   Wind,
@@ -24,6 +25,7 @@ export {
   ClientActionType,
   ConnectionStatus,
   ErrorCode,
+  FeltTheme,
   HandOutcome,
   RoomStatus,
   Wind,
@@ -59,6 +61,8 @@ export interface RoomSettingsInfo {
   roundWind: Wind;
   /** 机器人强度：简单 / 普通 / 困难 */
   botLevel?: BotLevel;
+  /** 牌桌桌布主题 */
+  feltTheme?: FeltTheme;
   /** 当前房间的起胡番数阈值（标准 8，宽松 0） */
   minFan: number;
 }
