@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { TILE } from '../config';
+import { TABLE, TILE } from '../config';
 import { FlowerFace, MeldExposure, MeldKind, TileSpecialFace, TileZone } from '../net/enums';
 import type { GameSnapshot } from '../net/protocol';
 import { sortTiles } from '../rules/faces';
@@ -348,6 +348,16 @@ export function seatHandOrigin(snapshot: GameSnapshot, playerId: string): THREE.
   const yaw = playerYaw(snapshot, playerId);
   const [x, z] = localToWorld(yaw, 0, HAND_Z - 0.2);
   return new THREE.Vector3(x, 0.36, z);
+}
+
+/** 自己手牌行中心的 3D 坐标（用于 HUD 与手牌水平齐平对齐）。 */
+export function viewerHandCenter(): THREE.Vector3 {
+  return new THREE.Vector3(0, HAND_CENTER_Y, HAND_Z);
+}
+
+/** 自己手牌这一侧的牌桌右外边缘 3D 坐标（含木框与倒角，用于把听牌控件放在桌子外边缘）。 */
+export function viewerTableRightEdge(): THREE.Vector3 {
+  return new THREE.Vector3(TABLE.half + 0.16, 0.02, HAND_Z);
 }
 
 export function wallDrawOrigin(): THREE.Vector3 {

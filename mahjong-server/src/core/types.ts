@@ -68,6 +68,8 @@ export interface PersistedGame {
   eventSeq: number;
   lastDiscard: { tileId: string; playerId: string } | null;
   initialWallCount: number;
+  /** 已宣言听牌的玩家（旧快照缺省为空） */
+  tingPlayers?: string[];
 }
 
 export interface RoomSnapshot {

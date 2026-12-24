@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { COLORS, TABLE, WIND_CHARS } from '../config';
+import { COLORS, TABLE, TILE, WIND_CHARS } from '../config';
 import { RoundPhase, TileZone, Wind } from '../net/enums';
 import type { GameSnapshot } from '../net/protocol';
 import {
@@ -7,6 +7,8 @@ import {
   playerYaw,
   seatHandOrigin,
   VIEWER_DISCARD_ZONE,
+  viewerHandCenter,
+  viewerTableRightEdge,
   wallDrawOrigin,
 } from './LayoutService';
 import type { TilePlacement } from './LayoutService';
@@ -82,6 +84,8 @@ export class GameScene {
   private readonly discardRingMat: THREE.MeshBasicMaterial;
   private markerTileId: string | null = null;
   private markerPop = 0;
+
+  private previewTileIds: string[] = [];
 
   private centerMat: THREE.MeshStandardMaterial;
   private centerKey = '';
@@ -477,6 +481,7 @@ export class GameScene {
   applySnapshot(snapshot: GameSnapshot, interaction: SceneInteraction, animate = true): void {
     this.snapshot = snapshot;
     this.interaction = interaction;
+    this.clearClaimPreview();
 
     if (this.drag) this.cancelDrag();
 
@@ -544,10 +549,49 @@ export class GameScene {
       }
     }
 
+    const viewerDeclaredTing = Boolean(snapshot.declaredTing?.includes(snapshot.viewerId));
+    for (const [id, view] of this.views) {
+      const placement = this.placements.get(id);
+      view.setDimmed(viewerDeclaredTing && placement?.zone === TileZone.Hand);
+    }
+
     this.updateCenter(snapshot);
     this.updatePlaques(snapshot);
     this.updateDiscardMarker(snapshot);
     this.updateSelectionAndHint();
+  }
+
+  /** 悬浮预览：浮起指定手牌（传空数组取消） */
+  setClaimPreview(tileIds: readonly string[]): void {
+    const next = [...new Set(tileIds)].filter((id) => this.views.has(id));
+    const same =
+      next.length === this.previewTileIds.length && next.every((id, index) => id === this.previewTileIds[index]);
+    if (same) return;
+    const nextSet = new Set(next);
+    for (const id of this.previewTileIds) {
+      if (nextSet.has(id)) continue;
+      const view = this.views.get(id);
+      const base = this.targets.get(id);
+      if (view && base) view.animateTo(base, { duration: 0.22, arc: 0.04 });
+    }
+    this.previewTileIds = next;
+    next.forEach((id) => {
+      const view = this.views.get(id);
+      const base = this.targets.get(id);
+      if (!view || !base) return;
+      const raised: TileTransform = {
+        position: base.position.clone().add(new THREE.Vector3(0, 0.28, 0)),
+        quaternion: base.quaternion.clone(),
+        scale: base.scale * 1.05,
+      };
+      view.cancelTween();
+      view.animateTo(raised, { duration: 0.22, arc: 0.06 });
+    });
+  }
+
+  clearClaimPreview(): void {
+    if (this.previewTileIds.length === 0) return;
+    this.setClaimPreview([]);
   }
 
   private updateDiscardMarker(snapshot: GameSnapshot): void {
@@ -934,6 +978,61 @@ export class GameScene {
   /** 自己手牌上方的屏幕锚点，用于悬浮操作卡 */
   getHandAnchorPosition(): { x: number; y: number } {
     const v = new THREE.Vector3(0, 0.12, 2.78).project(this.camera);
+    const size = canvasLocalSize(this.canvas);
+    return {
+      x: ((v.x + 1) / 2) * size.width,
+      y: ((1 - v.y) / 2) * size.height,
+    };
+  }
+
+  /** 自己手牌行中心的屏幕坐标（本地画布坐标），用于右侧听牌按钮与手牌齐平。 */
+  getHandRowPosition(): { x: number; y: number } {
+    const v = viewerHandCenter().project(this.camera);
+    const size = canvasLocalSize(this.canvas);
+    return {
+      x: ((v.x + 1) / 2) * size.width,
+      y: ((1 - v.y) / 2) * size.height,
+    };
+  }
+
+  /** 自己手牌行左右边界与上边缘屏幕坐标（本地画布坐标），用于操作区摆放。 */
+  getHandRowBounds(): { left: number; right: number; top: number } {
+    const size = canvasLocalSize(this.canvas);
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    const half = TILE.w / 2;
+    const topLeft = new THREE.Vector3(-half, TILE.h / 2, TILE.d / 2);
+    const topRight = new THREE.Vector3(half, TILE.h / 2, TILE.d / 2);
+    for (const placement of this.placements.values()) {
+      if (placement.zone !== TileZone.Hand) continue;
+      const left = placement.position.clone();
+      left.x -= half;
+      const right = placement.position.clone();
+      right.x += half;
+      left.project(this.camera);
+      right.project(this.camera);
+      const lx = ((left.x + 1) / 2) * size.width;
+      const rx = ((right.x + 1) / 2) * size.width;
+      minX = Math.min(minX, lx, rx);
+      maxX = Math.max(maxX, lx, rx);
+      for (const corner of [topLeft, topRight]) {
+        const world = corner.clone().applyQuaternion(placement.quaternion).add(placement.position);
+        world.project(this.camera);
+        const cy = ((1 - world.y) / 2) * size.height;
+        minY = Math.min(minY, cy);
+      }
+    }
+    if (!Number.isFinite(minX) || !Number.isFinite(maxX) || !Number.isFinite(minY)) {
+      const center = this.getHandRowPosition();
+      return { left: center.x, right: center.x, top: center.y };
+    }
+    return { left: minX, right: maxX, top: minY };
+  }
+
+  /** 自己这侧牌桌右外边缘的屏幕坐标（本地画布坐标），用于将听牌控件放在桌外边缘。 */
+  getTableRightEdgePosition(): { x: number; y: number } {
+    const v = viewerTableRightEdge().project(this.camera);
     const size = canvasLocalSize(this.canvas);
     return {
       x: ((v.x + 1) / 2) * size.width,

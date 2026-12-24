@@ -29,6 +29,7 @@ export enum ClientActionType {
   DeclareAddedKong = 'declare-added-kong',
   DeclareSelfDraw = 'declare-self-draw',
   ClaimAddedKongWin = 'claim-added-kong-win',
+  DeclareTing = 'declare-ting',
 }
 
 export enum RoundPhase {
@@ -51,6 +52,37 @@ export enum MeldKind {
   Chow = 'chow',
   Pung = 'pung',
   Kong = 'kong',
+}
+
+/** 分析库 McrDeclaredMeld 的副露类型 */
+export enum DeclaredMeldKind {
+  Sequence = 'sequence',
+  Triplet = 'triplet',
+  Kong = 'kong',
+}
+
+/** 和牌来源（对应分析库 McrWinSource） */
+export enum WinEventSource {
+  Wall = 'wall',
+  KongReplacement = 'kong-replacement',
+  FlowerReplacement = 'flower-replacement',
+  Discard = 'discard',
+  RobbedKong = 'robbed-kong',
+}
+
+/** 番种明细来源（对应分析库 McrFanOccurrenceSource） */
+export enum FanOccurrenceSource {
+  Structure = 'structure',
+  Context = 'context',
+  Kong = 'kong',
+  ConcealedSet = 'concealed-set',
+  Wait = 'wait',
+  Associated = 'associated',
+  Simple = 'simple',
+  Event = 'event',
+  Flower = 'flower',
+  NoFan = 'no-fan',
+  Special = 'special',
 }
 
 export enum ClaimWindowKind {

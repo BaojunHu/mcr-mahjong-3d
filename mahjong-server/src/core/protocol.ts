@@ -79,6 +79,8 @@ export interface PlayerViewPayload {
   lastDiscard: { tileId: string; playerId: string } | null;
   roomSettings: RoomSettingsInfoPayload;
   scoreboard: ScoreboardState;
+  /** 本局已宣言听牌的玩家（听牌后动作受限且和牌 +1 番） */
+  declaredTing: string[];
 }
 
 /** 已按观看者裁剪的规则事件（隐藏信息置 null），附带牌局级递增序号。 */
@@ -267,6 +269,7 @@ const clientActionSchema = z.union([
   simpleAction(ClientActionType.DiscardFlower),
   simpleAction(ClientActionType.PassClaim),
   simpleAction(ClientActionType.DeclareSelfDraw),
+  simpleAction(ClientActionType.DeclareTing),
   z.object({ ...actionBase, type: z.literal(ClientActionType.Discard), tileId: z.string().min(1) }),
   z.object({ ...actionBase, type: z.literal(ClientActionType.ClaimDiscard), option: claimOptionSchema }),
   z.object({
@@ -437,6 +440,8 @@ export function toMcrRoundAction(action: ClientAction): McrRoundAction {
         playerId,
         option: action.option as Extract<McrClaimOption, { kind: 'win' }>,
       };
+    case ClientActionType.DeclareTing:
+      throw new Error('declare-ting 不进入规则引擎，应由应用层处理');
   }
 }
 

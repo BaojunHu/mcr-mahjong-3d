@@ -145,6 +145,9 @@ export class TileView {
 
   private tween: TweenState | null = null;
   private faceKey = '';
+  private dimmed = false;
+  private dimBodyMat: THREE.MeshStandardMaterial | null = null;
+  private dimFaceMat: THREE.MeshStandardMaterial | null = null;
   dragging = false;
 
   constructor(id: string, assets: TileAssets, faceKey: string, faceUp: boolean, shadowParent: THREE.Object3D) {
@@ -190,6 +193,29 @@ export class TileView {
     }
     this.faceMesh.visible = faceUp;
     this.backMesh.visible = !faceUp;
+  }
+
+  /** 切换置灰状态（用于已听牌后手牌禁用表现） */
+  setDimmed(dimmed: boolean): void {
+    if (this.dimmed === dimmed) return;
+    this.dimmed = dimmed;
+    if (dimmed) {
+      if (!this.dimBodyMat) {
+        this.dimBodyMat = this.assets.bodyMaterial.clone();
+        this.dimBodyMat.color.set('#807c75');
+        this.dimBodyMat.roughness = 0.74;
+        this.dimFaceMat = this.assets.faceMaterial.clone();
+        this.dimFaceMat.color.set('#7d7d7d');
+        this.dimFaceMat.roughness = 0.7;
+      }
+      this.body.material = this.dimBodyMat;
+      this.faceMesh.material = this.dimFaceMat!;
+      this.backMesh.material = this.dimFaceMat!;
+    } else {
+      this.body.material = this.assets.bodyMaterial;
+      this.faceMesh.material = this.assets.faceMaterial;
+      this.backMesh.material = this.assets.faceMaterial;
+    }
   }
 
   snap(target: TileTransform): void {
@@ -265,6 +291,8 @@ export class TileView {
     this.root.removeFromParent();
     this.shadow.removeFromParent();
     this.shadowMaterial.dispose();
+    this.dimBodyMat?.dispose();
+    this.dimFaceMat?.dispose();
   }
 }
 

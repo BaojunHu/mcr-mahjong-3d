@@ -11,6 +11,7 @@ import type {
 } from 'miaoda-game-mcr-mahjong-rules';
 import type { Clock } from '../ports/clock.js';
 import { applyFanGate } from './fanGate.js';
+import { applyTingToView, canDeclareTing as canDeclareTingState } from './ting.js';
 import { ClientActionType, ErrorCode, RejectionCode } from './enums.js';
 import { RULES_VERSION, toMcrRoundAction } from './protocol.js';
 import type { ClientAction, PlayerViewPayload, ProjectedRuleEvent } from './protocol.js';
@@ -25,6 +26,8 @@ export interface ViewMeta {
   initialWallCount: number;
   lastDiscard: { tileId: string; playerId: string } | null;
   scoreboard: ScoreboardState;
+  /** 本局已宣言听牌的玩家 */
+  tingPlayers?: readonly string[];
 }
 
 export interface ApplyActionSuccess {
@@ -86,6 +89,12 @@ export class GameController {
     };
   }
 
+  /** 校验玩家当前能否宣言听牌。 */
+  canDeclareTing(state: McrRoundState, settings: RoomSettings, playerId: string): boolean {
+    applyFanGate(settings.allowBelowMinFan);
+    return canDeclareTingState(state, playerId);
+  }
+
   /** 供服务端机器人读取某个座位的合法动作安全视图。 */
   playerView(state: McrRoundState, viewerId: string, settings: RoomSettings): McrRoundPlayerView {
     applyFanGate(settings.allowBelowMinFan);
@@ -99,7 +108,7 @@ export class GameController {
     meta: ViewMeta,
   ): PlayerViewPayload {
     applyFanGate(settings.allowBelowMinFan);
-    const view = createMcrRoundPlayerView(state, viewerId);
+    const view = applyTingToView(createMcrRoundPlayerView(state, viewerId), meta.tingPlayers);
     // rulesetId 在两个包里都是 'mcr-single-hand-v1'，这里直接沿用视图字段。
     const rulesetId = String(view.rulesetId);
     return {
@@ -121,6 +130,7 @@ export class GameController {
         minFan: settings.allowBelowMinFan ? 0 : 8,
       },
       scoreboard: meta.scoreboard,
+      declaredTing: [...(meta.tingPlayers ?? [])],
     };
   }
 }

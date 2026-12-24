@@ -103,6 +103,8 @@ export interface PlayerViewPayload {
   roomSettings?: RoomSettingsInfo;
   /** 累计记分板与每局历史（远程模式由服务端下发） */
   scoreboard?: ScoreboardState;
+  /** 本局已宣言听牌的玩家（听牌后动作受限且和牌 +1 番） */
+  declaredTing?: string[];
 }
 
 export type GameSnapshot = PlayerViewPayload;
@@ -264,5 +266,7 @@ export function toMcrRoundAction(action: ClientAction): McrRoundAction {
         playerId,
         option: action.option as Extract<McrClaimOption, { kind: 'win' }>,
       };
+    case ClientActionType.DeclareTing:
+      throw new Error('declare-ting 不进入规则引擎，应由应用层处理');
   }
 }

@@ -8,6 +8,7 @@ import { ServiceError } from './errors.js';
 import { decideBotClaim, decideBotTurn } from './bot.js';
 import {
   BotLevel,
+  ClaimKind,
   ClientActionType,
   ErrorCode,
   HandOutcome,
@@ -18,6 +19,7 @@ import {
   WinMethod,
 } from './enums.js';
 import { GameController } from './gameController.js';
+import { effectiveWinResult } from './ting.js';
 import type {
   ActionResultPayload,
   ClientAction,
@@ -72,6 +74,8 @@ interface RuntimeGame {
   claimWindowStartSeq: number | null;
   lastDiscard: { tileId: string; playerId: string } | null;
   initialWallCount: number;
+  /** 本局已宣言听牌的玩家 */
+  tingPlayers: Set<string>;
 }
 
 interface RoomRuntime {
@@ -405,6 +409,53 @@ export class RoomManager {
     if (!game) {
       return { ...base, error: { code: ErrorCode.GameNotStarted, message: '牌局尚未开始' } };
     }
+    const actingTing = game.tingPlayers.has(action.playerId);
+    if (action.type === ClientActionType.DeclareTing) {
+      if (actingTing) {
+        return { ...base, error: { code: ErrorCode.InvalidAction, message: '已宣言听牌' } };
+      }
+      if (!this.deps.game.canDeclareTing(game.state, room.settings, action.playerId)) {
+        return { ...base, error: { code: ErrorCode.InvalidAction, message: '当前不能宣言听牌' } };
+      }
+      game.tingPlayers.add(action.playerId);
+      const actionResult: ActionResultPayload = {
+        roomId: room.id,
+        clientActionId: action.clientActionId,
+        ok: true,
+        eventSeq: game.eventSeq,
+      };
+      room.processedActions.set(action.clientActionId, actionResult);
+      if (room.processedActions.size > MAX_PROCESSED_ACTIONS) {
+        const oldest = room.processedActions.keys().next().value;
+        if (oldest !== undefined) room.processedActions.delete(oldest);
+      }
+      onAccepted?.(actionResult);
+      for (const p of room.players.values()) {
+        if (p.connected) this.sendPlayerView(room, p);
+      }
+      this.enqueuePersist(room);
+      return actionResult;
+    }
+    if (actingTing) {
+      if (
+        action.type === ClientActionType.DeclareConcealedKong ||
+        action.type === ClientActionType.DeclareAddedKong
+      ) {
+        return { ...base, error: { code: ErrorCode.InvalidAction, message: '已听牌，不能吃碰杠' } };
+      }
+      if (
+        action.type === ClientActionType.ClaimDiscard &&
+        action.option?.kind !== ClaimKind.Win
+      ) {
+        return { ...base, error: { code: ErrorCode.InvalidAction, message: '已听牌，只能和牌' } };
+      }
+      if (
+        action.type === ClientActionType.Discard &&
+        action.tileId !== game.state.lastDrawnTileId
+      ) {
+        return { ...base, error: { code: ErrorCode.InvalidAction, message: '已听牌，只能打出刚摸的牌' } };
+      }
+    }
     const result = this.deps.game.applyAction(game.state, room.settings, action);
     if (!result.ok) {
       return { ...base, error: { code: result.code, message: result.message } };
@@ -470,7 +521,9 @@ export class RoomManager {
     const game = room.game;
     if (!game) return;
     const deltas = emptyScores();
-    const win = game.state.winResult;
+    const win = game.state.winResult
+      ? effectiveWinResult(game.state.winResult, game.state.playerOrder, [...game.tingPlayers])
+      : null;
     if (win) {
       for (const id of SEAT_IDS) {
         const delta = win.settlement.deltas[id];
@@ -531,6 +584,7 @@ export class RoomManager {
       claimWindowStartSeq: null,
       lastDiscard: null,
       initialWallCount: state.wall.length,
+      tingPlayers: new Set(),
     };
     this.enqueuePersist(room);
     this.deps.notifier.roomListChanged();
@@ -713,6 +767,7 @@ export class RoomManager {
       initialWallCount: game.initialWallCount,
       lastDiscard: game.lastDiscard,
       scoreboard: this.toScoreboard(room),
+      tingPlayers: [...game.tingPlayers],
     });
     this.deps.notifier.send(room.id, player.id, {
       type: ServerMessageType.PlayerView,
@@ -813,6 +868,7 @@ export class RoomManager {
           eventSeq: room.game.eventSeq,
           lastDiscard: room.game.lastDiscard,
           initialWallCount: room.game.initialWallCount,
+          tingPlayers: [...room.game.tingPlayers],
         }
       : null;
     return {
@@ -864,6 +920,7 @@ export class RoomManager {
         claimWindowStartSeq: restored.state.phase === RoundPhase.Claim ? game.eventSeq : null,
         lastDiscard: game.lastDiscard,
         initialWallCount: game.initialWallCount,
+        tingPlayers: new Set(game.tingPlayers ?? []),
       };
     }
 

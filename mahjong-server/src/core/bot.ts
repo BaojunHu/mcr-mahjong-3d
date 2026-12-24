@@ -6,6 +6,7 @@ import {
   ClaimKind,
   ClaimWindowKind,
   ClientActionType,
+  DeclaredMeldKind,
   MeldKind,
   ProgressAction,
   RoundPhase,
@@ -74,17 +75,17 @@ function analysisMelds(view: McrRoundPlayerView): McrDeclaredMeld[] | null {
         .map((t) => t.face as McrStructureTile);
       if (sorted.length !== 3) return null;
       out.push({
-        kind: 'sequence',
+        kind: DeclaredMeldKind.Sequence,
         tiles: [sorted[0], sorted[1], sorted[2]] as [McrSuitedTile, McrSuitedTile, McrSuitedTile],
       });
     } else if (meld.kind === MeldKind.Pung) {
       const face = meld.tiles[0]?.face as McrStructureTile | undefined;
       if (!face) return null;
-      out.push({ kind: 'triplet', tile: face });
+      out.push({ kind: DeclaredMeldKind.Triplet, tile: face });
     } else if (meld.kind === MeldKind.Kong) {
       const face = meld.tiles[0]?.face as McrStructureTile | undefined;
       if (!face) return null;
-      out.push({ kind: 'kong', tile: face, exposure: meld.exposure });
+      out.push({ kind: DeclaredMeldKind.Kong, tile: face, exposure: meld.exposure });
     }
   }
   return out;
