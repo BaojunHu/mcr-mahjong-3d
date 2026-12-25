@@ -93,6 +93,22 @@ export interface PortEntry {
   json: string;
 }
 
+export interface WindSwapEntry {
+  wind: string;
+  name: string;
+  isDealer: boolean;
+  /** 换风确认弹窗中该玩家是否已确认（机器人视为自动确认） */
+  confirmed?: boolean;
+}
+
+export interface WindSwapConfirmOptions {
+  entries: WindSwapEntry[];
+  confirmedCount: number;
+  requiredCount: number;
+  selfConfirmed: boolean;
+  onConfirm: () => void;
+}
+
 export type RoomWind = Wind;
 
 export interface RoomFormSettings {
@@ -105,7 +121,8 @@ export interface RoomFormSettings {
 }
 
 export interface HudCallbacks {
-  onNewRound: () => void;
+  onConfirmResult: () => void;
+  onStartNextRound: () => void;
   onCreateRoom: () => void;
   onStartRoom: (settings: RoomFormSettings) => void;
   onCancelRoomSettings: () => void;
@@ -292,12 +309,15 @@ export class Hud {
   private roomBotLevel: BotLevel = BotLevel.Easy;
   private roomFeltTheme: FeltTheme = DEFAULT_FELT_THEME;
   private hasRoomCode = false;
-  private remoteMode = false;
   private toastTimer: number | null = null;
   private portOpen = window.innerWidth >= 1500;
   private readonly playerRows = new Map<string, HTMLElement>();
+  private playerRowsOrder = '';
   private resultVisible = false;
   private resultCountFrame = 0;
+  private readonly windSwapOverlay: HTMLElement;
+  private readonly tableNextBar: HTMLElement;
+  private readonly tableNextBtn: HTMLButtonElement;
 
   constructor(root: HTMLElement, callbacks: HudCallbacks) {
     this.root = root;
@@ -539,11 +559,10 @@ export class Hud {
     this.drawEmpty = el('div', 'a-empty');
     this.drawEmpty.append('牌墙摸完，本局无人和牌', el('br'), '本局不计算番种与分数');
 
-    this.modalAgain = el('button', 'rc-btn a-primary', '再来一局');
+    this.modalAgain = el('button', 'rc-btn a-primary', '确认');
     this.modalAgain.type = 'button';
     this.modalAgain.addEventListener('click', () => {
-      this.hideResult();
-      this.callbacks.onNewRound();
+      this.callbacks.onConfirmResult();
     });
     this.modalLeave = el('button', 'rc-btn a-ghost', '离开房间');
     this.modalLeave.type = 'button';
@@ -560,6 +579,18 @@ export class Hud {
 
     this.toast = el('div', 'toast', '');
     this.root.append(this.toast);
+
+    // 换风调座动画层
+    this.windSwapOverlay = el('div', 'wind-swap-overlay hidden');
+    this.root.append(this.windSwapOverlay);
+
+    // 本地模式结算关闭后的底部「开始」按钮
+    this.tableNextBar = el('div', 'table-next-bar hidden');
+    this.tableNextBtn = el('button', 'btn primary table-next-btn', '开始');
+    this.tableNextBtn.type = 'button';
+    this.tableNextBtn.addEventListener('click', () => this.callbacks.onStartNextRound());
+    this.tableNextBar.append(this.tableNextBtn);
+    this.root.append(this.tableNextBar);
 
     // 创建房间 / 对局设置弹窗
     this.roomModal = el('div', 'modal-backdrop hidden room-modal');
@@ -1016,8 +1047,8 @@ export class Hud {
   }
 
   configureRoomModal(mode: AppMode): void {
-    this.remoteMode = mode === AppMode.Remote;
-    this.modalLeave.classList.toggle('hidden', !this.remoteMode);
+    this.modalLeave.classList.remove('hidden');
+    this.modalAgain.textContent = '确认';
     if (mode === AppMode.Remote) {
       this.roomTitle.textContent = '创建联机房间';
       this.roomSub.textContent = '配置对局设置并创建房间，其他设备可在房间列表中选择加入';
@@ -1188,9 +1219,11 @@ export class Hud {
       const statusText =
         room.status === RoomStatus.Playing
           ? '对局中'
-          : room.status === RoomStatus.Finished
-            ? '已结束'
-            : '等待中';
+          : room.status === RoomStatus.WindSwap
+            ? '换风确认'
+            : room.status === RoomStatus.Finished
+              ? '已结束'
+              : '等待中';
       head.append(el('span', `lobby-room-badge ${room.status}`, statusText));
 
       const codeRow = el('div', 'lobby-room-code-row');
@@ -1213,9 +1246,11 @@ export class Hud {
       joinBtn.textContent =
         room.status === RoomStatus.Playing
           ? '对局中'
-          : room.playerCount >= room.maxPlayers
-            ? '已满员'
-            : '加入牌桌';
+          : room.status === RoomStatus.WindSwap
+            ? '换风确认中'
+            : room.playerCount >= room.maxPlayers
+              ? '已满员'
+              : '加入牌桌';
       joinBtn.addEventListener('click', () => this.callbacks.onJoinRoom(room.id));
 
       card.append(head, codeRow, occupancy, joinBtn);
@@ -1260,15 +1295,23 @@ export class Hud {
     this.lobbyListView.classList.add('hidden');
     this.lobbyRoomView.classList.remove('hidden');
     this.lobbyRoomCode.textContent = state.roomId;
-    this.lobbyRoomName.textContent = state.name;
+    const windOrder = state.windOrder ?? ['p0', 'p1', 'p2', 'p3'];
+    const roundWindChar = WIND_CHARS[state.roundWind ?? state.settings.roundWind] ?? '东';
+    this.lobbyRoomName.textContent = state.matchEnded
+      ? `${state.name} · 整盘结束`
+      : `${state.name} · ${roundWindChar}风圈`;
 
-    const positionLabels = ['东位', '南位', '西位', '北位'];
+    const positionLabels = ['东风位', '南风位', '西风位', '北风位'];
     for (let seat = 0; seat < 4; seat += 1) {
       const seatEl = this.lobbySeats[seat];
-      const player = state.players.find((item) => item.seat === seat);
-      seatEl.className = `lobby-seat seat-${seat}${player ? ' filled' : ''}${player && !player.connected ? ' offline' : ''}`;
+      const occupantId = windOrder[seat];
+      const player = state.players.find((item) => item.id === occupantId);
+      const isDealer = Boolean(player && state.dealerId === player.id);
+      seatEl.className = `lobby-seat seat-${seat}${player ? ' filled' : ''}${player && !player.connected ? ' offline' : ''}${isDealer ? ' dealer' : ''}`;
       seatEl.innerHTML = '';
-      seatEl.append(el('span', 'lobby-seat-position', positionLabels[seat]));
+      const posEl = el('span', 'lobby-seat-position', positionLabels[seat]);
+      if (isDealer) posEl.append(el('span', 'lobby-dealer-tag', '庄'));
+      seatEl.append(posEl);
       if (player) {
         const playerWrap = el('div', 'lobby-seat-player');
         const name = `${player.name}${player.id === state.hostPlayerId ? ' · 房主' : ''}`;
@@ -1284,36 +1327,60 @@ export class Hud {
 
     const self = selfId ? state.players.find((player) => player.id === selfId) : undefined;
     const isHost = Boolean(self && self.id === state.hostPlayerId);
+    const humanCount = state.players.length;
     const botLabel = BOT_LEVEL_LABELS[state.settings.botLevel ?? BotLevel.Easy];
-    const canStart = isHost && state.status !== RoomStatus.Playing;
+    const windText = `${roundWindChar}风圈`;
+    // 只有 1 个真人时：下方只显示「开始」（由该真人主动开始）；多个真人时：下方只显示「准备」，全员准备自动开局
+    const singleHuman = humanCount <= 1;
+    const canStart =
+      singleHuman && isHost && state.status !== RoomStatus.Playing && state.status !== RoomStatus.WindSwap;
     this.lobbyStartBtn.classList.toggle('hidden', !canStart);
     if (canStart) {
       this.lobbyStartBtn.textContent =
-        state.status === RoomStatus.Finished ? '开始下一局（补机器人）' : '开始对局（补机器人）';
+        state.status === RoomStatus.Finished
+          ? state.matchEnded
+            ? '开始新一盘（换风调座）'
+            : '开始下一局（补机器人）'
+          : '开始对局（补机器人）';
       this.lobbyStartBtn.disabled = false;
     }
+    const showReady =
+      !singleHuman &&
+      state.status !== RoomStatus.Playing &&
+      state.status !== RoomStatus.WindSwap &&
+      Boolean(self);
+    this.lobbyReadyBtn.classList.toggle('hidden', !showReady);
     if (state.status === RoomStatus.Playing) {
-      this.lobbyReadyBtn.disabled = true;
-      this.lobbyReadyBtn.textContent = '对局中';
       this.lobbyRoomHint.textContent = '对局进行中，点击右上角「返回牌桌」查看牌局。';
+    } else if (state.status === RoomStatus.WindSwap) {
+      this.lobbyRoomHint.textContent = '换风调座，等待所有真人玩家在弹窗中确认…';
+    } else if (singleHuman) {
+      if (state.status === RoomStatus.Finished) {
+        this.lobbyRoomHint.textContent = state.matchEnded
+          ? `整盘结束 · ${windText}；点击「开始新一盘」开启新一盘（将随机换风调座）`
+          : `${windText} · 本局结束，点击「开始下一局」继续`;
+      } else {
+        this.lobbyRoomHint.textContent = `已入座 1/4；${windText} · 点击「开始对局」由机器人（${botLabel}）补齐`;
+      }
     } else if (!self) {
-      this.lobbyReadyBtn.disabled = true;
-      this.lobbyReadyBtn.textContent = '准备';
       this.lobbyRoomHint.textContent = '正在确认你的座位…';
     } else if (self.ready) {
       this.lobbyReadyBtn.disabled = true;
       this.lobbyReadyBtn.textContent = '已准备';
       this.lobbyRoomHint.textContent =
         state.status === RoomStatus.Finished
-          ? `等待开始下一局…（人数不足时由机器人 · ${botLabel} 补齐）`
-          : `等待其他玩家准备…（人数不足时由房主开始对局，机器人 · ${botLabel} 补齐）`;
+          ? '等待其他真人玩家准备…（机器人自动准备，全员真人准备后自动开启）'
+          : '等待其他真人玩家准备…（机器人自动准备，全员真人准备后自动开局）';
     } else {
       this.lobbyReadyBtn.disabled = false;
       this.lobbyReadyBtn.textContent = '准备';
-      this.lobbyRoomHint.textContent =
-        state.status === RoomStatus.Finished
-          ? `本局已结束，已入座 ${state.players.length}/4；房主可开始下一局，空位由机器人 · ${botLabel} 补齐`
-          : `已入座 ${state.players.length}/4；4 人全部准备自动开局，人数不足时房主可点「开始对局」由机器人（${botLabel}）补齐`;
+      if (state.status === RoomStatus.Finished) {
+        this.lobbyRoomHint.textContent = state.matchEnded
+          ? `整盘结束 · ${windText}；全部真人准备后自动开启新一盘（将随机换风调座）`
+          : `${windText} · 本局结束，全部真人准备后自动进入下一局`;
+      } else {
+        this.lobbyRoomHint.textContent = `已入座 ${humanCount}/4；${windText} · 全员真人准备后自动开局，空位由机器人（${botLabel}）自动补齐`;
+      }
     }
   }
 
@@ -1403,7 +1470,7 @@ export class Hud {
     this.lastSnapshot = snap;
     if (!this.scoreModal.classList.contains('hidden')) this.renderScoreboard(snap);
     const view = snap.view;
-    this.pillRound.textContent = `圈风 ${WIND_CHARS[view.roundWind] ?? '东'}`;
+    this.pillRound.textContent = `${WIND_CHARS[view.roundWind] ?? '东'}风圈`;
     this.pillWall.textContent = `牌墙 ${view.wallCount}`;
     const requireEight = Boolean(snap.roomSettings?.requireEightFan);
     this.pillRule.textContent = requireEight ? '8 番起胡' : '不足8番可胡';
@@ -1490,17 +1557,23 @@ export class Hud {
   private renderPlayers(snap: GameSnapshot): void {
     const view = snap.view;
     const order = view.playerOrder;
-    const dealerIdx = Math.max(0, order.indexOf(view.dealerId));
     const viewerIdx = Math.max(0, order.indexOf(view.viewerId));
     const winds = [Wind.East, Wind.South, Wind.West, Wind.North];
-    if (this.playerRows.size === 0) {
+    const orderKey = order.join(',');
+    if (this.playerRowsOrder !== orderKey) {
+      this.playerRowsOrder = orderKey;
+      this.playerRows.clear();
+      this.playerList.innerHTML = '';
       order.forEach((pid) => {
         const row = el('div', 'player-row');
         const badge = el('span', 'wind-badge', '东');
         const info = el('div', 'player-info');
+        const nameWrap = el('div', 'player-name-row');
         const name = el('span', 'player-name');
+        const dealerTag = el('span', 'dealer-badge hidden', '庄');
+        nameWrap.append(name, dealerTag);
         const meta = el('span', 'player-meta');
-        info.append(name, meta);
+        info.append(nameWrap, meta);
         const score = el('span', 'player-score');
         row.append(badge, info, score);
         this.playerList.append(row);
@@ -1513,7 +1586,9 @@ export class Hud {
       const badge = row.querySelector('.wind-badge') as HTMLElement;
       const name = row.querySelector('.player-name') as HTMLElement;
       const meta = row.querySelector('.player-meta') as HTMLElement;
-      badge.textContent = WIND_CHARS[winds[(i - dealerIdx + 4) % 4]] ?? '东';
+      const dealerTag = row.querySelector('.dealer-badge') as HTMLElement;
+      badge.textContent = WIND_CHARS[winds[i]] ?? '东';
+      dealerTag.classList.toggle('hidden', pid !== view.dealerId);
       const rel = (i - viewerIdx + 4) % 4;
       const role = pid === view.viewerId ? '你' : ROLE_BY_INDEX[rel] ?? `玩家${rel + 1}`;
       const playerName = snap.scoreboard?.names[pid]?.trim();
@@ -1916,6 +1991,12 @@ export class Hud {
       this.drawEmpty.classList.remove('hidden');
     }
 
+    if (snap.matchEnded) this.modalTags.append(el('span', 'a-tag is-hot', '整盘结束'));
+    if (snap.testWinKind) {
+      this.modalTags.append(
+        el('span', 'a-tag is-hot', snap.testWinKind === 'heavenly' ? '测试 · 天胡' : '测试 · 地胡'),
+      );
+    }
     this.modal.classList.remove('hidden');
     this.callbacks.onUiSound(SystemSound.UiButton);
     this.runResultCounts();
@@ -1962,5 +2043,71 @@ export class Hud {
       this.resultCountFrame = 0;
     }
     this.modal.classList.add('hidden');
+  }
+
+  /** 换风调座二次确认弹窗：展示新风向，等待所有真人玩家确认后才进入牌局 */
+  showWindSwapConfirm(options: WindSwapConfirmOptions): void {
+    if (options.entries.length === 0) return;
+    const alreadyOpen = !this.windSwapOverlay.classList.contains('hidden');
+    this.windSwapOverlay.innerHTML = '';
+    const card = el('div', `wind-swap-card${alreadyOpen ? ' wind-swap-card-static' : ''}`);
+    card.append(el('div', 'wind-swap-kicker', '换风调座'), el('h3', 'wind-swap-title', '风向已重新分配'));
+    const row = el('div', 'wind-swap-row');
+    options.entries.forEach((entry, index) => {
+      const item = el('div', 'wind-swap-item');
+      item.style.setProperty('--i', String(index));
+      item.append(el('span', 'wind-swap-char', entry.wind), el('span', 'wind-swap-name', entry.name));
+      if (entry.isDealer) item.append(el('span', 'wind-swap-dealer', '庄'));
+      if (entry.confirmed !== undefined) {
+        item.append(
+          el(
+            'span',
+            `wind-swap-status${entry.confirmed ? ' is-confirmed' : ''}`,
+            entry.confirmed ? '已确认' : '待确认',
+          ),
+        );
+      }
+      row.append(item);
+    });
+    card.append(row);
+    const actions = el('div', 'wind-swap-actions');
+    const confirmBtn = el('button', 'btn primary wind-swap-confirm-btn');
+    confirmBtn.type = 'button';
+    if (options.selfConfirmed) {
+      confirmBtn.textContent = `等待其他真人确认（${options.confirmedCount}/${options.requiredCount}）`;
+      confirmBtn.disabled = true;
+    } else {
+      confirmBtn.textContent = '确认';
+      confirmBtn.disabled = false;
+      confirmBtn.addEventListener('click', () => {
+        confirmBtn.disabled = true;
+        options.onConfirm();
+      });
+    }
+    actions.append(confirmBtn);
+    card.append(
+      actions,
+      el('p', 'wind-swap-note', `已确认 ${options.confirmedCount}/${options.requiredCount}，全部真人确认后进入牌局`),
+    );
+    this.windSwapOverlay.append(card);
+    this.windSwapOverlay.classList.remove('hidden');
+    if (!alreadyOpen) this.callbacks.onUiSound(SystemSound.UiButton);
+  }
+
+  hideWindSwapConfirm(): void {
+    if (this.windSwapOverlay.classList.contains('hidden')) return;
+    this.windSwapOverlay.classList.add('hidden');
+    this.windSwapOverlay.innerHTML = '';
+  }
+
+  /** 本地模式：结算弹窗关闭后，在下方显示「开始」按钮 */
+  showTableNextAction(label: string): void {
+    this.tableNextBtn.textContent = label;
+    this.tableNextBtn.disabled = false;
+    this.tableNextBar.classList.remove('hidden');
+  }
+
+  hideTableNextAction(): void {
+    this.tableNextBar.classList.add('hidden');
   }
 }

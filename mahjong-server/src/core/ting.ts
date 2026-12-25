@@ -180,10 +180,10 @@ function hasQualifiedTingWait(view: McrRoundPlayerView): boolean {
   const info = evaluateTing(view);
   if (!info) return false;
   const order = view.playerOrder;
-  const dealerIdx = Math.max(0, order.indexOf(view.dealerId));
   const viewerIdx = Math.max(0, order.indexOf(view.viewerId));
   const winds = [Wind.East, Wind.South, Wind.West, Wind.North] as const;
-  const seatWind = winds[(viewerIdx - dealerIdx + 4) % 4];
+  // 门风固定按牌桌风位顺序（playerOrder 第 0~3 位 = 东、南、西、北），不随庄家变化
+  const seatWind = winds[viewerIdx] ?? Wind.East;
   for (const wait of info.waits) {
     for (const source of [WinEventSource.Discard, WinEventSource.Wall] as const) {
       const result = analyzeMcrHand({

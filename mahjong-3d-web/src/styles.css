@@ -5355,3 +5355,257 @@ html.compact-ui .lobby-ready-btn.btn.primary {
     padding: 6px 12px;
   }
 }
+
+/* ---------- 庄家标识与固定风位 ---------- */
+.player-name-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.dealer-badge {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 900;
+  color: #fff6e4;
+  background: linear-gradient(160deg, #c94b34, #9e2f22);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 2px 5px rgba(158, 47, 34, 0.28);
+}
+
+.dealer-badge.hidden {
+  display: none;
+}
+
+.lobby-dealer-tag {
+  display: inline-grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  margin-left: 5px;
+  border-radius: 50%;
+  font-size: 10px;
+  font-weight: 900;
+  color: #fff6de;
+  background: #b8362a;
+  border: 1px solid #f5d78e;
+  vertical-align: middle;
+}
+
+.lobby-seat.dealer {
+  box-shadow: 0 12px 26px rgba(4, 18, 15, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.92), 0 0 0 2px rgba(184, 54, 42, 0.55);
+}
+
+/* ---------- 换风调座动画 ---------- */
+.wind-swap-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  place-items: center;
+  background: rgba(7, 22, 19, 0.58);
+  backdrop-filter: blur(4px);
+  animation: windSwapFade 0.25s ease both;
+}
+
+.wind-swap-overlay.hidden {
+  display: none;
+}
+
+.wind-swap-card {
+  position: relative;
+  padding: 26px 34px 20px;
+  border-radius: 22px;
+  background: linear-gradient(165deg, #173d35, #0d2822);
+  border: 1px solid rgba(245, 215, 142, 0.44);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+  color: #fff6e4;
+  text-align: center;
+  animation: windSwapPop 0.4s cubic-bezier(0.2, 0.9, 0.25, 1.2) both;
+}
+
+.wind-swap-kicker {
+  font-size: 11px;
+  letter-spacing: 0.32em;
+  color: #e6c57a;
+  font-weight: 800;
+}
+
+.wind-swap-title {
+  margin: 6px 0 18px;
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+}
+
+.wind-swap-row {
+  display: flex;
+  gap: 14px;
+  justify-content: center;
+}
+
+.wind-swap-item {
+  position: relative;
+  width: 86px;
+  padding: 14px 8px 12px;
+  border-radius: 16px;
+  background: rgba(255, 246, 228, 0.08);
+  border: 1px solid rgba(230, 197, 122, 0.35);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  animation: windSwapItem 0.5s cubic-bezier(0.2, 0.85, 0.3, 1.25) both;
+  animation-delay: calc(var(--i) * 90ms + 160ms);
+}
+
+.wind-swap-char {
+  width: 46px;
+  height: 46px;
+  border-radius: 13px;
+  display: grid;
+  place-items: center;
+  font-family: var(--font-display);
+  font-size: 26px;
+  font-weight: 900;
+  color: #fff6e4;
+  background: linear-gradient(160deg, #3f8a79, #22584d);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+
+.wind-swap-name {
+  font-size: 12px;
+  font-weight: 700;
+  color: #f3e6c9;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wind-swap-dealer {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  width: 23px;
+  height: 23px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 900;
+  color: #fff6de;
+  background: #b8362a;
+  border: 2px solid #f5d78e;
+}
+
+.wind-swap-status {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: rgba(255, 246, 228, 0.48);
+}
+
+.wind-swap-status.is-confirmed {
+  color: #9fe0bd;
+}
+
+.wind-swap-actions {
+  display: flex;
+  justify-content: center;
+  margin-top: 20px;
+}
+
+.wind-swap-confirm-btn {
+  min-width: 132px;
+  justify-content: center;
+  text-align: center;
+}
+
+.wind-swap-card-static,
+.wind-swap-card-static .wind-swap-item {
+  animation: none;
+}
+
+.wind-swap-note {
+  margin: 16px 0 0;
+  font-size: 11px;
+  color: rgba(255, 246, 228, 0.55);
+}
+
+@keyframes windSwapFade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes windSwapPop {
+  from {
+    opacity: 0;
+    transform: scale(0.9) translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes windSwapItem {
+  from {
+    opacity: 0;
+    transform: rotateY(90deg) scale(0.85);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* ---------- 本地结算关闭后的底部「开始」按钮 ---------- */
+.table-next-bar {
+  position: fixed;
+  left: 50%;
+  bottom: calc(120px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 60;
+  display: flex;
+  justify-content: center;
+  pointer-events: auto;
+  animation: tableNextIn 0.22s ease both;
+}
+
+.table-next-bar.hidden {
+  display: none;
+}
+
+.table-next-btn {
+  min-width: 120px;
+  padding: 10px 30px;
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  justify-content: center;
+  text-align: center;
+  box-shadow: 0 10px 24px rgba(4, 18, 15, 0.32);
+}
+
+@keyframes tableNextIn {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 8px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}

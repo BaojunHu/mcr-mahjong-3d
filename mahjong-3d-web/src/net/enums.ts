@@ -14,6 +14,8 @@ export enum RoomStatus {
   Playing = 'playing',
   /** 本局已结束，等待下一局 */
   Finished = 'finished',
+  /** 整盘结束后换风调座，等待所有真人玩家二次确认 */
+  WindSwap = 'wind_swap',
 }
 
 export enum Wind {
@@ -235,6 +237,8 @@ export enum ClientMessageType {
   Ready = 'ready',
   /** 房主开始对局 */
   StartGame = 'start_game',
+  /** 确认换风调座（二次确认后进入新牌局） */
+  ConfirmWindSwap = 'confirm_wind_swap',
   /** 提交牌局动作 */
   Action = 'action',
   /** 请求房间列表 */

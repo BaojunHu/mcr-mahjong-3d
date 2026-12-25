@@ -214,6 +214,14 @@ export class MahjongService implements ConnectionHandler {
         this.roomManager.startGameByHost(session.roomId, session.playerId);
         return;
       }
+      case ClientMessageType.ConfirmWindSwap: {
+        const session = this.requireSession(record);
+        if (session.roomId !== message.payload.roomId) {
+          throw new ServiceError(ErrorCode.NotInRoom, '你不在该房间中');
+        }
+        this.roomManager.confirmWindSwap(session.roomId, session.playerId);
+        return;
+      }
       case ClientMessageType.Action: {
         const session = this.requireSession(record);
         if (session.roomId !== message.payload.roomId) {

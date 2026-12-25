@@ -167,6 +167,7 @@ function buildDiscardClaim(
 }
 
 export enum MockScenarioId {
+  QuickWind = 'quick-wind',
   ChiSingle = 'chi-single',
   Chi = 'chi',
   Pung = 'pung',
@@ -195,6 +196,11 @@ export interface MockScenarioInfo {
 }
 
 export const MOCK_SCENARIOS: readonly MockScenarioInfo[] = [
+  {
+    id: MockScenarioId.QuickWind,
+    label: '快速换风 / 换圈',
+    description: '每局随机天胡/地胡立即结算；结算点「确认」关闭弹窗，再点下方「开始」快速推进换庄、换圈，满四圈后随机换风调座（需本地模式）',
+  },
   {
     id: MockScenarioId.ChiSingle,
     label: '吃 · 只有一种吃法',
@@ -237,6 +243,7 @@ export function findMockScenario(id: string): MockScenarioInfo | undefined {
 export function buildMockScenario(id: MockScenarioId): McrRoundState {
   const b = new MockStateBuilder();
   switch (id) {
+    case MockScenarioId.QuickWind:
     case MockScenarioId.ChiSingle:
       return buildDiscardClaim(
         b,

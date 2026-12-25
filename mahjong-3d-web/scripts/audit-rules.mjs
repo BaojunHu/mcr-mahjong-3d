@@ -52,9 +52,9 @@ function getDeclaredMelds(view, pid) {
 
 function seatWindOf(view, pid) {
   const order = view.playerOrder;
-  const dealerIdx = Math.max(0, order.indexOf(view.dealerId));
   const idx = Math.max(0, order.indexOf(pid));
-  return ['E', 'S', 'W', 'N'][(idx - dealerIdx + 4) % 4];
+  // 门风固定按牌桌风位顺序（playerOrder 第 0~3 位 = 东、南、西、北），不随庄家变化
+  return ['E', 'S', 'W', 'N'][idx];
 }
 
 function mulberry32(seed) {

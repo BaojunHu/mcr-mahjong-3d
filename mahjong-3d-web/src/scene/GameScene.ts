@@ -659,18 +659,18 @@ export class GameScene {
     const order = view.playerOrder;
     const viewerIdx = Math.max(0, order.indexOf(view.viewerId));
     const dealerIdx = Math.max(0, order.indexOf(view.dealerId));
-    const viewerWind = SEAT_WINDS[(viewerIdx - dealerIdx + 4) % 4];
+    // 门风固定按牌桌风位顺序（东、南、西、北），不随庄家变化
+    const viewerWind = SEAT_WINDS[viewerIdx] ?? Wind.East;
+    const dealerWind = SEAT_WINDS[dealerIdx] ?? Wind.East;
     const activeIdx = order.indexOf(view.activePlayerId);
     const activeWind =
-      view.phase !== RoundPhase.Finished && activeIdx >= 0
-        ? SEAT_WINDS[(activeIdx - dealerIdx + 4) % 4]
-        : null;
-    const key = `${viewerWind}:${activeWind ?? ''}`;
+      view.phase !== RoundPhase.Finished && activeIdx >= 0 ? SEAT_WINDS[activeIdx] ?? null : null;
+    const key = `${viewerWind}:${activeWind ?? ''}:${dealerWind}`;
     if (key === this.centerKey) return;
     this.centerKey = key;
     const old = this.centerMat.map;
     if (old) old.dispose();
-    const tex = createCenterPlateTexture(viewerWind, activeWind);
+    const tex = createCenterPlateTexture(viewerWind, activeWind, dealerWind);
     this.centerMat.map = tex;
     this.centerMat.needsUpdate = true;
   }

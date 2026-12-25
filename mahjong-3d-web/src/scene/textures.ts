@@ -1445,8 +1445,12 @@ function centerSideOfWind(wind: Wind, viewerWind: Wind): CenterSide {
   return CENTER_SIDE_ORDER[rel];
 }
 
-/** 中央方形风向盘：对角线分成四份，标注东南西北，高亮当前出牌方向 */
-export function createCenterPlateTexture(viewerWind: Wind, activeWind: Wind | null = null): THREE.CanvasTexture {
+/** 中央方形风向盘：对角线分成四份，标注东南西北，高亮当前出牌方向并标识庄家 */
+export function createCenterPlateTexture(
+  viewerWind: Wind,
+  activeWind: Wind | null = null,
+  dealerWind: Wind | null = null,
+): THREE.CanvasTexture {
   const size = 512;
   const canvas = makeCanvas(size, size);
   const ctx = canvas.getContext('2d')!;
@@ -1593,6 +1597,33 @@ export function createCenterPlateTexture(viewerWind: Wind, activeWind: Wind | nu
     ctx.fillText(label, lx + 1.5, ly + 2.5);
     ctx.fillStyle = isActive ? '#7b2818' : '#2e4a43';
     ctx.fillText(label, lx, ly);
+    ctx.restore();
+  }
+
+  // 庄家标识：在庄家对应风字旁盖一枚「庄」印
+  if (dealerWind) {
+    const dealerSide = centerSideOfWind(dealerWind, viewerWind);
+    const [lx, ly] = labelPos[dealerSide];
+    const badgeOffset: Record<CenterSide, [number, number]> = {
+      top: [68, -16],
+      right: [0, 52],
+      bottom: [68, 16],
+      left: [0, -52],
+    };
+    const [bx, by] = [lx + badgeOffset[dealerSide][0], ly + badgeOffset[dealerSide][1]];
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(bx, by, 25, 0, Math.PI * 2);
+    ctx.fillStyle = '#b8362a';
+    ctx.fill();
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = '#f5d78e';
+    ctx.stroke();
+    ctx.fillStyle = '#fff6de';
+    ctx.font = `900 30px ${SERIF_FONT}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('庄', bx, by + 1);
     ctx.restore();
   }
 

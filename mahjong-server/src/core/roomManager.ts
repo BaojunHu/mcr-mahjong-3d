@@ -19,6 +19,7 @@ import {
   RuleEventType,
   ServerMessageType,
   WinMethod,
+  Wind,
 } from './enums.js';
 import { GameController } from './gameController.js';
 import { effectiveWinResult } from './ting.js';
@@ -78,6 +79,10 @@ interface RuntimeGame {
   initialWallCount: number;
   /** 本局已宣言听牌的玩家 */
   tingPlayers: Set<string>;
+  /** 本局开局时是否执行了换风调座 */
+  windSwap: boolean;
+  /** 测试模式强制指定的和牌者（无则为 null） */
+  testWinnerId: string | null;
 }
 
 interface RoomRuntime {
@@ -95,6 +100,19 @@ interface RoomRuntime {
   scores: Record<string, number>;
   history: HandRecord[];
   botTimer: TimerHandle | null;
+  /** 当前圈风 */
+  roundWind: Wind;
+  /** 当前庄家 */
+  dealerId: SeatPlayerId;
+  /** 四家固定风位顺序（东、南、西、北各对应的座位 id） */
+  windOrder: SeatPlayerId[];
+  /** 下一局待生效的庄家与圈风（每局结束后结算） */
+  pendingDealerId: SeatPlayerId;
+  pendingRoundWind: Wind;
+  /** 北圈走完，整盘结束，等待下一盘开始时换风调座 */
+  matchEnded: boolean;
+  /** 换风调座阶段已点击二次确认的真人玩家 */
+  windSwapConfirmed: Set<SeatPlayerId>;
 }
 
 function emptyScores(): Record<string, number> {
@@ -119,6 +137,123 @@ const ROOM_ID_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const MAX_PROCESSED_ACTIONS = 256;
 /** 新玩家入座顺序：东 → 西 → 南 → 北 */
 const SEAT_JOIN_ORDER: readonly SeatIndex[] = [0, 2, 1, 3];
+
+const WIND_SEQUENCE: readonly Wind[] = [Wind.East, Wind.South, Wind.West, Wind.North];
+
+function isWindValue(value: unknown): value is Wind {
+  return typeof value === 'string' && (WIND_SEQUENCE as readonly string[]).includes(value);
+}
+
+export interface DealerTransitionResult {
+  pendingDealerId: SeatPlayerId;
+  pendingRoundWind: Wind;
+  matchEnded: boolean;
+}
+
+/** 每局结束后计算下一局庄家与圈风：庄家赢或流局连庄，庄家输则下家上庄；北家下庄后换圈或整盘结束。 */
+export function calcDealerTransition(input: {
+  windOrder: readonly SeatPlayerId[];
+  dealerId: SeatPlayerId;
+  roundWind: Wind;
+  startingRoundWind: Wind;
+  winnerId: string | null;
+}): DealerTransitionResult {
+  const { windOrder, dealerId, roundWind, startingRoundWind, winnerId } = input;
+  if (winnerId === null || winnerId === dealerId) {
+    return { pendingDealerId: dealerId, pendingRoundWind: roundWind, matchEnded: false };
+  }
+  const dealerIdx = Math.max(0, windOrder.indexOf(dealerId));
+  if (dealerIdx < windOrder.length - 1) {
+    return {
+      pendingDealerId: windOrder[dealerIdx + 1] ?? windOrder[0],
+      pendingRoundWind: roundWind,
+      matchEnded: false,
+    };
+  }
+  // 北家下庄：庄位完成一个东→南→西→北循环
+  if (roundWind === Wind.North) {
+    return {
+      pendingDealerId: windOrder[0],
+      pendingRoundWind: startingRoundWind,
+      matchEnded: true,
+    };
+  }
+  const windIdx = WIND_SEQUENCE.indexOf(roundWind);
+  return {
+    pendingDealerId: windOrder[0],
+    pendingRoundWind: WIND_SEQUENCE[(windIdx + 1) % WIND_SEQUENCE.length] ?? Wind.East,
+    matchEnded: false,
+  };
+}
+
+export interface HandStartPlan {
+  windOrder: SeatPlayerId[];
+  dealerId: SeatPlayerId;
+  roundWind: Wind;
+  matchEnded: boolean;
+  windSwap: boolean;
+  pendingDealerId: SeatPlayerId;
+  pendingRoundWind: Wind;
+}
+
+/** 开局前计算本局庄家/圈风/换风调座。 */
+export function planHandStart(input: {
+  matchEnded: boolean;
+  windOrder: readonly SeatPlayerId[];
+  pendingDealerId: SeatPlayerId;
+  pendingRoundWind: Wind;
+  startingRoundWind: Wind;
+  shuffle?: (order: readonly SeatPlayerId[]) => SeatPlayerId[];
+}): HandStartPlan {
+  if (input.matchEnded) {
+    const shuffle = input.shuffle ?? shuffleWindOrder;
+    const windOrder = shuffle(input.windOrder);
+    return {
+      windOrder,
+      dealerId: windOrder[0],
+      roundWind: input.startingRoundWind,
+      matchEnded: false,
+      windSwap: true,
+      pendingDealerId: windOrder[0],
+      pendingRoundWind: input.startingRoundWind,
+    };
+  }
+  return {
+    windOrder: [...input.windOrder],
+    dealerId: input.pendingDealerId,
+    roundWind: input.pendingRoundWind,
+    matchEnded: false,
+    windSwap: false,
+    pendingDealerId: input.pendingDealerId,
+    pendingRoundWind: input.pendingRoundWind,
+  };
+}
+
+/** 换风调座：随机打乱四家固定风位顺序（至少保证风位发生变化）。 */
+function shuffleWindOrder(order: readonly SeatPlayerId[]): SeatPlayerId[] {
+  const next = [...order];
+  for (let i = next.length - 1; i > 0; i -= 1) {
+    const j = randomInt(i + 1);
+    [next[i], next[j]] = [next[j], next[i]];
+  }
+  if (next.length > 1 && next.every((id, index) => id === order[index])) {
+    const first = next.shift();
+    if (first) next.push(first);
+  }
+  return next;
+}
+
+/** 还原快照中的风位顺序；非法时回退为默认东南西北。 */
+function normalizeWindOrder(value: unknown): SeatPlayerId[] {
+  if (
+    Array.isArray(value) &&
+    value.length === SEAT_IDS.length &&
+    SEAT_IDS.every((id) => value.includes(id))
+  ) {
+    return [...value] as SeatPlayerId[];
+  }
+  return [...SEAT_IDS];
+}
 
 export interface CreateRoomResult {
   room: RoomSummary;
@@ -189,6 +324,7 @@ export class RoomManager {
       roundWind: input.settings?.roundWind ?? DEFAULT_ROOM_SETTINGS.roundWind,
       botLevel: input.settings?.botLevel ?? DEFAULT_ROOM_SETTINGS.botLevel,
       feltTheme: input.settings?.feltTheme ?? DEFAULT_ROOM_SETTINGS.feltTheme,
+      testInstantWin: input.settings?.testInstantWin ?? DEFAULT_ROOM_SETTINGS.testInstantWin ?? false,
     };
     const userId = input.userId ?? `user-${randomUUID()}`;
     this.assertUserNotInRoom(userId);
@@ -217,6 +353,13 @@ export class RoomManager {
       scores: emptyScores(),
       history: [],
       botTimer: null,
+      roundWind: settings.roundWind,
+      dealerId: SEAT_IDS[0],
+      windOrder: [...SEAT_IDS],
+      pendingDealerId: SEAT_IDS[0],
+      pendingRoundWind: settings.roundWind,
+      matchEnded: false,
+      windSwapConfirmed: new Set(),
     };
     this.rooms.set(id, room);
     this.enqueuePersist(room);
@@ -294,7 +437,7 @@ export class RoomManager {
     if (room.hostPlayerId !== player.id) {
       throw new ServiceError(ErrorCode.NotHost, '只有房主可以开始对局');
     }
-    if (room.status === RoomStatus.Playing) {
+    if (room.status === RoomStatus.Playing || room.status === RoomStatus.WindSwap) {
       throw new ServiceError(ErrorCode.AlreadyStarted, '牌局已经开始');
     }
     for (const other of room.players.values()) {
@@ -303,7 +446,17 @@ export class RoomManager {
         throw new ServiceError(ErrorCode.PlayersNotReady, '还有玩家未准备');
       }
     }
-    this.startRound(room);
+    this.beginOrStartRound(room);
+  }
+
+  /** 换风调座弹窗二次确认；所有真人玩家确认后才正式进入新牌局。 */
+  confirmWindSwap(roomId: string, playerId: string): void {
+    const room = this.requireRoom(roomId);
+    const player = this.requirePlayer(room, playerId);
+    if (room.status !== RoomStatus.WindSwap) return;
+    if (room.windSwapConfirmed.has(player.id)) return;
+    room.windSwapConfirmed.add(player.id);
+    this.maybeFinishWindSwap(room);
   }
 
   leaveRoom(roomId: string, playerId: string): void {
@@ -325,7 +478,7 @@ export class RoomManager {
 
   setReady(roomId: string, playerId: string, ready: boolean): void {
     const room = this.requireRoom(roomId);
-    if (room.status === RoomStatus.Playing) {
+    if (room.status === RoomStatus.Playing || room.status === RoomStatus.WindSwap) {
       throw new ServiceError(ErrorCode.AlreadyStarted, '牌局已经开始');
     }
     const player = this.requirePlayer(room, playerId);
@@ -554,6 +707,7 @@ export class RoomManager {
         deltas,
         scoresAfter: { ...room.scores },
       });
+      this.advanceDealerState(room, win.winnerId);
       return;
     }
     room.history.push({
@@ -567,25 +721,106 @@ export class RoomManager {
       deltas,
       scoresAfter: { ...room.scores },
     });
+    this.advanceDealerState(room, null);
+  }
+
+  /** 每局结束结算下一局庄家与圈风。 */
+  private advanceDealerState(room: RoomRuntime, winnerId: string | null): void {
+    const next = calcDealerTransition({
+      windOrder: room.windOrder,
+      dealerId: room.dealerId,
+      roundWind: room.roundWind,
+      startingRoundWind: room.settings.roundWind,
+      winnerId,
+    });
+    room.pendingDealerId = next.pendingDealerId;
+    room.pendingRoundWind = next.pendingRoundWind;
+    room.matchEnded = next.matchEnded;
   }
 
   // ---------- 内部：开局与机器人 ----------
 
   private tryStartRound(room: RoomRuntime): void {
-    if (room.status === RoomStatus.Playing) return;
-    if (room.players.size !== MAX_PLAYERS) return;
+    if (room.status === RoomStatus.Playing || room.status === RoomStatus.WindSwap) return;
+    // 只有 1 个真人（其余机器人）时不自动开局，需真人主动点击开始
+    if (room.players.size <= 1) return;
     for (const player of room.players.values()) {
       if (!player.ready) return;
+    }
+    this.beginOrStartRound(room);
+  }
+
+  /** 开局入口：满四圈整盘结束后先进入换风调座确认阶段，其余情况直接开局。 */
+  private beginOrStartRound(room: RoomRuntime): void {
+    if (room.matchEnded) {
+      this.beginWindSwap(room);
+      return;
     }
     this.startRound(room);
   }
 
-  private startRound(room: RoomRuntime): void {
+  /** 随机换风调座并等待所有真人玩家二次确认，确认完成前不进入牌局。 */
+  private beginWindSwap(room: RoomRuntime): void {
+    const plan = planHandStart({
+      matchEnded: true,
+      windOrder: room.windOrder,
+      pendingDealerId: room.pendingDealerId,
+      pendingRoundWind: room.pendingRoundWind,
+      startingRoundWind: room.settings.roundWind,
+    });
+    room.windOrder = plan.windOrder;
+    room.dealerId = plan.dealerId;
+    room.roundWind = plan.roundWind;
+    room.matchEnded = false;
+    room.pendingDealerId = plan.pendingDealerId;
+    room.pendingRoundWind = plan.pendingRoundWind;
+    room.status = RoomStatus.WindSwap;
+    room.windSwapConfirmed = new Set();
+    for (const player of room.players.values()) player.ready = false;
+    this.enqueuePersist(room);
+    this.deps.notifier.roomListChanged();
+    this.broadcastRoomState(room);
+  }
+
+  private maybeFinishWindSwap(room: RoomRuntime): void {
+    if (room.status !== RoomStatus.WindSwap) return;
+    for (const player of room.players.values()) {
+      if (!room.windSwapConfirmed.has(player.id)) {
+        this.enqueuePersist(room);
+        this.broadcastRoomState(room);
+        return;
+      }
+    }
+    this.startRound(room, { windSwap: true });
+  }
+
+  private startRound(room: RoomRuntime, options?: { windSwap?: boolean }): void {
     this.clearBotTimer(room);
     for (const player of room.players.values()) player.ready = false;
+    room.windSwapConfirmed.clear();
     room.processedActions.clear();
     room.handNumber = room.history.length + 1;
-    const state = this.deps.game.createRound(room.settings, room.seed ?? undefined);
+    const plan = planHandStart({
+      matchEnded: room.matchEnded,
+      windOrder: room.windOrder,
+      pendingDealerId: room.pendingDealerId,
+      pendingRoundWind: room.pendingRoundWind,
+      startingRoundWind: room.settings.roundWind,
+    });
+    room.windOrder = plan.windOrder;
+    room.dealerId = plan.dealerId;
+    room.roundWind = plan.roundWind;
+    room.matchEnded = plan.matchEnded;
+    room.pendingDealerId = plan.pendingDealerId;
+    room.pendingRoundWind = plan.pendingRoundWind;
+    const windSwap = options?.windSwap ?? plan.windSwap;
+    const testWinnerId = room.settings.testInstantWin ? this.pickTestWinner(room) : null;
+    const state = this.deps.game.createRound(room.settings, room.seed ?? undefined, {
+      dealerId: room.dealerId,
+      playerOrder: room.windOrder,
+      roundWind: room.roundWind,
+      ...(testWinnerId ? { testWinnerId } : {}),
+    });
     room.status = RoomStatus.Playing;
     room.game = {
       roundId: `round-${randomUUID()}`,
@@ -596,7 +831,13 @@ export class RoomManager {
       lastDiscard: null,
       initialWallCount: state.wall.length,
       tingPlayers: new Set(),
+      windSwap,
+      testWinnerId,
     };
+    if (testWinnerId) {
+      this.resolveTestInstantWin(room, testWinnerId);
+      return;
+    }
     this.enqueuePersist(room);
     this.deps.notifier.roomListChanged();
     this.broadcastRoomState(room);
@@ -604,6 +845,77 @@ export class RoomManager {
       if (player.connected) this.sendPlayerView(room, player);
     }
     if (room.players.size < MAX_PLAYERS) this.scheduleBotStep(room);
+  }
+
+  /** 测试模式随机决定本局结果：一半概率庄家天胡（连庄），一半概率随机闲家地胡（下家上庄）。 */
+  private pickTestWinner(room: RoomRuntime): string {
+    if (randomInt(2) === 0) return room.dealerId;
+    const others = room.windOrder.filter((id) => id !== room.dealerId);
+    return others[randomInt(others.length)] ?? room.dealerId;
+  }
+
+  private buildTestAction(
+    room: RoomRuntime,
+    playerId: string,
+    type: ClientActionType,
+    extra?: Partial<Pick<ClientAction, 'tileId' | 'option'>>,
+  ): ClientAction {
+    const game = room.game;
+    if (!game) throw new ServiceError(ErrorCode.InternalError, '牌局不存在');
+    return {
+      clientActionId: `test-${randomUUID()}`,
+      roundId: game.roundId,
+      playerId,
+      baseEventSeq: game.eventSeq,
+      type,
+      ...extra,
+    };
+  }
+
+  /** 测试模式：开局立即按天胡 / 地胡结算（真实走规则动作与结算流程）。 */
+  private resolveTestInstantWin(room: RoomRuntime, winnerId: string): void {
+    const game = room.game;
+    if (!game) return;
+    this.clearBotTimer(room);
+    if (winnerId === room.dealerId) {
+      const result = this.applyValidatedAction(
+        room,
+        this.buildTestAction(room, winnerId, ClientActionType.DeclareSelfDraw),
+      );
+      this.clearBotTimer(room);
+      if (!result.ok) {
+        this.deps.logger.error('测试模式天胡动作失败', { roomId: room.id, error: result.error?.message });
+      }
+      return;
+    }
+    const dealerHand = game.state.hands[room.dealerId] ?? [];
+    const discardTile = dealerHand.find((tile) => tile.face === '1m');
+    if (!discardTile) {
+      this.deps.logger.error('测试模式缺少地胡弃牌', { roomId: room.id });
+      return;
+    }
+    this.applyValidatedAction(
+      room,
+      this.buildTestAction(room, room.dealerId, ClientActionType.Discard, { tileId: discardTile.id }),
+    );
+    this.clearBotTimer(room);
+    if (!room.game || room.game.state.phase !== RoundPhase.Claim) return;
+    const winnerView = this.deps.game.playerView(room.game.state, winnerId, room.settings);
+    const winOption = winnerView.legalActions.claimOptions.find((option) => option.kind === ClaimKind.Win);
+    if (!winOption) {
+      this.deps.logger.error('测试模式地胡无可和牌选项', { roomId: room.id, winnerId });
+      return;
+    }
+    for (const id of room.windOrder) {
+      if (id === room.dealerId || id === winnerId) continue;
+      this.applyValidatedAction(room, this.buildTestAction(room, id, ClientActionType.PassClaim));
+      this.clearBotTimer(room);
+    }
+    this.applyValidatedAction(
+      room,
+      this.buildTestAction(room, winnerId, ClientActionType.ClaimDiscard, { option: winOption }),
+    );
+    this.clearBotTimer(room);
   }
 
   private clearBotTimer(room: RoomRuntime): void {
@@ -716,6 +1028,21 @@ export class RoomManager {
       return;
     }
 
+    if (room.status === RoomStatus.WindSwap) {
+      room.windSwapConfirmed.delete(playerId);
+      if (!room.players.has(room.hostPlayerId)) {
+        room.hostPlayerId = this.firstPlayerBySeat(room).id;
+      }
+      const allConfirmed = Array.from(room.players.values()).every((p) => room.windSwapConfirmed.has(p.id));
+      if (allConfirmed) this.startRound(room, { windSwap: true });
+      else {
+        this.enqueuePersist(room);
+        this.deps.notifier.roomListChanged();
+        this.broadcastRoomState(room);
+      }
+      return;
+    }
+
     if (room.game && room.status !== RoomStatus.Waiting) {
       // 对局中有人离场：中止当前牌局，房间回到等待状态，剩余玩家可重新准备。
       this.clearBotTimer(room);
@@ -764,7 +1091,7 @@ export class RoomManager {
 
   private sendStateToPlayer(room: RoomRuntime, player: PlayerRecord): void {
     if (!player.connected) return;
-    if (room.game) this.sendPlayerView(room, player);
+    if (room.game && room.status !== RoomStatus.WindSwap) this.sendPlayerView(room, player);
     else this.sendRoomState(room, player);
   }
 
@@ -779,6 +1106,14 @@ export class RoomManager {
       lastDiscard: game.lastDiscard,
       scoreboard: this.toScoreboard(room),
       tingPlayers: [...game.tingPlayers],
+      windSwap: game.windSwap,
+      matchEnded: room.matchEnded,
+      ...(game.testWinnerId
+        ? {
+            testWinKind:
+              game.testWinnerId === game.state.dealerId ? ('heavenly' as const) : ('earthly' as const),
+          }
+        : {}),
     });
     this.deps.notifier.send(room.id, player.id, {
       type: ServerMessageType.PlayerView,
@@ -844,6 +1179,18 @@ export class RoomManager {
         .map((player) => this.toPublicPlayer(player)),
       handNumber: room.handNumber,
       scores: { ...room.scores },
+      roundWind: room.roundWind,
+      dealerId: room.dealerId,
+      windOrder: [...room.windOrder],
+      matchEnded: room.matchEnded,
+      ...(room.status === RoomStatus.WindSwap
+        ? {
+            windSwap: {
+              confirmedIds: [...room.windSwapConfirmed],
+              requiredIds: [...room.players.keys()],
+            },
+          }
+        : {}),
     };
   }
 
@@ -881,6 +1228,8 @@ export class RoomManager {
           lastDiscard: room.game.lastDiscard,
           initialWallCount: room.game.initialWallCount,
           tingPlayers: [...room.game.tingPlayers],
+          windSwap: room.game.windSwap,
+          testWinnerId: room.game.testWinnerId,
         }
       : null;
     return {
@@ -896,6 +1245,13 @@ export class RoomManager {
         handNumber: room.handNumber,
         scores: { ...room.scores },
         history: structuredClone(room.history),
+        roundWind: room.roundWind,
+        dealerId: room.dealerId,
+        windOrder: [...room.windOrder],
+        pendingDealerId: room.pendingDealerId,
+        pendingRoundWind: room.pendingRoundWind,
+        matchEnded: room.matchEnded,
+        windSwapConfirmed: [...room.windSwapConfirmed],
       },
       players: Array.from(room.players.values()).map((player) => ({
         id: player.id,
@@ -934,6 +1290,8 @@ export class RoomManager {
         lastDiscard: game.lastDiscard,
         initialWallCount: game.initialWallCount,
         tingPlayers: new Set(game.tingPlayers ?? []),
+        windSwap: Boolean(game.windSwap),
+        testWinnerId: typeof game.testWinnerId === 'string' ? game.testWinnerId : null,
       };
     }
 
@@ -960,6 +1318,24 @@ export class RoomManager {
       if (typeof value === 'number' && Number.isFinite(value)) restoredScores[id] = value;
     }
 
+    let windOrder = meta.windOrder ? normalizeWindOrder(meta.windOrder) : [...SEAT_IDS];
+    if (!meta.windOrder && restoredGame) windOrder = normalizeWindOrder(restoredGame.state.playerOrder);
+    let roundWind: Wind = meta.settings.roundWind;
+    if (isWindValue(meta.roundWind)) roundWind = meta.roundWind;
+    else if (restoredGame && isWindValue(restoredGame.state.roundWind)) roundWind = restoredGame.state.roundWind;
+    let dealerId: SeatPlayerId = windOrder[0];
+    if (restoredGame && windOrder.includes(restoredGame.state.dealerId as SeatPlayerId)) {
+      dealerId = restoredGame.state.dealerId as SeatPlayerId;
+    }
+    if (typeof meta.dealerId === 'string' && windOrder.includes(meta.dealerId as SeatPlayerId)) {
+      dealerId = meta.dealerId as SeatPlayerId;
+    }
+    const pendingDealerId =
+      typeof meta.pendingDealerId === 'string' && windOrder.includes(meta.pendingDealerId as SeatPlayerId)
+        ? (meta.pendingDealerId as SeatPlayerId)
+        : dealerId;
+    const pendingRoundWind = isWindValue(meta.pendingRoundWind) ? meta.pendingRoundWind : roundWind;
+
     return {
       id: meta.id,
       name: meta.name,
@@ -971,6 +1347,7 @@ export class RoomManager {
         roundWind: meta.settings.roundWind,
         botLevel: meta.settings.botLevel ?? DEFAULT_ROOM_SETTINGS.botLevel,
         feltTheme: meta.settings.feltTheme ?? FeltTheme.Indigo,
+        testInstantWin: meta.settings.testInstantWin ?? false,
       },
       seed: meta.seed,
       players: playerMap,
@@ -980,6 +1357,17 @@ export class RoomManager {
       scores: restoredScores,
       history: Array.isArray(meta.history) ? meta.history : [],
       botTimer: null,
+      roundWind,
+      dealerId,
+      windOrder,
+      pendingDealerId,
+      pendingRoundWind,
+      matchEnded: Boolean(meta.matchEnded),
+      windSwapConfirmed: new Set(
+        Array.isArray(meta.windSwapConfirmed)
+          ? meta.windSwapConfirmed.filter((id): id is SeatPlayerId => SEAT_IDS.includes(id) && playerMap.has(id))
+          : [],
+      ),
     };
   }
 

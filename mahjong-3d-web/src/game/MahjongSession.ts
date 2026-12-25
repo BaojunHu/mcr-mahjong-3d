@@ -64,7 +64,7 @@ import { describeClaimOption, faceLabel, isFlowerFace, parseTileId, sortTiles } 
 import { applyFanGate } from '../rules/ruleGate';
 import { isTingPhaseAllowed, TING_BONUS_FAN, toDeclaredMelds } from '../rules/ting';
 import { GameScene } from '../scene/GameScene';
-import { buildMockScenario, findMockScenario } from '../debug/mockScenarios';
+import { MockScenarioId, buildMockScenario, findMockScenario } from '../debug/mockScenarios';
 import {
   Hud,
   type ActionButton,
@@ -72,6 +72,7 @@ import {
   type ResultHandGroup,
   type RoomFormSettings,
   type TingHintView,
+  type WindSwapEntry,
 } from '../ui/Hud';
 
 type HumanActionInput = Omit<ClientAction, 'clientActionId' | 'roundId' | 'baseEventSeq'>;
@@ -262,7 +263,8 @@ export class MahjongSession {
     }
 
     this.hud = new Hud(hudRoot, {
-      onNewRound: () => this.newRound(),
+      onConfirmResult: () => this.confirmResult(),
+      onStartNextRound: () => this.startNextLocalRound(),
       onCreateRoom: () => this.onClickCreateRoom(),
       onStartRoom: (settings) => this.handleStartRoom(settings),
       onCancelRoomSettings: () => this.handleRoomSettingsCancelled(),
@@ -364,8 +366,14 @@ export class MahjongSession {
 
   /** 离开房间/对局统一入口：先二次确认，再真正发送离开请求。 */
   private requestLeaveRoom(): void {
+    if (this.mode === AppMode.Local) {
+      this.hud.hideResult();
+      this.hud.hideTableNextAction();
+      this.openRoomSettings();
+      return;
+    }
     const gateway = this.remoteGateway;
-    if (this.mode !== AppMode.Remote || !gateway || !gateway.roomId) return;
+    if (!gateway || !gateway.roomId) return;
     const status = this.lobbyState?.status;
     const playing = status ? status === RoomStatus.Playing : this.currentRoute === AppRoute.Game;
     this.hud.showConfirm({
@@ -464,6 +472,13 @@ export class MahjongSession {
     this.lobbyState = state;
     if (!state || this.mode !== AppMode.Remote) return;
     const selfId = this.remoteGateway?.playerId ?? null;
+    if (state.status === RoomStatus.WindSwap) {
+      this.goRoute(AppRoute.Lobby);
+      this.hud.showLobbyRoom(state, selfId);
+      this.showRemoteWindSwapConfirm(state, selfId);
+      return;
+    }
+    this.hud.hideWindSwapConfirm();
     if (state.status === RoomStatus.Waiting) {
       this.goRoute(AppRoute.Lobby);
     } else if (state.status === RoomStatus.Playing) {
@@ -475,6 +490,45 @@ export class MahjongSession {
     } else if (state.status === RoomStatus.Finished) {
       if (this.currentRoute === AppRoute.Lobby) this.hud.showLobbyRoom(state, selfId);
     }
+  }
+
+  /** 联机换风调座：展示新风向并等待所有真人玩家二次确认 */
+  private showRemoteWindSwapConfirm(state: LobbyState, selfId: string | null): void {
+    const pending = state.windSwap;
+    if (!pending) return;
+    const order = state.windOrder ?? [FALLBACK_PLAYER_ID, 'p1', 'p2', 'p3'];
+    const confirmed = new Set(pending.confirmedIds);
+    const required = new Set(pending.requiredIds);
+    const names = new Map(state.players.map((player) => [player.id, player.name]));
+    const entries = this.buildWindSwapEntries(
+      order,
+      state.dealerId ?? order[0],
+      (pid, index) => names.get(pid) ?? this.snapshot?.scoreboard?.names[pid] ?? `电脑${index + 1}`,
+      (pid) => !required.has(pid) || confirmed.has(pid),
+    );
+    const selfConfirmed = selfId ? confirmed.has(selfId) : true;
+    this.hud.showWindSwapConfirm({
+      entries,
+      confirmedCount: confirmed.size,
+      requiredCount: required.size,
+      selfConfirmed,
+      onConfirm: () => this.remoteGateway?.confirmWindSwap(),
+    });
+  }
+
+  private buildWindSwapEntries(
+    order: readonly string[],
+    dealerId: string,
+    nameOf: (pid: string, index: number) => string,
+    confirmedOf?: (pid: string) => boolean,
+  ): WindSwapEntry[] {
+    const winds = [Wind.East, Wind.South, Wind.West, Wind.North];
+    return order.map((pid, index) => ({
+      wind: WIND_CHARS[winds[index] ?? Wind.East] ?? '东',
+      name: nameOf(pid, index),
+      isDealer: pid === dealerId,
+      ...(confirmedOf ? { confirmed: confirmedOf(pid) } : {}),
+    }));
   }
 
   private onRemoteJoined(): void {
@@ -498,6 +552,7 @@ export class MahjongSession {
     }
     this.hud.hideConfirm();
     this.hud.hideResult();
+    this.hud.hideWindSwapConfirm();
     this.goRoute(AppRoute.Lobby);
     this.remoteGateway?.listRooms();
   }
@@ -660,7 +715,7 @@ export class MahjongSession {
       });
       return;
     }
-    this.startNewRound(undefined, this.settings);
+    this.startNewRound(undefined, this.settings, { resetMatch: true });
   }
 
   async start(): Promise<void> {
@@ -726,19 +781,79 @@ export class MahjongSession {
 
   newRound(seed?: number): void {
     if (this.mode === AppMode.Remote) {
-      this.hud.hideResult();
-      this.roundToken += 1;
-      this.pending = false;
-      this.remoteGateway?.setReady(true);
-      this.goRoute(AppRoute.Lobby);
+      this.confirmResult();
       return;
     }
+    this.hud.hideTableNextAction();
     this.startNewRound(seed, this.settings);
   }
 
-  private startNewRound(seed: number | undefined, settings: RoomSettingsState): void {
+  /** 结算弹窗点「确认」：只关闭弹窗；联机回到牌桌等待态，本地停留在牌桌并显示「开始」 */
+  private confirmResult(): void {
+    this.hud.hideResult();
+    if (this.resultTimer !== null) {
+      window.clearTimeout(this.resultTimer);
+      this.resultTimer = null;
+    }
+    if (this.mode === AppMode.Remote) {
+      this.roundToken += 1;
+      this.pending = false;
+      this.goRoute(AppRoute.Lobby);
+      return;
+    }
+    this.hud.showTableNextAction('开始');
+  }
+
+  /** 本地模式点击「开始」：进入下一局（唯一真人主动开始） */
+  private startNextLocalRound(): void {
+    if (this.mode !== AppMode.Local) return;
+    this.hud.hideTableNextAction();
+    this.startNewRound(undefined, this.settings);
+  }
+
+  private startNewRound(
+    seed: number | undefined,
+    settings: RoomSettingsState,
+    options?: { resetMatch?: boolean; quickWin?: boolean },
+  ): void {
     const local = this.localGateway;
     if (!local) return;
+    // 本地模式整盘结束：先弹换风调座确认弹窗，玩家二次确认后再真正开始新盘
+    if (!options?.resetMatch && local.getSnapshot()?.matchEnded) {
+      const plan = local.prepareWindSwap();
+      if (plan) {
+        this.roundToken += 1;
+        if (this.resultTimer !== null) {
+          window.clearTimeout(this.resultTimer);
+          this.resultTimer = null;
+        }
+        this.resultRoundId = null;
+        this.selectedTileId = null;
+        this.pending = false;
+        this.pumpAgain = false;
+        this.hud.hideResult();
+        this.hud.hideTableNextAction();
+        const selfId = this.selfId();
+        const names = this.snapshot?.scoreboard?.names ?? {};
+        const entries = this.buildWindSwapEntries(
+          plan.windOrder,
+          plan.dealerId,
+          (pid, index) => names[pid]?.trim() || (pid === selfId ? '你' : `电脑${index + 1}`),
+          (pid) => pid !== selfId,
+        );
+        this.hud.showWindSwapConfirm({
+          entries,
+          confirmedCount: 0,
+          requiredCount: 1,
+          selfConfirmed: false,
+          onConfirm: () => {
+            this.hud.hideWindSwapConfirm();
+            this.startNewRound(undefined, settings);
+          },
+        });
+        return;
+      }
+    }
     this.roundToken += 1;
     if (this.resultTimer !== null) {
       window.clearTimeout(this.resultTimer);
@@ -751,6 +866,8 @@ export class MahjongSession {
     this.botsPaused = false;
     this.hud.setBotsPaused(false);
     this.hud.hideResult();
+    this.hud.hideTableNextAction();
+    this.hud.hideWindSwapConfirm();
     this.playRoundIntro();
     this.scene.setFeltTheme(settings.feltTheme);
     local.newRound({
@@ -758,6 +875,8 @@ export class MahjongSession {
       roundWind: settings.roundWind,
       requireEightFan: settings.requireEightFan,
       feltTheme: settings.feltTheme,
+      ...(options?.resetMatch ? { resetMatch: true } : {}),
+      ...(options?.quickWin ? { quickWin: true } : {}),
     });
     this.logRoundInit();
     this.queuePump();
@@ -772,6 +891,10 @@ export class MahjongSession {
     }
     const scenario = findMockScenario(id);
     if (!scenario) return;
+    if (scenario.id === MockScenarioId.QuickWind) {
+      this.startQuickWindTest();
+      return;
+    }
     this.roundToken += 1;
     if (this.resultTimer !== null) {
       window.clearTimeout(this.resultTimer);
@@ -782,6 +905,8 @@ export class MahjongSession {
     this.pending = false;
     this.pumpAgain = false;
     this.hud.hideResult();
+    this.hud.hideTableNextAction();
+    this.hud.hideWindSwapConfirm();
     this.hud.hideRoomSettings();
     this.audio.play(AudioCue.Deal);
     this.botsPaused = Boolean(scenario.pauseBots);
@@ -802,6 +927,28 @@ export class MahjongSession {
       json: JSON.stringify({ v: env.v, type: env.type, seq: env.seq, payload: env.payload }),
     });
     this.queuePump();
+  }
+
+  /** 快捷测试：开启快速换庄/换圈测试（每局随机天胡/地胡立即结算）。 */
+  private startQuickWindTest(): void {
+    const local = this.localGateway;
+    const scenario = findMockScenario(MockScenarioId.QuickWind);
+    if (!local || !scenario) return;
+    this.startNewRound(undefined, this.settings, { resetMatch: true, quickWin: true });
+    if (local.getSnapshot()?.view.phase !== RoundPhase.Finished) {
+      this.hud.showToast('快速测试规则未生效，请刷新页面或重启开发服务器后再试', ToastTone.Info);
+    }
+    const env = this.port.emit('mock_scenario', {
+      id: scenario.id,
+      label: scenario.label,
+      quickWin: true,
+    });
+    this.hud.appendPortEntry({
+      seq: env.seq,
+      type: 'mock_scenario',
+      summary: `[快捷测试] ${scenario.label} · 每局随机天胡/地胡立即结算`,
+      json: JSON.stringify({ v: env.v, type: env.type, seq: env.seq, payload: env.payload }),
+    });
   }
 
   setBotsPaused(paused: boolean): void {
@@ -850,6 +997,10 @@ export class MahjongSession {
       this.playRoundIntro();
     }
     this.snapshot = snap;
+    if (roundChanged) {
+      this.hud.hideTableNextAction();
+      this.hud.hideWindSwapConfirm();
+    }
     if (roundChanged && this.mode === AppMode.Remote) {
       this.logRoundInit();
       this.goRoute(AppRoute.Game);
@@ -1471,8 +1622,11 @@ export class MahjongSession {
       view.phase === RoundPhase.Claim && la.claimOptions.length > 0 && !finished;
 
     if (finished) {
-      turnText = '本局结束';
-      hint = '点击「再来一局」或右上角「新开一局」继续';
+      const matchEnded = Boolean(snap.matchEnded);
+      turnText = matchEnded ? '整盘结束' : '本局结束';
+      hint = matchEnded
+        ? '整盘结束 · 点击「确认」关闭结算后，再点击「开始 / 准备」开启新一盘（换风调座）'
+        : '点击「确认」关闭结算后，再点击「开始 / 准备」进入下一局';
     } else if (humanClaim) {
       turnText = '请响应';
       hint = selfDeclared
@@ -1766,10 +1920,10 @@ export class MahjongSession {
     if (view.ownHand.length !== expected) return '';
 
     const order = view.playerOrder;
-    const dealerIdx = Math.max(0, order.indexOf(view.dealerId));
     const viewerIdx = Math.max(0, order.indexOf(view.viewerId));
     const winds = [Wind.East, Wind.South, Wind.West, Wind.North] as const;
-    const seatWind = winds[(viewerIdx - dealerIdx + 4) % 4];
+    // 门风固定按牌桌风位顺序（playerOrder 第 0~3 位 = 东、南、西、北），不随庄家变化
+    const seatWind = winds[viewerIdx] ?? Wind.East;
     const source =
       windowInfo.kind === ClaimWindowKind.AddedKong ? WinEventSource.RobbedKong : WinEventSource.Discard;
     try {
@@ -1844,10 +1998,9 @@ export class MahjongSession {
       if (!waits.length) return [];
 
       const order = view.playerOrder;
-      const dealerIdx = Math.max(0, order.indexOf(view.dealerId));
       const viewerIdx = Math.max(0, order.indexOf(view.viewerId));
       const winds = [Wind.East, Wind.South, Wind.West, Wind.North] as const;
-      const seatWind = winds[(viewerIdx - dealerIdx + 4) % 4];
+      const seatWind = winds[viewerIdx] ?? Wind.East;
 
       return waits.map((w) => {
         let fanText = '未成 8 番';

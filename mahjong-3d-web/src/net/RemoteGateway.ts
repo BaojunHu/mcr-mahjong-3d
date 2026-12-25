@@ -132,6 +132,11 @@ export class RemoteGateway implements GameGateway {
     this.send(ClientMessageType.Ready, { roomId: this.identity.roomId, ready });
   }
 
+  confirmWindSwap(): void {
+    if (!this.identity) return;
+    this.send(ClientMessageType.ConfirmWindSwap, { roomId: this.identity.roomId });
+  }
+
   leaveRoom(): void {
     if (!this.identity) return;
     this.send(ClientMessageType.LeaveRoom, { roomId: this.identity.roomId });

@@ -33,12 +33,14 @@ import {
   ConnectionStatus,
   ErrorCode,
   FeltTheme,
+  RoundPhase,
   RuleEventType,
   Wind,
 } from './enums';
 import { parseTileId } from '../rules/faces';
 import { applyFanGate, RELAXED_MIN_FAN, STANDARD_MIN_FAN } from '../rules/ruleGate';
 import { applyTingToView, canDeclareTing } from '../rules/ting';
+import { calcDealerTransition, planHandStart } from '../rules/windRound';
 
 export interface LocalGatewayOptions {
   seed?: number;
@@ -53,6 +55,10 @@ export interface NewRoundOptions {
   roundWind?: Wind;
   requireEightFan?: boolean;
   feltTheme?: FeltTheme;
+  /** true 表示开启新盘（重置风位与起始圈风）；false/缺省表示延续当前盘的换庄换圈流程 */
+  resetMatch?: boolean;
+  /** 快捷测试：每局随机天胡/地胡立即结算 */
+  quickWin?: boolean;
 }
 
 /**
@@ -76,6 +82,16 @@ export class LocalGateway implements GameGateway {
   private requireEightFan: boolean;
   private feltTheme: FeltTheme;
   private tingPlayers = new Set<string>();
+  private startingRoundWind: Wind;
+  private windOrder: string[] = [...PLAYER_ORDER];
+  private dealerId: string = PLAYER_ORDER[0];
+  private pendingDealerId: string = PLAYER_ORDER[0];
+  private pendingRoundWind: Wind;
+  private matchEnded = false;
+  private windSwap = false;
+  private quickWin = false;
+  private pendingWindSwap = false;
+  private testWinKind: 'heavenly' | 'earthly' | undefined;
 
   private readonly snapshotHandlers = new Set<(s: GameSnapshot) => void>();
   private readonly eventHandlers = new Set<(e: RuleEvent) => void>();
@@ -84,7 +100,9 @@ export class LocalGateway implements GameGateway {
   constructor(options: LocalGatewayOptions = {}) {
     this.seed = options.seed ?? 20261222;
     this.viewerId = options.viewerId ?? HUMAN_ID;
-    this.roundWind = options.roundWind ?? Wind.East;
+    this.startingRoundWind = options.roundWind ?? Wind.East;
+    this.roundWind = this.startingRoundWind;
+    this.pendingRoundWind = this.roundWind;
     this.requireEightFan = options.requireEightFan ?? false;
     this.feltTheme = options.feltTheme ?? FeltTheme.Indigo;
     applyFanGate(this.requireEightFan);
@@ -92,11 +110,13 @@ export class LocalGateway implements GameGateway {
     this.syncDerived();
   }
 
-  private createInitialState(seed: number): McrRoundState {
+  private createInitialState(seed: number, testWinnerId?: string): McrRoundState {
     return createMcrRound({
-      playerIds: [...PLAYER_ORDER],
+      playerIds: [...this.windOrder] as [string, string, string, string],
       seed,
       roundWind: this.roundWind,
+      dealerId: this.dealerId,
+      ...(testWinnerId ? { testWinnerId } : {}),
     });
   }
 
@@ -117,20 +137,97 @@ export class LocalGateway implements GameGateway {
   newRound(options?: number | NewRoundOptions): void {
     const opts: NewRoundOptions = typeof options === 'number' ? { seed: options } : options ?? {};
     this.seed = opts.seed ?? Math.floor(Math.random() * 0x7fffffff);
-    if (opts.roundWind) this.roundWind = opts.roundWind;
     if (opts.requireEightFan !== undefined) this.requireEightFan = opts.requireEightFan;
     if (opts.feltTheme) this.feltTheme = opts.feltTheme;
     applyFanGate(this.requireEightFan);
-    this.state = this.createInitialState(this.seed);
+    if (opts.resetMatch) {
+      if (opts.roundWind) this.startingRoundWind = opts.roundWind;
+      this.windOrder = [...PLAYER_ORDER];
+      this.dealerId = this.windOrder[0];
+      this.roundWind = this.startingRoundWind;
+      this.pendingDealerId = this.dealerId;
+      this.pendingRoundWind = this.roundWind;
+      this.matchEnded = false;
+      this.windSwap = false;
+      this.pendingWindSwap = false;
+      this.quickWin = Boolean(opts.quickWin);
+    } else if (this.pendingWindSwap) {
+      // 已提前完成换风调座并经由弹窗确认，直接按新顺序开局
+      this.pendingWindSwap = false;
+      this.windSwap = true;
+      this.pendingDealerId = this.dealerId;
+      this.pendingRoundWind = this.roundWind;
+    } else {
+      const plan = planHandStart({
+        matchEnded: this.matchEnded,
+        windOrder: this.windOrder,
+        pendingDealerId: this.pendingDealerId,
+        pendingRoundWind: this.pendingRoundWind,
+        startingRoundWind: this.startingRoundWind,
+      });
+      this.windOrder = plan.windOrder;
+      this.dealerId = plan.dealerId;
+      this.roundWind = plan.roundWind;
+      this.pendingDealerId = plan.pendingDealerId;
+      this.pendingRoundWind = plan.pendingRoundWind;
+      this.matchEnded = plan.matchEnded;
+      this.windSwap = plan.windSwap;
+    }
+    this.testWinKind = undefined;
+    let testWinnerId: string | undefined;
+    if (this.quickWin) {
+      if (Math.random() < 0.5) {
+        testWinnerId = this.dealerId;
+      } else {
+        const others = this.windOrder.filter((id) => id !== this.dealerId);
+        testWinnerId = others[Math.floor(Math.random() * others.length)] ?? this.dealerId;
+      }
+    }
+    this.state = this.createInitialState(this.seed, testWinnerId);
     this.syncDerived();
-    this.emitSnapshot();
+    if (testWinnerId) {
+      this.resolveQuickWin(testWinnerId);
+    } else {
+      this.emitSnapshot();
+    }
+  }
+
+  /** 整盘结束后准备换风调座：随机重排风位并进入待确认状态，返回新顺序供弹窗展示。 */
+  prepareWindSwap(): { windOrder: string[]; dealerId: string } | null {
+    if (!this.matchEnded) return null;
+    const plan = planHandStart({
+      matchEnded: true,
+      windOrder: this.windOrder,
+      pendingDealerId: this.pendingDealerId,
+      pendingRoundWind: this.pendingRoundWind,
+      startingRoundWind: this.startingRoundWind,
+    });
+    this.windOrder = plan.windOrder;
+    this.dealerId = plan.dealerId;
+    this.roundWind = plan.roundWind;
+    this.pendingDealerId = plan.pendingDealerId;
+    this.pendingRoundWind = plan.pendingRoundWind;
+    this.matchEnded = false;
+    this.windSwap = true;
+    this.pendingWindSwap = true;
+    return { windOrder: [...plan.windOrder], dealerId: plan.dealerId };
   }
 
   /** 调试/快捷测试：直接载入构造好的规则状态（跳过随机对局） */
   loadMockState(state: McrRoundState): void {
     applyFanGate(this.requireEightFan);
     this.seed = state.initialSeed;
-    this.roundWind = state.roundWind as Wind;
+    this.startingRoundWind = state.roundWind as Wind;
+    this.roundWind = this.startingRoundWind;
+    this.windOrder = [...PLAYER_ORDER];
+    this.dealerId = this.windOrder[0];
+    this.pendingDealerId = this.dealerId;
+    this.pendingRoundWind = this.roundWind;
+    this.matchEnded = false;
+    this.windSwap = false;
+    this.pendingWindSwap = false;
+    this.quickWin = false;
+    this.testWinKind = undefined;
     this.state = state;
     this.syncDerived();
     this.emitSnapshot();
@@ -238,6 +335,16 @@ export class LocalGateway implements GameGateway {
       };
     }
 
+    const previousPhase = this.state.phase;
+    this.commitEngineResult(result);
+    if (this.state.phase === RoundPhase.Finished && previousPhase !== RoundPhase.Finished) {
+      this.updateDealerTransition();
+    }
+    this.emitSnapshot();
+    return { clientActionId: action.clientActionId, ok: true, eventSeq: this.lastEventSeq };
+  }
+
+  private commitEngineResult(result: { state: McrRoundState; events: readonly RuleEvent[] }): void {
     this.state = result.state;
     for (const event of result.events) {
       this.lastEventSeq += 1;
@@ -246,8 +353,57 @@ export class LocalGateway implements GameGateway {
       }
       this.emitEvent(event);
     }
+  }
+
+  /** 每局结束后记录下一局的换庄/换圈/整盘结束结果。 */
+  private updateDealerTransition(): void {
+    const next = calcDealerTransition({
+      windOrder: this.windOrder,
+      dealerId: this.dealerId,
+      roundWind: this.roundWind,
+      startingRoundWind: this.startingRoundWind,
+      winnerId: this.state.winResult?.winnerId ?? null,
+    });
+    this.pendingDealerId = next.pendingDealerId;
+    this.pendingRoundWind = next.pendingRoundWind;
+    this.matchEnded = next.matchEnded;
+  }
+
+  /** 快捷测试：随机天胡/地胡立即走真实规则动作完成本局。 */
+  private resolveQuickWin(winnerId: string): void {
+    this.testWinKind = winnerId === this.dealerId ? 'heavenly' : 'earthly';
+    const step = (input: Omit<ClientAction, 'clientActionId' | 'roundId' | 'baseEventSeq'>): boolean => {
+      const action: ClientAction = {
+        ...input,
+        clientActionId: createUuid(),
+        roundId: this.roundId,
+        baseEventSeq: this.lastEventSeq,
+      };
+      const result = applyMcrRoundAction(this.state, toMcrRoundAction(action));
+      if (!result.ok) return false;
+      this.commitEngineResult(result);
+      return true;
+    };
+    let ok = false;
+    if (winnerId === this.dealerId) {
+      ok = step({ type: ClientActionType.DeclareSelfDraw, playerId: winnerId });
+    } else {
+      const dealerHand = this.state.hands[this.dealerId] ?? [];
+      const discardTile = dealerHand.find((tile) => tile.face === '1m');
+      if (discardTile && step({ type: ClientActionType.Discard, playerId: this.dealerId, tileId: discardTile.id })) {
+        const winnerView = createMcrRoundPlayerView(this.state, winnerId);
+        const winOption = winnerView.legalActions.claimOptions.find((option) => option.kind === ClaimKind.Win);
+        if (winOption) {
+          for (const id of this.windOrder) {
+            if (id === this.dealerId || id === winnerId) continue;
+            step({ type: ClientActionType.PassClaim, playerId: id });
+          }
+          ok = step({ type: ClientActionType.ClaimDiscard, playerId: winnerId, option: winOption });
+        }
+      }
+    }
+    if (ok && this.state.phase === RoundPhase.Finished) this.updateDealerTransition();
     this.emitSnapshot();
-    return { clientActionId: action.clientActionId, ok: true, eventSeq: this.lastEventSeq };
   }
 
   private emitSnapshot(): void {
@@ -284,6 +440,9 @@ export class LocalGateway implements GameGateway {
       },
       declaredTing,
       winningHand: this.buildWinningHand(),
+      windSwap: this.windSwap,
+      matchEnded: this.matchEnded,
+      ...(this.testWinKind ? { testWinKind: this.testWinKind } : {}),
     };
   }
 

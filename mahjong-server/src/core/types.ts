@@ -21,6 +21,8 @@ export interface RoomSettings {
   roundWind: Wind;
   botLevel: BotLevel;
   feltTheme: FeltTheme;
+  /** 测试模式：每局随机天胡/地胡立即结算，用于快速验证换庄、换圈与换风 */
+  testInstantWin?: boolean;
 }
 
 export interface RoomSettingsInfo extends RoomSettings {
@@ -86,6 +88,10 @@ export interface PersistedGame {
   initialWallCount: number;
   /** 已宣言听牌的玩家（旧快照缺省为空） */
   tingPlayers?: string[];
+  /** 本局开局时是否执行了换风调座（用于前端播放换风动画） */
+  windSwap?: boolean;
+  /** 测试模式强制和牌者（用于还原牌局快照） */
+  testWinnerId?: string | null;
 }
 
 export interface RoomSnapshot {
@@ -101,6 +107,14 @@ export interface RoomSnapshot {
     handNumber?: number;
     scores?: Record<string, number>;
     history?: HandRecord[];
+    roundWind?: Wind;
+    dealerId?: SeatPlayerId;
+    windOrder?: SeatPlayerId[];
+    pendingDealerId?: SeatPlayerId;
+    pendingRoundWind?: Wind;
+    matchEnded?: boolean;
+    /** 换风调座阶段已二次确认的真人玩家 */
+    windSwapConfirmed?: SeatPlayerId[];
   };
   players: PersistedPlayer[];
   game: PersistedGame | null;
@@ -125,6 +139,19 @@ export interface LobbyState {
   players: PlayerPublic[];
   handNumber: number;
   scores: Record<string, number>;
+  /** 当前圈风（东→南→西→北） */
+  roundWind: Wind;
+  /** 当前庄家 */
+  dealerId: SeatPlayerId;
+  /** 四家固定风位顺序（东、南、西、北各对应的玩家/座位 id） */
+  windOrder: SeatPlayerId[];
+  /** 满四圈整盘结束，等待开启新一盘 */
+  matchEnded: boolean;
+  /** 换风调座待确认状态（仅 status 为 wind_swap 时存在） */
+  windSwap?: {
+    confirmedIds: SeatPlayerId[];
+    requiredIds: SeatPlayerId[];
+  };
 }
 
 export interface RoomSummary {

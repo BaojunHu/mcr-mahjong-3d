@@ -122,6 +122,12 @@ export interface PlayerViewPayload {
   winningHand?: WinningHandInfo | null;
   /** 本局已宣言听牌的玩家（听牌后动作受限且和牌 +1 番） */
   declaredTing?: string[];
+  /** 本局开局时执行了换风调座，前端播放换风动画 */
+  windSwap?: boolean;
+  /** 满四圈整盘结束 */
+  matchEnded?: boolean;
+  /** 测试模式标记：天胡（庄家）/ 地胡（闲家） */
+  testWinKind?: 'heavenly' | 'earthly';
 }
 
 export type GameSnapshot = PlayerViewPayload;
@@ -159,6 +165,19 @@ export interface LobbyState {
   players: LobbyPlayer[];
   handNumber?: number;
   scores?: Record<string, number>;
+  /** 当前圈风 */
+  roundWind?: Wind;
+  /** 当前庄家 */
+  dealerId?: string;
+  /** 四家固定风位顺序（东、南、西、北） */
+  windOrder?: string[];
+  /** 满四圈整盘结束，等待开启新一盘 */
+  matchEnded?: boolean;
+  /** 换风调座待确认状态（仅 status 为 wind_swap 时存在） */
+  windSwap?: {
+    confirmedIds: string[];
+    requiredIds: string[];
+  };
 }
 
 export interface RoomListPayload {

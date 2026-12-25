@@ -8,6 +8,8 @@ export enum RoomStatus {
   Waiting = 'waiting',
   Playing = 'playing',
   Finished = 'finished',
+  /** 换风调座待所有真人确认 */
+  WindSwap = 'wind_swap',
 }
 
 export enum Wind {
@@ -166,6 +168,7 @@ export enum ClientMessageType {
   LeaveRoom = 'leave_room',
   Ready = 'ready',
   StartGame = 'start_game',
+  ConfirmWindSwap = 'confirm_wind_swap',
   Action = 'action',
   ListRooms = 'list_rooms',
   Discover = 'discover',

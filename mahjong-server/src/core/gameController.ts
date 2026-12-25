@@ -12,7 +12,7 @@ import type {
 import type { Clock } from '../ports/clock.js';
 import { applyFanGate } from './fanGate.js';
 import { applyTingToView, canDeclareTing as canDeclareTingState } from './ting.js';
-import { ClientActionType, ErrorCode, RejectionCode } from './enums.js';
+import { ClientActionType, ErrorCode, RejectionCode, Wind } from './enums.js';
 import { RULES_VERSION, toMcrRoundAction } from './protocol.js';
 import type { ClientAction, PlayerViewPayload, ProjectedRuleEvent } from './protocol.js';
 import { SEAT_IDS } from './types.js';
@@ -28,6 +28,12 @@ export interface ViewMeta {
   scoreboard: ScoreboardState;
   /** 本局已宣言听牌的玩家 */
   tingPlayers?: readonly string[];
+  /** 本局开局时执行了换风调座 */
+  windSwap?: boolean;
+  /** 满四圈整盘结束 */
+  matchEnded?: boolean;
+  /** 测试模式标记：天胡（庄家）/ 地胡（闲家） */
+  testWinKind?: 'heavenly' | 'earthly';
 }
 
 export interface ApplyActionSuccess {
@@ -48,12 +54,24 @@ export type ApplyActionResult = ApplyActionSuccess | ApplyActionFailure;
 export class GameController {
   constructor(private readonly clock: Clock) {}
 
-  createRound(settings: RoomSettings, seed?: number): McrRoundState {
+  createRound(
+    settings: RoomSettings,
+    seed?: number,
+    options?: {
+      dealerId?: string;
+      playerOrder?: readonly string[];
+      roundWind?: RoomSettings['roundWind'];
+      testWinnerId?: string;
+    },
+  ): McrRoundState {
     applyFanGate(settings.requireEightFan);
+    const playerIds = [...(options?.playerOrder ?? SEAT_IDS)] as [string, string, string, string];
     return createMcrRound({
-      playerIds: [...SEAT_IDS],
+      playerIds,
       seed: seed ?? randomSeed(),
-      roundWind: settings.roundWind,
+      roundWind: options?.roundWind ?? settings.roundWind,
+      ...(options?.dealerId ? { dealerId: options.dealerId } : {}),
+      ...(options?.testWinnerId ? { testWinnerId: options.testWinnerId } : {}),
     });
   }
 
@@ -126,7 +144,7 @@ export class GameController {
       lastDiscard: meta.lastDiscard,
       roomSettings: {
         requireEightFan: settings.requireEightFan,
-        roundWind: settings.roundWind,
+        roundWind: state.roundWind as Wind,
         botLevel: settings.botLevel,
         feltTheme: settings.feltTheme,
         minFan: settings.requireEightFan ? 8 : 0,
@@ -134,6 +152,9 @@ export class GameController {
       scoreboard: meta.scoreboard,
       declaredTing: [...(meta.tingPlayers ?? [])],
       winningHand: buildWinningHand(state),
+      ...(meta.windSwap ? { windSwap: true } : {}),
+      ...(meta.matchEnded ? { matchEnded: true } : {}),
+      ...(meta.testWinKind ? { testWinKind: meta.testWinKind } : {}),
     };
   }
 }

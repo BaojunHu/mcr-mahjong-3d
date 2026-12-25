@@ -89,6 +89,12 @@ export interface PlayerViewPayload {
   winningHand?: WinningHandInfo | null;
   /** 本局已宣言听牌的玩家（听牌后动作受限且和牌 +1 番） */
   declaredTing: string[];
+  /** 本局开局时执行了换风调座，前端需播放换风动画 */
+  windSwap?: boolean;
+  /** 本局结束后满四圈整盘结束 */
+  matchEnded?: boolean;
+  /** 测试模式标记：天胡（庄家）/ 地胡（闲家） */
+  testWinKind?: 'heavenly' | 'earthly';
 }
 
 /** 已按观看者裁剪的规则事件（隐藏信息置 null），附带牌局级递增序号。 */
@@ -140,6 +146,10 @@ export interface ReadyPayload {
   ready?: boolean;
 }
 
+export interface ConfirmWindSwapPayload {
+  roomId: string;
+}
+
 export interface ActionPayload {
   roomId: string;
   action: ClientAction;
@@ -157,6 +167,7 @@ export type ClientMessage =
   | { type: ClientMessageType.LeaveRoom; payload: LeaveRoomPayload }
   | { type: ClientMessageType.Ready; payload: ReadyPayload }
   | { type: ClientMessageType.StartGame; payload: StartGamePayload }
+  | { type: ClientMessageType.ConfirmWindSwap; payload: ConfirmWindSwapPayload }
   | { type: ClientMessageType.Action; payload: ActionPayload }
   | { type: ClientMessageType.ListRooms; payload: Record<string, never> }
   | { type: ClientMessageType.Discover; payload: Record<string, never> }
@@ -246,6 +257,7 @@ const roomSettingsSchema = z
     roundWind: windSchema.optional(),
     botLevel: botLevelSchema.optional(),
     feltTheme: feltThemeSchema.optional(),
+    testInstantWin: z.boolean().optional(),
   })
   .strict();
 
@@ -337,6 +349,7 @@ const payloadSchemas = {
     ready: z.boolean().optional(),
   }),
   [ClientMessageType.StartGame]: z.object({ roomId: roomIdSchema }),
+  [ClientMessageType.ConfirmWindSwap]: z.object({ roomId: roomIdSchema }),
   [ClientMessageType.Action]: z.object({
     roomId: roomIdSchema,
     action: clientActionSchema,

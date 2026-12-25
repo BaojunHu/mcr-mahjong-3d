@@ -1,0 +1,111 @@
+diff --git a/node_modules/miaoda-game-mcr-mahjong-rules/dist/rules.js b/node_modules/miaoda-game-mcr-mahjong-rules/dist/rules.js
+--- a/node_modules/miaoda-game-mcr-mahjong-rules/dist/rules.js
++++ b/node_modules/miaoda-game-mcr-mahjong-rules/dist/rules.js
+@@ -37,6 +37,52 @@
+         if (!replaceFlowers(remaining, hands[playerId], flowers[playerId])) {
+             throw new Error('mcr-mahjong-rules: wall exhausted during initial flower replacement.');
+         }
++    }
++    if (config.testWinnerId !== undefined) {
++        if (typeof config.testWinnerId !== 'string' || !config.playerIds.includes(config.testWinnerId)) {
++            throw new Error('mcr-mahjong-rules: testWinnerId must be one of playerIds.');
++        }
++        const testWinnerId = config.testWinnerId;
++        const dealerWins = testWinnerId === dealerId;
++        const orphanFaces = ['1m', '9m', '1p', '9p', '1s', '9s', 'E', 'S', 'W', 'N', 'C', 'F', 'P'];
++        const pool = [];
++        for (const playerId of config.playerIds) {
++            for (const tile of hands[playerId]) pool.push(tile);
++            hands[playerId] = [];
++        }
++        const wallFlowers = [];
++        for (const tile of remaining) {
++            if (isMcrFlowerTile(tile.face)) wallFlowers.push(tile);
++            else pool.push(tile);
++        }
++        const takeByFace = (face) => {
++            const index = pool.findIndex((tile) => tile.face === face);
++            if (index < 0) throw new Error(`mcr-mahjong-rules: test rig missing tile ${face}.`);
++            return pool.splice(index, 1)[0];
++        };
++        const winnerHand = [];
++        for (const face of orphanFaces) winnerHand.push(takeByFace(face));
++        let dealerDiscardTile = null;
++        if (dealerWins) {
++            winnerHand.push(takeByFace('1m'));
++        } else {
++            dealerDiscardTile = takeByFace('1m');
++        }
++        hands[testWinnerId] = winnerHand;
++        for (const playerId of config.playerIds) {
++            if (playerId === testWinnerId) continue;
++            const count = playerId === dealerId ? 14 : 13;
++            const hand = [];
++            if (!dealerWins && playerId === dealerId) hand.push(dealerDiscardTile);
++            while (hand.length < count) {
++                const tile = pool.shift();
++                if (!tile) throw new Error('mcr-mahjong-rules: test rig pool exhausted.');
++                hand.push(tile);
++            }
++            hands[playerId] = hand;
++        }
++        remaining.length = 0;
++        remaining.push(...pool, ...wallFlowers);
+     }
+     const players = Object.fromEntries(config.playerIds.map((id, index) => [
+         id,
+@@ -73,6 +119,7 @@
+         winResult: null,
+         drawResult: null,
+     };
++    if (config.testWinnerId !== undefined) state.testWinnerId = config.testWinnerId;
+     assertValid(state);
+     return structuredClone(state);
+ }
+@@ -451,6 +498,7 @@
+         dealerId: state.dealerId,
+         seed: state.initialSeed,
+         roundWind: state.roundWind,
++        ...(typeof state.testWinnerId === 'string' ? { testWinnerId: state.testWinnerId } : {}),
+     }, state.actionHistory);
+     if (!replay.ok) {
+         return {
+@@ -740,7 +788,7 @@
+         declaredMelds,
+         winningTile: discard.face,
+         roundWind: state.roundWind,
+-        seatWind: seatWind(state.players[playerId].seat),
++        seatWind: fixedSeatWind(state, playerId),
+         event: {
+             source: 'discard',
+             lastWallEvent: state.wall.length === 0 && state.turnSource === 'wall',
+@@ -769,7 +817,7 @@
+         declaredMelds: analysisDeclaredMelds(state, playerId),
+         winningTile: winningTile.face,
+         roundWind: state.roundWind,
+-        seatWind: seatWind(state.players[playerId].seat),
++        seatWind: fixedSeatWind(state, playerId),
+         event: {
+             source,
+             lastWallEvent: source === 'wall' && state.wall.length === 0,
+@@ -790,7 +838,7 @@
+         declaredMelds: analysisDeclaredMelds(state, playerId),
+         winningTile: winningTile.face,
+         roundWind: state.roundWind,
+-        seatWind: seatWind(state.players[playerId].seat),
++        seatWind: fixedSeatWind(state, playerId),
+         event: {
+             source: 'robbed-kong',
+             lastWallEvent: false,
+@@ -845,6 +893,11 @@
+ }
+ function seatWind(seat) {
+     return { east: 'E', south: 'S', west: 'W', north: 'N' }[seat];
++}
++/** 门风固定按牌桌风位顺序（playerOrder 第 0~3 位 = 东、南、西、北），不随庄家变化。 */
++function fixedSeatWind(state, playerId) {
++    const index = state.playerOrder.indexOf(playerId);
++    return seatWind(SEATS[index] ?? 'east');
+ }
+ function settlementFor(state, winnerId, discarderId, analysis) {
+     const winner = state.playerOrder.indexOf(winnerId);
