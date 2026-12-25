@@ -1,0 +1,25 @@
+{
+  "name": "mcr-mahjong-3d",
+  "private": true,
+  "version": "0.1.0",
+  "description": "国标麻将 3D 根目录聚合脚本：统一启动 mahjong-3d-web 与 mahjong-server",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "dev:lan": "node scripts/dev.mjs --lan",
+    "dev:remote": "node scripts/dev.mjs --remote",
+    "dev:web": "npm --prefix mahjong-3d-web run dev",
+    "dev:server": "npm --prefix mahjong-server run dev:lan",
+    "dev:server:lan": "npm --prefix mahjong-server run dev:lan",
+    "dev:server:remote": "npm --prefix mahjong-server run dev:remote",
+    "build": "npm run build:web && npm run build:server",
+    "build:web": "npm --prefix mahjong-3d-web run build",
+    "build:server": "npm --prefix mahjong-server run build",
+    "typecheck": "npm --prefix mahjong-3d-web run typecheck && npm --prefix mahjong-server run typecheck",
+    "test": "npm --prefix mahjong-server run test",
+    "audit:rules": "npm --prefix mahjong-3d-web run audit:rules",
+    "install:all": "npm --prefix mahjong-3d-web install && npm --prefix mahjong-server install"
+  }
+}
