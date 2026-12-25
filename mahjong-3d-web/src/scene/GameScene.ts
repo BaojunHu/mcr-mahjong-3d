@@ -389,13 +389,15 @@ export class GameScene {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
-    this.fitCamera();
+    this.fitCamera(h);
     this.renderer.render(this.scene, this.camera);
   };
 
-  private fitCamera(): void {
+  private fitCamera(viewHeight: number = window.innerHeight): void {
     const aspect = this.camera.aspect;
     const portrait = aspect < 0.82;
+    // 手机横屏 / 竖屏 CSS 旋转后可用高度很小（≤480），HUD 也更紧凑，取景需要为顶栏与底部提示留更窄的安全边距
+    const compact = viewHeight <= 480;
     const fov = portrait ? 40 : 34;
     const elev = portrait ? 1.14 : 0.93;
     const side = portrait ? TABLE.half - 0.42 : TABLE.half + 0.22;
@@ -438,8 +440,8 @@ export class GameScene {
       // 预留 UI 遮挡区：顶部顶栏、底部提示条与左右安全边距
       const marginLeft = 0.03;
       const marginRight = 0.03;
-      const marginTop = aspect < 0.82 ? 0.125 : 0.095;
-      const marginBottom = aspect < 0.82 ? 0.08 : 0.06;
+      const marginTop = portrait ? 0.125 : compact ? 0.13 : 0.095;
+      const marginBottom = portrait ? 0.08 : compact ? 0.085 : 0.06;
       const safeMinX = -1 + 2 * marginLeft;
       const safeMaxX = 1 - 2 * marginRight;
       const safeMinY = -1 + 2 * marginBottom;

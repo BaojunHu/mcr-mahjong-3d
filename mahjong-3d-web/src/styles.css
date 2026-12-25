@@ -616,7 +616,7 @@ html.force-landscape #app {
   justify-content: center;
   align-items: center;
   gap: 8px;
-  max-width: min(880px, 94vw);
+  max-width: min(880px, calc(var(--app-width) - 24px));
 }
 
 .action-btn {
@@ -781,7 +781,7 @@ html.force-landscape #app {
   flex-direction: column;
   align-items: flex-end;
   pointer-events: none;
-  max-width: min(640px, 78vw);
+  max-width: min(640px, calc(var(--app-width) - 24px));
 }
 
 .action-dock.hidden {
@@ -842,7 +842,7 @@ html.force-landscape #app {
   box-shadow: 0 6px 16px rgba(86, 60, 34, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.8);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
-  max-width: min(360px, 90vw);
+  max-width: min(360px, calc(var(--app-width) - 24px));
   text-align: center;
   white-space: normal;
 }
@@ -1431,9 +1431,11 @@ html.force-landscape #app {
 
 /* ---------- 创建房间 / 对局设置 ---------- */
 .room-card {
-  width: min(540px, 94vw);
-  max-height: 88vh;
+  width: min(540px, calc(var(--app-width) - 24px));
+  max-height: calc(var(--app-height) - 20px);
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
   padding: 24px 24px 20px;
   border-radius: 24px;
   animation: cardIn 0.32s cubic-bezier(0.2, 0.9, 0.3, 1.1) both;
@@ -1453,7 +1455,7 @@ html.force-landscape #app {
 }
 
 .name-card {
-  width: min(440px, 94vw);
+  width: min(440px, calc(var(--app-width) - 24px));
 }
 
 .name-field {
@@ -3126,7 +3128,7 @@ html.force-landscape #app {
 }
 
 .score-history {
-  max-height: 42vh;
+  max-height: calc(var(--app-height) * 0.42);
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -3233,9 +3235,11 @@ html.force-landscape #app {
 
 /* ---------- 快捷测试 / Mock 弹窗 ---------- */
 .mock-card {
-  width: min(680px, 94vw);
-  max-height: 88vh;
+  width: min(680px, calc(var(--app-width) - 24px));
+  max-height: calc(var(--app-height) - 20px);
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
   padding: 24px 24px 18px;
   border-radius: 24px;
   animation: cardIn 0.32s cubic-bezier(0.2, 0.9, 0.3, 1.1) both;
@@ -3372,9 +3376,11 @@ html.force-landscape #app {
 
 /* 记分板等弹窗仍在使用的通用卡片与眉题 */
 .result-card {
-  width: min(520px, 94vw);
-  max-height: 84vh;
+  width: min(520px, calc(var(--app-width) - 24px));
+  max-height: calc(var(--app-height) - 20px);
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
   padding: 24px 24px 20px;
   border-radius: 24px;
   animation: cardIn 0.32s cubic-bezier(0.2, 0.9, 0.3, 1.1) both;
@@ -3407,10 +3413,13 @@ html.force-landscape #app {
 
 .rc-a {
   position: relative;
-  width: min(540px, 94vw);
-  max-height: 88vh;
+  width: min(540px, calc(var(--app-width) - 20px));
+  max-height: calc(var(--app-height) - 20px);
   overflow-x: hidden;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
   border-radius: 26px;
   background: linear-gradient(165deg, #fffdf8 0%, #fbf3e3 58%, #f7ecd8 100%);
   box-shadow:
@@ -4401,7 +4410,7 @@ html.force-landscape #app {
 }
 
 .confirm-card {
-  width: min(420px, 94vw);
+  width: min(420px, calc(var(--app-width) - 24px));
   animation: cardIn 0.24s cubic-bezier(0.2, 0.9, 0.3, 1.1) both;
 }
 
@@ -4409,3 +4418,892 @@ html.force-landscape #app {
   margin-top: 18px;
 }
 
+/* ============================================================
+   移动端紧凑适配
+   html.compact-ui 由 screenOrientation.ts 在「手机（短边 ≤ 480）」时挂到 html 上：
+   - 手机横屏（844×390 / 667×375 / 740×360 …）
+   - 手机竖屏（CSS 旋转兜底 html.force-landscape 时短边同样是 390 左右）
+   桌面与平板不会带该 class，样式保持原样。
+   ============================================================ */
+
+/* ---------- 顶栏：压成单行 ---------- */
+html.compact-ui .topbar {
+  top: calc(6px + env(safe-area-inset-top));
+  width: calc(var(--app-width) - 12px);
+  max-width: calc(var(--app-width) - 12px);
+  padding: 5px 8px;
+  gap: 8px;
+  border-radius: 16px;
+  flex-wrap: nowrap;
+  row-gap: 0;
+  justify-content: space-between;
+}
+
+html.compact-ui .brand {
+  gap: 6px;
+  flex: none;
+}
+
+html.compact-ui .brand-mark {
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  font-size: 17px;
+}
+
+html.compact-ui .brand-text {
+  display: none;
+}
+
+@media (min-width: 740px) {
+  html.compact-ui .brand-text {
+    display: flex;
+  }
+}
+
+html.compact-ui .brand-title {
+  font-size: 14px;
+  gap: 4px;
+}
+
+html.compact-ui .brand-sub {
+  display: none;
+}
+
+html.compact-ui .brand-em {
+  font-size: 9px;
+  padding: 1px 4px;
+  border-radius: 4px;
+}
+
+html.compact-ui .top-status {
+  flex: 0 1 auto;
+  min-width: 0;
+  gap: 4px;
+  flex-wrap: nowrap;
+  justify-content: flex-start;
+  overflow: hidden;
+}
+
+html.compact-ui .pill {
+  font-size: 10px;
+  padding: 4px 7px;
+}
+
+html.compact-ui .top-actions {
+  flex: none;
+  gap: 4px;
+}
+
+/* 调试类入口不在手机顶栏占位（桌面端仍可见） */
+html.compact-ui .top-actions .mock-toggle,
+html.compact-ui .top-actions a.btn,
+html.compact-ui .top-actions .port-toggle {
+  display: none;
+}
+
+html.compact-ui .btn.small {
+  padding: 6px 9px;
+  font-size: 11px;
+  border-radius: 10px;
+}
+
+/* ---------- 底部提示条：贴底收薄，避开 3D 手牌 ---------- */
+html.compact-ui .bottom-bar {
+  bottom: calc(4px + env(safe-area-inset-bottom));
+  gap: 4px;
+  max-width: calc(var(--app-width) - 12px);
+}
+
+html.compact-ui .hint-row {
+  padding: 3px 10px;
+}
+
+html.compact-ui .hint-text {
+  font-size: 10px;
+  line-height: 1.3;
+}
+
+html.compact-ui .toast {
+  bottom: calc(56px + env(safe-area-inset-bottom));
+  font-size: 11px;
+  padding: 7px 13px;
+}
+
+/* ---------- 手牌上方操作按钮：收小，减少对牌桌遮挡 ---------- */
+html.compact-ui .action-dock .action-row {
+  gap: 6px;
+}
+
+html.compact-ui .action-btn {
+  min-width: 54px;
+  padding: 6px 10px;
+  gap: 3px;
+  border-radius: 12px;
+}
+
+html.compact-ui .action-btn .btn-main {
+  font-size: 12px;
+}
+
+html.compact-ui .btn-sprite-wrap {
+  min-width: 64px;
+  min-height: 48px;
+  padding: 2px 4px;
+}
+
+html.compact-ui .action-sprite {
+  height: 50px;
+  max-width: 92px;
+}
+
+html.compact-ui .action-btn.win .action-sprite {
+  height: 58px;
+  max-width: 98px;
+}
+
+html.compact-ui .action-btn.ghost .btn-sprite-wrap {
+  min-width: 50px;
+  min-height: 38px;
+}
+
+html.compact-ui .action-btn.ghost .action-sprite {
+  height: 38px;
+  max-width: 64px;
+}
+
+html.compact-ui .action-notice {
+  margin-bottom: 4px;
+  padding: 4px 10px;
+  font-size: 10.5px;
+  max-width: min(340px, calc(var(--app-width) - 24px));
+}
+
+html.compact-ui .action-btn.has-tiles {
+  min-width: 64px;
+  padding: 5px 7px;
+}
+
+html.compact-ui .action-btn.has-tiles .btn-main {
+  font-size: 12px;
+}
+
+html.compact-ui .action-btn.has-tiles.win .btn-main {
+  font-size: 14px;
+}
+
+html.compact-ui .tile-thumb {
+  width: 26px;
+  height: 35px;
+}
+
+html.compact-ui .action-btn.has-tiles.win .tile-thumb {
+  width: 32px;
+  height: 43px;
+}
+
+html.compact-ui .tile-row {
+  gap: 6px;
+}
+
+/* ---------- 右侧听牌控件 ---------- */
+html.compact-ui .ting-dock {
+  right: 8px;
+  width: 78px;
+  height: 78px;
+}
+
+html.compact-ui .ting-fab {
+  bottom: calc(100% + 6px);
+  width: 58px;
+  height: 58px;
+}
+
+html.compact-ui .ting-bulb {
+  width: 46px;
+  height: 46px;
+}
+
+html.compact-ui .ting-badge {
+  width: 26px;
+  height: 26px;
+  font-size: 15px;
+}
+
+html.compact-ui .ting-hint {
+  right: calc(100% + 10px);
+  top: -54px;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 13px;
+  max-width: min(280px, calc(var(--app-width) - 140px));
+}
+
+html.compact-ui .ting-title {
+  font-size: 11px;
+}
+
+html.compact-ui .ting-item {
+  padding: 3px 6px 3px 4px;
+}
+
+html.compact-ui .ting-tile {
+  width: 24px;
+  height: 32px;
+}
+
+html.compact-ui .ting-declared-label {
+  padding: 1px 7px;
+  font-size: 10px;
+}
+
+html.compact-ui .score-fab {
+  left: 6px;
+  padding: 6px 9px;
+  font-size: 10.5px;
+}
+
+html.compact-ui .pause-chip {
+  right: 8px;
+  bottom: calc(34px + env(safe-area-inset-bottom));
+  padding: 6px 9px;
+  font-size: 10.5px;
+}
+
+/* ---------- 弹窗通用：紧凑边距 ---------- */
+html.compact-ui .modal-backdrop {
+  padding: 8px;
+}
+
+/* ---------- 结算卡（鎏金庆功）：压缩 + 底部按钮吸底 ---------- */
+html.compact-ui .rc-a {
+  width: min(720px, calc(var(--app-width) - 16px));
+  max-height: calc(var(--app-height) - 16px);
+  border-radius: 18px;
+}
+
+html.compact-ui .a-hero {
+  min-height: 0;
+  padding: 9px 14px 11px;
+}
+
+html.compact-ui .a-head {
+  padding-right: 92px;
+}
+
+html.compact-ui .a-kicker {
+  gap: 5px;
+  padding: 3px 8px;
+  font-size: 9px;
+}
+
+html.compact-ui .a-kicker i {
+  width: 5px;
+  height: 5px;
+}
+
+html.compact-ui .a-title {
+  margin: 5px 0 6px;
+  font-size: 20px;
+  line-height: 1.1;
+}
+
+html.compact-ui .a-tags {
+  gap: 4px;
+}
+
+html.compact-ui .a-tag {
+  padding: 3px 7px;
+  font-size: 10px;
+}
+
+html.compact-ui .a-badge {
+  right: 12px;
+  top: 6px;
+  width: 86px;
+  height: 86px;
+}
+
+html.compact-ui .a-badge-disc {
+  width: 64px;
+  height: 64px;
+}
+
+html.compact-ui .a-badge-label {
+  font-size: 8px;
+}
+
+html.compact-ui .a-badge-value {
+  font-size: 28px;
+}
+
+html.compact-ui .a-badge-unit {
+  margin-top: 0;
+  font-size: 8.5px;
+}
+
+html.compact-ui .a-body {
+  padding: 8px 12px 8px;
+}
+
+html.compact-ui .a-sec {
+  margin-bottom: 8px;
+}
+
+html.compact-ui .a-sec-head {
+  margin-bottom: 4px;
+}
+
+html.compact-ui .a-sec-title {
+  font-size: 12px;
+}
+
+html.compact-ui .a-sec-title::before {
+  height: 10px;
+  margin-right: 5px;
+}
+
+html.compact-ui .a-sec-sub {
+  font-size: 10px;
+}
+
+html.compact-ui .a-hand {
+  gap: 5px;
+  padding: 6px 8px;
+  border-radius: 12px;
+}
+
+html.compact-ui .a-hgroup {
+  gap: 6px;
+}
+
+html.compact-ui .a-hlabel {
+  min-width: 42px;
+  padding: 3px 5px;
+  border-radius: 6px;
+  font-size: 9.5px;
+}
+
+html.compact-ui .a-htiles {
+  gap: 3px;
+}
+
+html.compact-ui .a-htiles .a-tile {
+  width: 24px;
+  height: 32px;
+  border-radius: 4px;
+}
+
+html.compact-ui .a-winmark {
+  top: -5px;
+  right: -5px;
+  width: 14px;
+  height: 14px;
+  font-size: 8px;
+}
+
+html.compact-ui .a-fans {
+  gap: 5px;
+}
+
+html.compact-ui .a-fan {
+  gap: 5px;
+  padding: 4px 7px;
+  border-radius: 9px;
+  font-size: 11px;
+}
+
+html.compact-ui .a-fan em {
+  font-size: 9.5px;
+}
+
+html.compact-ui .a-fan-pts {
+  padding: 1px 5px;
+  font-size: 9.5px;
+}
+
+html.compact-ui .a-settle {
+  margin-top: 6px;
+  gap: 6px;
+}
+
+html.compact-ui .a-scard {
+  gap: 2px;
+  padding: 6px 4px 5px;
+  border-radius: 10px;
+}
+
+html.compact-ui .a-crown {
+  top: -7px;
+  padding: 1px 7px;
+  font-size: 8.5px;
+}
+
+html.compact-ui .a-sname {
+  font-size: 10px;
+}
+
+html.compact-ui .a-sval {
+  font-size: 15px;
+}
+
+html.compact-ui .a-sval.zero {
+  font-size: 12px;
+}
+
+html.compact-ui .a-empty {
+  padding: 12px 10px;
+  border-radius: 12px;
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+html.compact-ui .a-fans .a-empty {
+  padding: 10px;
+  font-size: 10.5px;
+}
+
+/* 结算卡滚动时「再来一局 / 离开房间」始终贴在卡片底部可见 */
+html.compact-ui .a-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 4;
+  margin-top: 8px;
+  padding: 8px 0 2px;
+  background: linear-gradient(180deg, rgba(251, 243, 227, 0) 0%, rgba(251, 243, 227, 0.97) 42%);
+}
+
+html.compact-ui .rc-a .rc-btn {
+  padding: 9px 14px;
+  font-size: 13px;
+}
+
+/* ---------- 创建房间 / 快捷测试 / 昵称 / 确认弹窗 ---------- */
+html.compact-ui .room-card,
+html.compact-ui .mock-card {
+  width: min(620px, calc(var(--app-width) - 16px));
+  max-height: calc(var(--app-height) - 16px);
+  padding: 12px 12px 10px;
+  border-radius: 16px;
+}
+
+html.compact-ui .result-kicker {
+  font-size: 9px;
+  letter-spacing: 0.18em;
+}
+
+html.compact-ui .room-title {
+  margin: 2px 0 2px;
+  font-size: 20px;
+}
+
+html.compact-ui .room-subtitle {
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+html.compact-ui .room-settings {
+  gap: 6px;
+  margin: 8px 0 10px;
+}
+
+html.compact-ui .setting-row {
+  gap: 10px;
+  padding: 7px 9px;
+  border-radius: 11px;
+}
+
+html.compact-ui .setting-info {
+  gap: 2px;
+}
+
+html.compact-ui .setting-name {
+  font-size: 12px;
+}
+
+html.compact-ui .setting-desc {
+  font-size: 10px;
+  line-height: 1.35;
+}
+
+html.compact-ui .segmented {
+  padding: 2px;
+  border-radius: 10px;
+}
+
+html.compact-ui .segmented-item {
+  padding: 5px 8px;
+  border-radius: 8px;
+  font-size: 11px;
+}
+
+html.compact-ui .switch,
+html.compact-ui .switch-track {
+  width: 44px;
+  height: 25px;
+}
+
+html.compact-ui .switch-thumb {
+  top: 3px;
+  left: 3px;
+  width: 19px;
+  height: 19px;
+}
+
+html.compact-ui .switch input:checked + .switch-track .switch-thumb {
+  transform: translateX(19px);
+}
+
+html.compact-ui .room-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  margin: 0 -12px -10px;
+  padding: 8px 12px 10px;
+  background: linear-gradient(180deg, rgba(255, 250, 241, 0) 0%, rgba(255, 250, 241, 0.98) 40%);
+  border-radius: 0 0 16px 16px;
+}
+
+html.compact-ui .room-actions .btn {
+  padding: 8px 16px;
+  font-size: 12.5px;
+}
+
+html.compact-ui .name-field {
+  margin: 10px 0 12px;
+}
+
+html.compact-ui .confirm-card .room-actions {
+  margin-top: 10px;
+}
+
+html.compact-ui .mock-head {
+  margin-bottom: 8px;
+}
+
+html.compact-ui .mock-grid {
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+html.compact-ui .mock-item {
+  padding: 6px 8px;
+  border-radius: 11px;
+}
+
+html.compact-ui .mock-item-label {
+  font-size: 13px;
+}
+
+html.compact-ui .mock-item-desc {
+  font-size: 10px;
+}
+
+html.compact-ui .mock-foot {
+  gap: 8px;
+}
+
+html.compact-ui .mock-note {
+  font-size: 10px;
+}
+
+/* ---------- 记分板 ---------- */
+html.compact-ui .score-card {
+  padding: 12px 12px 10px;
+  border-radius: 16px;
+}
+
+html.compact-ui .score-head {
+  margin-bottom: 8px;
+}
+
+html.compact-ui .score-title {
+  font-size: 20px;
+}
+
+html.compact-ui .score-subtitle {
+  font-size: 11px;
+}
+
+html.compact-ui .score-totals {
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+html.compact-ui .score-total-item {
+  gap: 3px;
+  padding: 7px 8px;
+  border-radius: 10px;
+}
+
+html.compact-ui .score-total-name {
+  font-size: 10px;
+}
+
+html.compact-ui .score-total-value {
+  font-size: 18px;
+}
+
+html.compact-ui .score-section-title {
+  margin-bottom: 5px;
+  font-size: 12px;
+}
+
+html.compact-ui .score-history {
+  gap: 6px;
+  margin-bottom: 8px;
+  max-height: calc(var(--app-height) * 0.36);
+}
+
+html.compact-ui .score-hand {
+  padding: 7px 9px;
+  border-radius: 11px;
+}
+
+html.compact-ui .score-hand-index {
+  font-size: 11px;
+}
+
+html.compact-ui .score-hand-result {
+  font-size: 10.5px;
+}
+
+html.compact-ui .score-hand-deltas {
+  gap: 4px;
+  margin-top: 5px;
+}
+
+html.compact-ui .score-delta {
+  padding: 4px 6px;
+}
+
+html.compact-ui .score-delta-name {
+  font-size: 9px;
+}
+
+html.compact-ui .score-delta-value {
+  font-size: 11px;
+}
+
+html.compact-ui .score-empty {
+  padding: 16px 10px;
+  font-size: 11px;
+}
+
+/* ---------- 联机大厅：列表视图（手机横屏一屏放完，说明文案让位给按钮） ---------- */
+html.compact-ui .lobby-page {
+  padding: 8px 10px calc(8px + env(safe-area-inset-bottom));
+}
+
+html.compact-ui .lobby-shell {
+  gap: 8px;
+}
+
+html.compact-ui .lobby-brand-mark {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  font-size: 18px;
+}
+
+html.compact-ui .lobby-title {
+  font-size: 19px;
+}
+
+html.compact-ui .lobby-sub {
+  font-size: 10px;
+}
+
+html.compact-ui .lobby-status {
+  padding: 5px 9px;
+  font-size: 11px;
+}
+
+html.compact-ui .lobby-grid {
+  grid-template-columns: minmax(196px, 232px) minmax(0, 1fr);
+  gap: 10px;
+}
+
+html.compact-ui .lobby-side {
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 15px;
+}
+
+html.compact-ui .lobby-name-field {
+  gap: 3px;
+}
+
+html.compact-ui .lobby-field-label {
+  font-size: 10.5px;
+}
+
+html.compact-ui .lobby-name-input {
+  padding: 7px 9px;
+  font-size: 12.5px;
+  border-radius: 9px;
+}
+
+html.compact-ui .lobby-create-card {
+  gap: 6px;
+  padding-top: 8px;
+}
+
+html.compact-ui .lobby-side-title {
+  font-size: 15px;
+}
+
+/* 手机上把“配置起胡番数与圈风…”这类辅助说明收起，保证创建/刷新按钮在首屏内 */
+html.compact-ui .lobby-side-text {
+  display: none;
+}
+
+html.compact-ui .lobby-create-btn.btn.primary,
+html.compact-ui .lobby-refresh-btn.btn.ghost {
+  padding: 8px 12px;
+  font-size: 12px;
+  border-radius: 10px;
+}
+
+html.compact-ui .lobby-main {
+  gap: 8px;
+}
+
+html.compact-ui .lobby-list-head {
+  padding: 0 2px 4px;
+}
+
+html.compact-ui .lobby-list-title {
+  font-size: 17px;
+}
+
+html.compact-ui .lobby-list-hint {
+  display: none;
+}
+
+html.compact-ui .lobby-room-list {
+  gap: 8px;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+}
+
+html.compact-ui .lobby-room-card {
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 13px;
+}
+
+/* ---------- 联机大厅：等待视图（压扁牌桌 + 底部操作条，保证首屏看到「开始/准备」） ---------- */
+html.compact-ui .lobby-wait-card {
+  gap: 6px;
+}
+
+html.compact-ui .lobby-table {
+  grid-template-columns: minmax(96px, 1fr) minmax(150px, 1.3fr) minmax(96px, 1fr);
+  grid-template-rows: minmax(44px, auto) minmax(76px, auto) minmax(44px, auto);
+  gap: 5px;
+  padding: 6px;
+  border-radius: 18px;
+  box-shadow: inset 0 0 0 4px rgba(13, 42, 36, 0.5), inset 0 0 0 5px rgba(197, 139, 86, 0.42),
+    0 14px 30px rgba(2, 16, 13, 0.42);
+}
+
+html.compact-ui .lobby-seat {
+  min-height: 44px;
+  padding: 4px 7px;
+  gap: 2px;
+  border-radius: 10px;
+}
+
+html.compact-ui .lobby-seat-position {
+  font-size: 9px;
+}
+
+html.compact-ui .lobby-seat-name {
+  font-size: 13px;
+}
+
+html.compact-ui .lobby-seat-status {
+  font-size: 10px;
+}
+
+html.compact-ui .lobby-seat-empty {
+  font-size: 11px;
+}
+
+html.compact-ui .lobby-you-tag {
+  top: 5px;
+  right: 5px;
+  padding: 1px 5px;
+  font-size: 9px;
+}
+
+html.compact-ui .lobby-table-center {
+  gap: 2px;
+  padding: 4px 6px;
+  border-radius: 14px;
+}
+
+html.compact-ui .lobby-code-label {
+  font-size: 9px;
+}
+
+html.compact-ui .lobby-table-code {
+  font-size: 26px;
+  letter-spacing: 0.08em;
+}
+
+html.compact-ui .lobby-copy-btn {
+  padding: 3px 9px;
+  font-size: 10px;
+}
+
+html.compact-ui .lobby-table-room-name {
+  font-size: 10px;
+}
+
+html.compact-ui .lobby-wait-footer {
+  gap: 4px;
+  margin-top: 2px;
+}
+
+html.compact-ui .lobby-room-hint {
+  font-size: 10.5px;
+  line-height: 1.35;
+}
+
+html.compact-ui .lobby-room-actions {
+  gap: 8px;
+}
+
+html.compact-ui .lobby-room-actions .btn {
+  min-width: 120px;
+  padding: 7px 12px;
+  font-size: 12px;
+  border-radius: 10px;
+}
+
+html.compact-ui .lobby-ready-btn.btn.primary {
+  min-width: 140px;
+}
+
+/* 极矮屏（<= 335px，如 568×320 老机型横屏）：等待视图再压一档，保证操作按钮不出屏 */
+@media (max-height: 335px) {
+  html.compact-ui .lobby-table {
+    grid-template-rows: minmax(38px, auto) minmax(62px, auto) minmax(38px, auto);
+    gap: 4px;
+    padding: 4px;
+  }
+
+  html.compact-ui .lobby-seat {
+    min-height: 38px;
+    padding: 3px 6px;
+  }
+
+  html.compact-ui .lobby-room-hint {
+    display: none;
+  }
+
+  html.compact-ui .lobby-room-actions .btn {
+    padding: 6px 12px;
+  }
+}

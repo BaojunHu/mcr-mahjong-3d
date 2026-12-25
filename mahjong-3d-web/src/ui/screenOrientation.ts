@@ -1,9 +1,21 @@
 const FORCE_LANDSCAPE_CLASS = 'force-landscape';
+/** 移动端矮屏（手机横屏 / 竖屏旋转后短边 ≤ 480）时挂在 html 上的紧凑 UI 标记 */
+const COMPACT_UI_CLASS = 'compact-ui';
+/** 触发紧凑 UI 的短边阈值（px）：覆盖 360~430 高的主流手机横屏，不影响平板/桌面 */
+const COMPACT_SHORT_SIDE_LIMIT = 480;
 
 let initialized = false;
 let cssFallbackEnabled = false;
 let nativeLocked = false;
 let gestureBound = false;
+let touchScrollBound = false;
+
+/** 触摸拖动开始滚动的最小位移（px），小于该值仍按点击处理 */
+const TOUCH_SCROLL_DRAG_THRESHOLD = 6;
+/** 惯性滚动每帧衰减系数 */
+const TOUCH_SCROLL_FRICTION = 0.94;
+/** 惯性滚动停止阈值（px/帧） */
+const TOUCH_SCROLL_MIN_VELOCITY = 0.4;
 
 function isMobileDevice(): boolean {
   const ua = navigator.userAgent || '';
@@ -52,6 +64,21 @@ function syncForceLandscape(): void {
 function enableCssFallback(): void {
   cssFallbackEnabled = true;
   syncForceLandscape();
+}
+
+export function isCompactUi(): boolean {
+  return document.documentElement.classList.contains(COMPACT_UI_CLASS);
+}
+
+/** 同步移动端紧凑 UI 标记：手机竖屏（CSS 旋转兜底）与手机横屏都按短边判定。 */
+function syncCompactUi(): void {
+  const shortSide = Math.min(window.innerWidth, window.innerHeight);
+  const compact = isMobileDevice() && shortSide <= COMPACT_SHORT_SIDE_LIMIT;
+  const root = document.documentElement;
+  if (root.classList.contains(COMPACT_UI_CLASS) === compact) return;
+  root.classList.toggle(COMPACT_UI_CLASS, compact);
+  // 紧凑样式会改变 HUD 高度，取景与 3D 点击区域需要重新计算
+  window.requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
 }
 
 function disableCssFallback(): void {
@@ -138,11 +165,138 @@ export function initDisableZoom(): void {
   document.addEventListener('dblclick', prevent, { passive: false });
 }
 
+/** 强制横屏下浏览器不会把旋转后的触控滑动映射到滚动容器（Chromium 实测 scrollTop 恒为 0），这里手动接管纵向滚动。 */
+function bindForceLandscapeScroll(): void {
+  if (touchScrollBound) return;
+  touchScrollBound = true;
+
+  interface DragState {
+    scroller: HTMLElement;
+    startX: number;
+    startTop: number;
+    lastX: number;
+    lastTime: number;
+    velocity: number;
+    dragging: boolean;
+  }
+
+  let active: DragState | null = null;
+  let momentumFrame = 0;
+  let suppressClick = false;
+
+  const stopMomentum = (): void => {
+    if (momentumFrame) window.cancelAnimationFrame(momentumFrame);
+    momentumFrame = 0;
+  };
+
+  const isScrollableY = (el: Element): el is HTMLElement => {
+    if (!(el instanceof HTMLElement)) return false;
+    const style = window.getComputedStyle(el);
+    const scrollable = style.overflowY === 'auto' || style.overflowY === 'scroll';
+    return scrollable && el.scrollHeight > el.clientHeight + 1;
+  };
+
+  const findScrollable = (target: EventTarget | null): HTMLElement | null => {
+    let el = target instanceof Element ? target : null;
+    while (el && el !== document.documentElement) {
+      if (isScrollableY(el)) return el;
+      el = el.parentElement;
+    }
+    return null;
+  };
+
+  const onTouchStart = (ev: TouchEvent): void => {
+    if (!isForcedLandscape() || ev.touches.length !== 1) {
+      active = null;
+      return;
+    }
+    stopMomentum();
+    const scroller = findScrollable(ev.target);
+    if (!scroller) {
+      active = null;
+      return;
+    }
+    const touch = ev.touches[0];
+    active = {
+      scroller,
+      startX: touch.clientX,
+      startTop: scroller.scrollTop,
+      lastX: touch.clientX,
+      lastTime: performance.now(),
+      velocity: 0,
+      dragging: false,
+    };
+  };
+
+  const onTouchMove = (ev: TouchEvent): void => {
+    if (!active || !isForcedLandscape() || ev.touches.length !== 1) return;
+    const touch = ev.touches[0];
+    // 应用整体 rotate(90deg) 后：物理屏向右滑 = 应用内向上滑 = 内容向下滚动
+    const deltaX = touch.clientX - active.startX;
+    if (!active.dragging) {
+      if (Math.abs(deltaX) < TOUCH_SCROLL_DRAG_THRESHOLD) return;
+      active.dragging = true;
+      suppressClick = true;
+    }
+    ev.preventDefault();
+    const now = performance.now();
+    const elapsed = Math.max(1, now - active.lastTime);
+    active.velocity = ((touch.clientX - active.lastX) / elapsed) * 16;
+    active.lastX = touch.clientX;
+    active.lastTime = now;
+    active.scroller.scrollTop = active.startTop + deltaX;
+  };
+
+  const onTouchEnd = (): void => {
+    if (!active) return;
+    const { dragging, velocity, scroller } = active;
+    active = null;
+    if (!dragging) return;
+    window.setTimeout(() => {
+      suppressClick = false;
+    }, 80);
+    let speed = velocity;
+    if (Math.abs(speed) < TOUCH_SCROLL_MIN_VELOCITY) return;
+    const step = (): void => {
+      speed *= TOUCH_SCROLL_FRICTION;
+      if (Math.abs(speed) < TOUCH_SCROLL_MIN_VELOCITY) {
+        momentumFrame = 0;
+        return;
+      }
+      const before = scroller.scrollTop;
+      scroller.scrollTop = before + speed;
+      if (scroller.scrollTop === before) {
+        momentumFrame = 0;
+        return;
+      }
+      momentumFrame = window.requestAnimationFrame(step);
+    };
+    momentumFrame = window.requestAnimationFrame(step);
+  };
+
+  const onClickCapture = (ev: MouseEvent): void => {
+    if (!suppressClick) return;
+    suppressClick = false;
+    ev.stopPropagation();
+    ev.preventDefault();
+  };
+
+  document.addEventListener('touchstart', onTouchStart, { passive: true, capture: true });
+  document.addEventListener('touchmove', onTouchMove, { passive: false, capture: true });
+  document.addEventListener('touchend', onTouchEnd, { passive: true, capture: true });
+  document.addEventListener('touchcancel', onTouchEnd, { passive: true, capture: true });
+  document.addEventListener('click', onClickCapture, true);
+}
+
 /** 移动端自动横屏：优先原生方向锁定，不支持或被拒绝时使用 CSS 旋转兜底。 */
 export function initMobileLandscape(): void {
   if (initialized) return;
   initialized = true;
+  syncCompactUi();
+  window.addEventListener('resize', syncCompactUi);
+  window.addEventListener('orientationchange', syncCompactUi);
   if (!isMobileDevice()) return;
+  bindForceLandscapeScroll();
 
   const syncOnOrientationChange = (): void => {
     if (cssFallbackEnabled) syncForceLandscape();

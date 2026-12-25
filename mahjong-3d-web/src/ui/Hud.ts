@@ -330,7 +330,7 @@ export class Hud {
     this.btnMute.type = 'button';
     this.btnMute.title = '开关音效';
     this.btnMute.addEventListener('click', () => this.callbacks.onToggleMute());
-    this.btnPort = el('button', 'btn ghost small', '数据端口');
+    this.btnPort = el('button', 'btn ghost small port-toggle', '数据端口');
     this.btnPort.type = 'button';
     this.btnPort.title = '查看前端上送口消息';
     this.btnPort.addEventListener('click', () => this.togglePort());
