@@ -5,3 +5,6 @@ dist/
 .DS_Store
 .screenshots/
 .trae-html-share-packages
+# 音频审计工具链（运行时只用 voiceManifest.ts 与 public/audio/voice）
+audio-audit/
+scripts/audio-audit/

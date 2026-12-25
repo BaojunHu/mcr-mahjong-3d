@@ -315,6 +315,80 @@ export enum AudioCue {
   Deal = 'deal',
 }
 
+/** 语音包分类（人工确认后的声音类型） */
+export enum VoiceKind {
+  /** 男生叫牌 */
+  MaleCall = 'male-call',
+  /** 女生叫牌 */
+  FemaleCall = 'female-call',
+  /** 男生台词 */
+  MaleLine = 'male-line',
+  /** 女生台词 */
+  FemaleLine = 'female-line',
+  /** 系统音 */
+  System = 'system',
+  /** 音效 */
+  Sfx = 'sfx',
+  /** 其他 */
+  Other = 'other',
+  /** 未分类 */
+  Untyped = 'untyped',
+}
+
+/** 叫牌动作（吃碰杠胡之外还包含自摸/听牌/补花/流局） */
+export enum VoiceAction {
+  Chow = 'chow',
+  Pung = 'pung',
+  Kong = 'kong',
+  Win = 'win',
+  SelfDraw = 'self-draw',
+  Ting = 'ting',
+  ReplaceFlower = 'replace-flower',
+  DrawHand = 'draw-hand',
+}
+
+/** 台词子类 */
+export enum VoiceLine {
+  /** 听牌宣言 */
+  DeclareTing = 'declare-ting',
+  /** 催人快打 */
+  Hurry = 'hurry',
+  /** 再来一局 */
+  Rematch = 'rematch',
+  /** 离开/告别 */
+  Leave = 'leave',
+  /** 打招呼 */
+  Greet = 'greet',
+  /** 夸赞 */
+  Praise = 'praise',
+  /** 断线吐槽 */
+  Disconnect = 'disconnect',
+  /** 闲聊/其他台词 */
+  Chat = 'chat',
+}
+
+/** 系统音语义 */
+export enum SystemSound {
+  Shuffle = 'shuffle',
+  Dice = 'dice',
+  RoundStart = 'round-start',
+  Ranking = 'ranking',
+  Achievement = 'achievement',
+  Penalty = 'penalty',
+  Trade = 'trade',
+  Tray = 'tray',
+  UiButton = 'ui-button',
+  UiSelect = 'ui-select',
+  UiSort = 'ui-sort',
+  Timer = 'timer',
+  UiClick = 'ui-click',
+  GameOver = 'game-over',
+  Score = 'score',
+  Badge = 'badge',
+  Rank = 'rank',
+  Unknown = 'unknown',
+}
+
 export enum TileSuit {
   /** 万子 */
   Characters = 'm',
