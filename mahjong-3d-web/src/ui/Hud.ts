@@ -129,6 +129,10 @@ export interface HudCallbacks {
   onLoadMock: (id: string) => void;
   onResumeBots: () => void;
   onToggleMute: () => void;
+  /** 打开个人设置（音效/桌布，仅影响自己） */
+  onOpenPersonalSettings: () => void;
+  onPersonalSoundChange: (enabled: boolean) => void;
+  onPersonalFeltThemeChange: (theme: FeltTheme) => void;
   onClearPort: () => void;
   onOpenLobby: () => void;
   onCloseLobby: () => void;
@@ -273,6 +277,10 @@ export class Hud {
   private readonly roomTitle: HTMLElement;
   private readonly roomSub: HTMLElement;
   private readonly roomStartBtn: HTMLButtonElement;
+  private readonly personalModal: HTMLElement;
+  private readonly personalSound: HTMLInputElement;
+  private readonly personalFeltButtons: HTMLButtonElement[] = [];
+  private personalFeltTheme: FeltTheme = DEFAULT_FELT_THEME;
   private readonly lobbyModal: HTMLElement;
   private readonly lobbyClose: HTMLButtonElement;
   private readonly lobbyStatus: HTMLElement;
@@ -358,6 +366,10 @@ export class Hud {
     mockBtn.type = 'button';
     mockBtn.title = '快捷构造吃 / 碰 / 杠 / 听 / 胡等测试局面';
     mockBtn.addEventListener('click', () => this.openMockModal());
+    const personalBtn = el('button', 'btn ghost small', '设置');
+    personalBtn.type = 'button';
+    personalBtn.title = '个人设置：音效与桌布，仅对自己生效';
+    personalBtn.addEventListener('click', () => this.callbacks.onOpenPersonalSettings());
     const debugLink = el('a', 'btn ghost small', '牌面检查');
     debugLink.href = './debug.html';
     debugLink.target = '_blank';
@@ -379,7 +391,16 @@ export class Hud {
     btnNew.type = 'button';
     btnNew.title = '创建房间并设置对局规则';
     btnNew.addEventListener('click', () => this.callbacks.onCreateRoom());
-    topActions.append(lobbyBtn, mockBtn, debugLink, this.btnMute, this.btnPort, this.btnLeaveMatch, btnNew);
+    topActions.append(
+      lobbyBtn,
+      mockBtn,
+      personalBtn,
+      debugLink,
+      this.btnMute,
+      this.btnPort,
+      this.btnLeaveMatch,
+      btnNew,
+    );
     topbar.append(brand, status, topActions);
     this.root.append(topbar);
 
@@ -732,6 +753,69 @@ export class Hud {
     this.roomModal.append(roomCard);
     this.root.append(this.roomModal);
 
+    // 个人设置弹窗（房间内）：音效与桌布只影响当前玩家
+    this.personalModal = el('div', 'modal-backdrop hidden personal-modal');
+    const personalCard = el('div', 'room-card panel');
+    const personalHead = el('div', 'room-head');
+    personalHead.append(
+      el('div', 'result-kicker', 'PERSONAL SETTINGS'),
+      el('h2', 'room-title', '个人设置'),
+      el(
+        'p',
+        'room-subtitle',
+        '房间创建时的配置会作为所有人的默认值；这里的修改只影响你自己，不会改动房间配置或其他人。',
+      ),
+    );
+    const personalList = el('div', 'room-settings');
+
+    const personalSoundRow = el('div', 'setting-row');
+    const personalSoundInfo = el('div', 'setting-info');
+    personalSoundInfo.append(
+      el('span', 'setting-name', '音效'),
+      el('span', 'setting-desc', '默认跟随房间配置；单独切换后仅本机生效。'),
+    );
+    const personalSoundSwitch = el('label', 'switch');
+    this.personalSound = el('input');
+    this.personalSound.type = 'checkbox';
+    this.personalSound.id = 'personal-sound';
+    this.personalSound.addEventListener('change', () => {
+      this.callbacks.onPersonalSoundChange(this.personalSound.checked);
+    });
+    const personalSoundTrack = el('span', 'switch-track');
+    personalSoundTrack.append(el('span', 'switch-thumb'));
+    personalSoundSwitch.append(this.personalSound, personalSoundTrack);
+    personalSoundRow.append(personalSoundInfo, personalSoundSwitch);
+
+    const personalFeltRow = el('div', 'setting-row');
+    const personalFeltInfo = el('div', 'setting-info');
+    personalFeltInfo.append(
+      el('span', 'setting-name', '桌布质感'),
+      el('span', 'setting-desc', '默认跟随房间配置；单独切换后仅本机显示。'),
+    );
+    const personalFeltGroup = el('div', 'segmented');
+    for (const value of FELT_THEME_ORDER) {
+      const btn = el('button', 'segmented-item', FELT_THEME_LABELS[value]);
+      btn.type = 'button';
+      btn.dataset.personalFeltTheme = value;
+      btn.addEventListener('click', () => {
+        this.setPersonalFeltTheme(value);
+        this.callbacks.onPersonalFeltThemeChange(value);
+      });
+      this.personalFeltButtons.push(btn);
+      personalFeltGroup.append(btn);
+    }
+    personalFeltRow.append(personalFeltInfo, personalFeltGroup);
+    personalList.append(personalSoundRow, personalFeltRow);
+
+    const personalActions = el('div', 'room-actions');
+    const personalDone = el('button', 'btn primary', '完成');
+    personalDone.type = 'button';
+    personalDone.addEventListener('click', () => this.hidePersonalSettings());
+    personalActions.append(personalDone);
+    personalCard.append(personalHead, personalList, personalActions);
+    this.personalModal.append(personalCard);
+    this.root.append(this.personalModal);
+
     // 二次确认弹窗（离开对局 / 离开房间等危险操作）
     this.confirmModal = el('div', 'modal-backdrop hidden confirm-modal');
     const confirmCard = el('div', 'room-card confirm-card panel');
@@ -1044,6 +1128,32 @@ export class Hud {
 
   isRoomSettingsOpen(): boolean {
     return !this.roomModal.classList.contains('hidden');
+  }
+
+  showPersonalSettings(settings: { soundEnabled: boolean; feltTheme: FeltTheme }): void {
+    this.personalSound.checked = settings.soundEnabled;
+    this.setPersonalFeltTheme(settings.feltTheme);
+    this.personalModal.classList.remove('hidden');
+    this.callbacks.onUiSound(SystemSound.UiButton);
+  }
+
+  hidePersonalSettings(): void {
+    this.personalModal.classList.add('hidden');
+  }
+
+  isPersonalSettingsOpen(): boolean {
+    return !this.personalModal.classList.contains('hidden');
+  }
+
+  setPersonalSoundEnabled(enabled: boolean): void {
+    this.personalSound.checked = enabled;
+  }
+
+  setPersonalFeltTheme(theme: FeltTheme): void {
+    this.personalFeltTheme = theme;
+    for (const btn of this.personalFeltButtons) {
+      btn.classList.toggle('active', btn.dataset.personalFeltTheme === this.personalFeltTheme);
+    }
   }
 
   configureRoomModal(mode: AppMode): void {
@@ -1812,6 +1922,7 @@ export class Hud {
   setMuted(muted: boolean): void {
     this.btnMute.textContent = muted ? '音效 关' : '音效 开';
     this.btnMute.classList.toggle('off', muted);
+    this.personalSound.checked = !muted;
   }
 
   setPortStatus(text: string): void {

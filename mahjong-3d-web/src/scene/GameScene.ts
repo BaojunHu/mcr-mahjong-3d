@@ -83,6 +83,8 @@ export class GameScene {
   private centerKey = '';
   private feltMaterial: THREE.MeshStandardMaterial | null = null;
   private feltTheme: FeltTheme = FeltTheme.Indigo;
+  /** 玩家个人桌布覆盖（仅本机生效）；为空时跟随房间配置 */
+  private feltThemeOverride: FeltTheme | null = null;
   private feltKey = '';
   private feltLabels: Array<string | null> = [null, null, null, null];
 
@@ -478,6 +480,17 @@ export class GameScene {
     }
   }
 
+  /** 设置/清除玩家个人桌布覆盖：设置后快照里的房间桌布不再覆盖本机显示 */
+  setFeltThemeOverride(theme: FeltTheme | null): void {
+    this.feltThemeOverride = theme;
+    if (theme !== null) {
+      this.setFeltTheme(theme);
+      return;
+    }
+    const roomTheme = this.snapshot?.roomSettings?.feltTheme;
+    if (roomTheme) this.setFeltTheme(roomTheme);
+  }
+
   /** 切换桌布质感主题（供预览与实际对局使用） */
   setFeltTheme(theme: FeltTheme): void {
     if (this.feltTheme === theme) return;
@@ -689,7 +702,7 @@ export class GameScene {
       const playerName = snapshot.scoreboard?.names[pid]?.trim();
       labels[rel] = playerName || role;
     }
-    const theme = snapshot.roomSettings?.feltTheme ?? this.feltTheme;
+    const theme = this.feltThemeOverride ?? snapshot.roomSettings?.feltTheme ?? this.feltTheme;
     const themeChanged = theme !== this.feltTheme;
     const labelsChanged = labels.some((label, idx) => label !== this.feltLabels[idx]);
     if (!themeChanged && !labelsChanged) return;

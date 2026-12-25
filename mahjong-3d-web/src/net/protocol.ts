@@ -64,6 +64,8 @@ export interface RoomSettingsInfo {
   botLevel?: BotLevel;
   /** 牌桌桌布主题 */
   feltTheme?: FeltTheme;
+  /** 房间默认音效开关（创建房间时由房主设置，所有加入者默认继承） */
+  soundEnabled: boolean;
   /** 当前房间的起胡番数阈值（8 番起胡为 8，否则为 0） */
   minFan: number;
 }

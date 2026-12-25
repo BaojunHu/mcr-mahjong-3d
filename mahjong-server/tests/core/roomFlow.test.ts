@@ -37,6 +37,7 @@ describe('房间与牌局流程', () => {
         roundWind: 'E',
         botLevel: 'easy',
         feltTheme: 'indigo',
+        soundEnabled: false,
         minFan: 0,
       });
       expect([...views[i].view.playerOrder]).toEqual(['p0', 'p1', 'p2', 'p3']);

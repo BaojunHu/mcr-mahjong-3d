@@ -147,6 +147,7 @@ export class GameController {
         roundWind: state.roundWind as Wind,
         botLevel: settings.botLevel,
         feltTheme: settings.feltTheme,
+        soundEnabled: settings.soundEnabled,
         minFan: settings.requireEightFan ? 8 : 0,
       },
       scoreboard: meta.scoreboard,

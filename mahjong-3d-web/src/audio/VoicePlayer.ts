@@ -60,6 +60,15 @@ export class VoicePlayer {
   }
 
   setMuted(muted: boolean): void {
+    console.log(
+      '>>> voice.setMuted',
+      JSON.stringify({
+        from: this.muted,
+        to: muted,
+        unlocked: this.unlocked,
+        hasAmbience: Boolean(this.ambience),
+      }),
+    );
     if (this.muted === muted) return;
     this.muted = muted;
     if (this.ambience) this.ambience.volume = muted ? 0 : AMBIENCE_VOLUME;
@@ -84,7 +93,15 @@ export class VoicePlayer {
     audio.loop = true;
     audio.volume = this.muted ? 0 : AMBIENCE_VOLUME;
     this.ambience = audio;
-    if (this.unlocked) void audio.play().catch(() => undefined);
+    console.log(
+      '>>> voice.startAmbience',
+      JSON.stringify({ clipId: clip.id, unlocked: this.unlocked, muted: this.muted, volume: audio.volume }),
+    );
+    if (this.unlocked) {
+      void audio.play().catch((err: unknown) => {
+        console.log('>>> voice.startAmbience play failed', JSON.stringify({ message: String(err) }));
+      });
+    }
   }
 
   stopAmbience(): void {

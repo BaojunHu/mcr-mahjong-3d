@@ -324,10 +324,12 @@ export class RoomManager {
       roundWind: input.settings?.roundWind ?? DEFAULT_ROOM_SETTINGS.roundWind,
       botLevel: input.settings?.botLevel ?? DEFAULT_ROOM_SETTINGS.botLevel,
       feltTheme: input.settings?.feltTheme ?? DEFAULT_ROOM_SETTINGS.feltTheme,
+      soundEnabled: input.settings?.soundEnabled ?? DEFAULT_ROOM_SETTINGS.soundEnabled,
       testInstantWin: input.settings?.testInstantWin ?? DEFAULT_ROOM_SETTINGS.testInstantWin ?? false,
     };
     const userId = input.userId ?? `user-${randomUUID()}`;
     this.assertUserNotInRoom(userId);
+    console.log('>>> server.createRoom settings', JSON.stringify({ inputSettings: input.settings ?? null, settings }));
     const player: PlayerRecord = {
       id: 'p0',
       name: input.playerName,
@@ -1195,7 +1197,9 @@ export class RoomManager {
   }
 
   private settingsInfo(settings: RoomSettings): RoomSettingsInfo {
-    return { ...settings, minFan: settings.requireEightFan ? 8 : 0 };
+    const info: RoomSettingsInfo = { ...settings, minFan: settings.requireEightFan ? 8 : 0 };
+    console.log('>>> server.settingsInfo', JSON.stringify(info));
+    return info;
   }
 
   private toPublicPlayer(player: PlayerRecord): PlayerPublic {
@@ -1347,6 +1351,7 @@ export class RoomManager {
         roundWind: meta.settings.roundWind,
         botLevel: meta.settings.botLevel ?? DEFAULT_ROOM_SETTINGS.botLevel,
         feltTheme: meta.settings.feltTheme ?? FeltTheme.Indigo,
+        soundEnabled: meta.settings.soundEnabled ?? DEFAULT_ROOM_SETTINGS.soundEnabled,
         testInstantWin: meta.settings.testInstantWin ?? false,
       },
       seed: meta.seed,

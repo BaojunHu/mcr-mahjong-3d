@@ -436,6 +436,7 @@ export class LocalGateway implements GameGateway {
         roundWind: this.roundWind,
         botLevel: BotLevel.Easy,
         feltTheme: this.feltTheme,
+        soundEnabled: false,
         minFan: this.requireEightFan ? STANDARD_MIN_FAN : RELAXED_MIN_FAN,
       },
       declaredTing,

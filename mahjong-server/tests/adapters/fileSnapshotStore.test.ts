@@ -20,6 +20,7 @@ function makeSnapshot(roomId: string): RoomSnapshot {
         roundWind: Wind.East,
         botLevel: BotLevel.Easy,
         feltTheme: FeltTheme.Indigo,
+        soundEnabled: false,
       },
       seed: null,
     },

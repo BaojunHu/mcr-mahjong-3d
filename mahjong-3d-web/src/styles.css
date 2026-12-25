@@ -1454,6 +1454,11 @@ html.force-landscape #app {
   z-index: 48;
 }
 
+/* 房间内个人设置：高于大厅页(45)，低于昵称/确认弹窗 */
+.modal-backdrop.personal-modal {
+  z-index: 47;
+}
+
 .name-card {
   width: min(440px, calc(var(--app-width) - 24px));
 }

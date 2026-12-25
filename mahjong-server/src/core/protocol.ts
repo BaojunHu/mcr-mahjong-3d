@@ -257,6 +257,7 @@ const roomSettingsSchema = z
     roundWind: windSchema.optional(),
     botLevel: botLevelSchema.optional(),
     feltTheme: feltThemeSchema.optional(),
+    soundEnabled: z.boolean().optional(),
     testInstantWin: z.boolean().optional(),
   })
   .strict();

@@ -231,6 +231,12 @@ export class MahjongSession {
   private turnWatchKey = '';
   private turnWatchTimers: number[] = [];
   private settings: RoomSettingsState = this.loadSettings();
+  /** 当前所在房间下发的默认表现配置（音效/桌布） */
+  private roomDefaults: { soundEnabled: boolean; feltTheme: FeltTheme } | null = null;
+  private roomDefaultsRoomId: string | null = null;
+  /** 进入房间后玩家个人的本地覆盖（不写回房间、不影响他人）；离开房间时清空 */
+  private soundOverride: boolean | null = null;
+  private feltOverride: FeltTheme | null = null;
 
   constructor(scene: GameScene, audio: AudioManager, hudRoot: HTMLElement) {
     this.scene = scene;
@@ -271,6 +277,9 @@ export class MahjongSession {
       onLoadMock: (id) => this.loadMock(id),
       onResumeBots: () => this.setBotsPaused(false),
       onToggleMute: () => this.toggleMute(),
+      onOpenPersonalSettings: () => this.openPersonalSettings(),
+      onPersonalSoundChange: (enabled) => this.setPersonalSound(enabled),
+      onPersonalFeltThemeChange: (theme) => this.setPersonalFeltTheme(theme),
       onClearPort: () => this.clearPort(),
       onOpenLobby: () => this.openLobby(),
       onCloseLobby: () => this.closeLobby(),
@@ -288,7 +297,7 @@ export class MahjongSession {
     this.hud.setPlayerName(this.playerName);
     this.hud.setPlayerGender(this.playerGender);
     this.applySoundEnabled(this.settings.soundEnabled);
-    this.scene.setFeltTheme(this.settings.feltTheme);
+    this.applyEffectiveFeltTheme();
 
     this.scene.setCallbacks({
       onTileTap: (tileId) => this.handleTileTap(tileId),
@@ -471,6 +480,7 @@ export class MahjongSession {
   private onRemoteRoomState(state: LobbyState | null): void {
     this.lobbyState = state;
     if (!state || this.mode !== AppMode.Remote) return;
+    this.applyRemoteRoomDefaults(state);
     const selfId = this.remoteGateway?.playerId ?? null;
     if (state.status === RoomStatus.WindSwap) {
       this.goRoute(AppRoute.Lobby);
@@ -553,6 +563,10 @@ export class MahjongSession {
     this.hud.hideConfirm();
     this.hud.hideResult();
     this.hud.hideWindSwapConfirm();
+    this.hud.hidePersonalSettings();
+    this.scene.setFeltThemeOverride(null);
+    this.applySoundEnabled(this.settings.soundEnabled);
+    this.applyEffectiveFeltTheme();
     this.goRoute(AppRoute.Lobby);
     this.remoteGateway?.listRooms();
   }
@@ -695,22 +709,33 @@ export class MahjongSession {
       feltTheme: settings.feltTheme,
       soundEnabled: settings.soundEnabled ?? false,
     };
+    console.log(
+      '>>> handleStartRoom',
+      JSON.stringify({ mode: this.mode, formSettings: settings, saved: this.settings }),
+    );
     this.saveSettings();
-    this.applySoundEnabled(this.settings.soundEnabled);
+    this.applyEffectiveSound();
+    this.applyEffectiveFeltTheme();
     this.hud.hideRoomSettings();
     if (this.mode === AppMode.Remote) {
       this.ensureConfirmedPlayerName((playerName) => {
         const gender = this.playerGender;
         if (!gender) return;
+        const payloadSettings = {
+          requireEightFan: settings.requireEightFan,
+          roundWind: settings.roundWind,
+          botLevel: settings.botLevel ?? BotLevel.Easy,
+          feltTheme: settings.feltTheme,
+          soundEnabled: settings.soundEnabled ?? false,
+        };
+        console.log(
+          '>>> handleStartRoom createRoom',
+          JSON.stringify({ playerName, gender, settings: payloadSettings }),
+        );
         this.remoteGateway?.createRoom({
           playerName,
           gender,
-          settings: {
-            requireEightFan: settings.requireEightFan,
-            roundWind: settings.roundWind,
-            botLevel: settings.botLevel ?? BotLevel.Easy,
-            feltTheme: settings.feltTheme,
-          },
+          settings: payloadSettings,
         });
       });
       return;
@@ -746,15 +771,91 @@ export class MahjongSession {
     return this.snapshot;
   }
 
+  /** 进入房间时应用房间配置提供的默认表现（音效/桌布）；同一房间内保留玩家个人覆盖 */
+  private applyRemoteRoomDefaults(state: LobbyState): void {
+    if (this.roomDefaultsRoomId !== state.roomId) {
+      this.roomDefaultsRoomId = state.roomId;
+      this.soundOverride = null;
+      this.feltOverride = null;
+    }
+    this.roomDefaults = {
+      soundEnabled: Boolean(state.settings.soundEnabled),
+      feltTheme: state.settings.feltTheme ?? this.settings.feltTheme,
+    };
+    console.log(
+      '>>> applyRemoteRoomDefaults',
+      JSON.stringify({
+        roomId: state.roomId,
+        status: state.status,
+        roomSettings: state.settings,
+        roomDefaults: this.roomDefaults,
+        soundOverride: this.soundOverride,
+        localSoundEnabled: this.settings.soundEnabled,
+      }),
+    );
+    this.applyEffectiveSound();
+    this.applyEffectiveFeltTheme();
+  }
+
+  private applyEffectiveSound(): void {
+    const enabled = this.soundOverride ?? this.roomDefaults?.soundEnabled ?? this.settings.soundEnabled;
+    console.log(
+      '>>> applyEffectiveSound',
+      JSON.stringify({
+        soundOverride: this.soundOverride,
+        roomDefaultSound: this.roomDefaults?.soundEnabled ?? null,
+        localSoundEnabled: this.settings.soundEnabled,
+        enabled,
+      }),
+    );
+    this.applySoundEnabled(enabled);
+  }
+
+  private applyEffectiveFeltTheme(): void {
+    const theme = this.feltOverride ?? this.roomDefaults?.feltTheme ?? this.settings.feltTheme;
+    this.scene.setFeltThemeOverride(this.feltOverride);
+    this.scene.setFeltTheme(theme);
+    this.hud.setPersonalFeltTheme(theme);
+  }
+
+  private openPersonalSettings(): void {
+    console.log('>>> openPersonalSettings', JSON.stringify({ route: this.currentRoute, mode: this.mode }));
+    if (this.currentRoute !== AppRoute.Game) return;
+    const soundEnabled = this.soundOverride ?? this.roomDefaults?.soundEnabled ?? this.settings.soundEnabled;
+    const feltTheme = this.feltOverride ?? this.roomDefaults?.feltTheme ?? this.settings.feltTheme;
+    this.hud.showPersonalSettings({ soundEnabled, feltTheme });
+  }
+
+  /** 个人音效切换：房间内仅本机覆盖，房间外写入本地偏好 */
+  private setPersonalSound(enabled: boolean): void {
+    if (this.mode === AppMode.Remote && this.roomDefaults) {
+      this.soundOverride = enabled;
+    } else {
+      this.settings.soundEnabled = enabled;
+      this.saveSettings();
+    }
+    this.applyEffectiveSound();
+  }
+
+  /** 个人桌布切换：房间内仅本机显示，房间外写入本地偏好 */
+  private setPersonalFeltTheme(theme: FeltTheme): void {
+    if (this.mode === AppMode.Remote && this.roomDefaults) {
+      this.feltOverride = theme;
+    } else {
+      this.settings.feltTheme = theme;
+      this.saveSettings();
+    }
+    this.applyEffectiveFeltTheme();
+  }
+
   toggleMute(): void {
-    this.settings.soundEnabled = this.muted;
-    this.saveSettings();
-    this.applySoundEnabled(this.settings.soundEnabled);
+    this.setPersonalSound(this.muted);
   }
 
   /** 音效开关统一入口：同时控制合成音效、语音与背景音乐（默认关闭） */
   private applySoundEnabled(enabled: boolean): void {
     this.muted = !enabled;
+    console.log('>>> applySoundEnabled', JSON.stringify({ enabled, muted: this.muted }));
     this.audio.setMuted(this.muted);
     this.voice.setMuted(this.muted);
     this.hud.setMuted(this.muted);

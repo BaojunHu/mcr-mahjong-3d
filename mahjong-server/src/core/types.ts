@@ -21,6 +21,8 @@ export interface RoomSettings {
   roundWind: Wind;
   botLevel: BotLevel;
   feltTheme: FeltTheme;
+  /** 房间默认音效开关：创建房间时由房主设置，作为所有加入者的默认值 */
+  soundEnabled: boolean;
   /** 测试模式：每局随机天胡/地胡立即结算，用于快速验证换庄、换圈与换风 */
   testInstantWin?: boolean;
 }
@@ -34,6 +36,7 @@ export const DEFAULT_ROOM_SETTINGS: RoomSettings = {
   roundWind: Wind.East,
   botLevel: BotLevel.Easy,
   feltTheme: FeltTheme.Indigo,
+  soundEnabled: false,
 };
 
 export interface PlayerRecord {
