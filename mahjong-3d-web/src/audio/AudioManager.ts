@@ -10,7 +10,7 @@ export class AudioManager {
 
   unlock(): void {
     if (this.ctx) {
-      if (this.ctx.state === AudioContextState.Suspended) void this.ctx.resume();
+      this.resumeIfSuspended(this.ctx);
       return;
     }
     const Ctor = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -20,10 +20,21 @@ export class AudioManager {
       this.master = this.ctx.createGain();
       this.master.gain.value = 0.42;
       this.master.connect(this.ctx.destination);
+      this.resumeIfSuspended(this.ctx);
     } catch {
       this.ctx = null;
       this.master = null;
     }
+  }
+
+  /** 共享的 WebAudio 上下文（合成音效与语音共用，须先 unlock） */
+  getContext(): AudioContext | null {
+    return this.ctx;
+  }
+
+  private resumeIfSuspended(ctx: AudioContext): void {
+    if (ctx.state !== AudioContextState.Suspended) return;
+    void ctx.resume().catch(() => {});
   }
 
   setMuted(muted: boolean): void {

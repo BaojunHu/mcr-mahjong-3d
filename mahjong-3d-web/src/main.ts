@@ -1,5 +1,6 @@
 import './styles.css';
 import { AudioManager } from './audio/AudioManager';
+import { preloadVoiceClips } from './audio/voicePreloader';
 import { MahjongSession } from './game/MahjongSession';
 import { AppMode, FeltTheme, RoundPhase, Wind } from './net/enums';
 import {
@@ -11,6 +12,7 @@ import {
 } from './net/protocol';
 import type { Transport } from './net/Transport';
 import { GameScene } from './scene/GameScene';
+import { LoadingOverlay } from './ui/LoadingOverlay';
 import { initDisableZoom, initMobileLandscape } from './ui/screenOrientation';
 
 interface MahjongPortApi {
@@ -79,6 +81,17 @@ try {
 
 const audio = new AudioManager();
 const session = new MahjongSession(scene, audio, uiRoot);
+
+// 启动资源加载界面：预取全部语音，加载完成后自动进入
+const appRoot = document.getElementById('app');
+let loadingOverlay: LoadingOverlay | null = null;
+if (appRoot) {
+  loadingOverlay = new LoadingOverlay(appRoot, {
+    onEnter: () => loadingOverlay?.hide(),
+  });
+  const overlay = loadingOverlay;
+  void preloadVoiceClips((progress) => overlay.setProgress(progress)).then((progress) => overlay.finish(progress));
+}
 
 window.addEventListener('pointerdown', (ev) => {
   if (ev.isTrusted) session.unlockAudio();

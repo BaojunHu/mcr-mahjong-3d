@@ -110,15 +110,6 @@ export class RemoteGateway implements GameGateway {
     };
     name?: string;
   }): void {
-    console.log(
-      '>>> RemoteGateway.createRoom send',
-      JSON.stringify({
-        playerName: input.playerName,
-        gender: input.gender,
-        settings: input.settings,
-        userId: this.userId,
-      }),
-    );
     this.send(ClientMessageType.CreateRoom, {
       name: input.name,
       playerName: input.playerName,
@@ -347,14 +338,6 @@ export class RemoteGateway implements GameGateway {
       }
       case ServerMessageType.RoomState: {
         const statePayload = payload as unknown as RoomStatePayload;
-        console.log(
-          '>>> RemoteGateway RoomState recv',
-          JSON.stringify({
-            roomId: statePayload.state?.roomId ?? null,
-            status: statePayload.state?.status ?? null,
-            settings: statePayload.state?.settings ?? null,
-          }),
-        );
         this.callbacks.onRoomState?.(statePayload.state ?? null);
         return;
       }

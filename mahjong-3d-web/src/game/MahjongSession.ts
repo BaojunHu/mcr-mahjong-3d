@@ -227,7 +227,7 @@ export class MahjongSession {
   private chiMenuOpen = false;
   private chiClaimKey = '';
   private botsPaused = false;
-  private readonly voice = new VoicePlayer();
+  private readonly voice: VoicePlayer;
   private turnWatchKey = '';
   private turnWatchTimers: number[] = [];
   private settings: RoomSettingsState = this.loadSettings();
@@ -241,6 +241,7 @@ export class MahjongSession {
   constructor(scene: GameScene, audio: AudioManager, hudRoot: HTMLElement) {
     this.scene = scene;
     this.audio = audio;
+    this.voice = new VoicePlayer(audio);
     this.port = new DataPort();
     const params = new URLSearchParams(window.location.search);
     this.mode = params.get('mode') === AppMode.Local ? AppMode.Local : AppMode.Remote;
@@ -709,10 +710,6 @@ export class MahjongSession {
       feltTheme: settings.feltTheme,
       soundEnabled: settings.soundEnabled ?? false,
     };
-    console.log(
-      '>>> handleStartRoom',
-      JSON.stringify({ mode: this.mode, formSettings: settings, saved: this.settings }),
-    );
     this.saveSettings();
     this.applyEffectiveSound();
     this.applyEffectiveFeltTheme();
@@ -728,10 +725,6 @@ export class MahjongSession {
           feltTheme: settings.feltTheme,
           soundEnabled: settings.soundEnabled ?? false,
         };
-        console.log(
-          '>>> handleStartRoom createRoom',
-          JSON.stringify({ playerName, gender, settings: payloadSettings }),
-        );
         this.remoteGateway?.createRoom({
           playerName,
           gender,
@@ -782,32 +775,12 @@ export class MahjongSession {
       soundEnabled: Boolean(state.settings.soundEnabled),
       feltTheme: state.settings.feltTheme ?? this.settings.feltTheme,
     };
-    console.log(
-      '>>> applyRemoteRoomDefaults',
-      JSON.stringify({
-        roomId: state.roomId,
-        status: state.status,
-        roomSettings: state.settings,
-        roomDefaults: this.roomDefaults,
-        soundOverride: this.soundOverride,
-        localSoundEnabled: this.settings.soundEnabled,
-      }),
-    );
     this.applyEffectiveSound();
     this.applyEffectiveFeltTheme();
   }
 
   private applyEffectiveSound(): void {
     const enabled = this.soundOverride ?? this.roomDefaults?.soundEnabled ?? this.settings.soundEnabled;
-    console.log(
-      '>>> applyEffectiveSound',
-      JSON.stringify({
-        soundOverride: this.soundOverride,
-        roomDefaultSound: this.roomDefaults?.soundEnabled ?? null,
-        localSoundEnabled: this.settings.soundEnabled,
-        enabled,
-      }),
-    );
     this.applySoundEnabled(enabled);
   }
 
@@ -819,7 +792,6 @@ export class MahjongSession {
   }
 
   private openPersonalSettings(): void {
-    console.log('>>> openPersonalSettings', JSON.stringify({ route: this.currentRoute, mode: this.mode }));
     if (this.currentRoute !== AppRoute.Game) return;
     const soundEnabled = this.soundOverride ?? this.roomDefaults?.soundEnabled ?? this.settings.soundEnabled;
     const feltTheme = this.feltOverride ?? this.roomDefaults?.feltTheme ?? this.settings.feltTheme;
@@ -855,7 +827,6 @@ export class MahjongSession {
   /** 音效开关统一入口：同时控制合成音效、语音与背景音乐（默认关闭） */
   private applySoundEnabled(enabled: boolean): void {
     this.muted = !enabled;
-    console.log('>>> applySoundEnabled', JSON.stringify({ enabled, muted: this.muted }));
     this.audio.setMuted(this.muted);
     this.voice.setMuted(this.muted);
     this.hud.setMuted(this.muted);
@@ -1281,7 +1252,8 @@ export class MahjongSession {
   /** 出牌喊牌：按玩家性别播放牌面语音，并叠加一张牌落桌的轻响 */
   private playDiscardCall(playerId: string, tileId: string): void {
     const face = parseTileId(tileId).face;
-    if (!isFlowerFace(face)) this.voice.playFace(face, this.genderOf(playerId));
+    const gender = this.genderOf(playerId);
+    if (!isFlowerFace(face)) this.voice.playFace(face, gender);
     this.voice.playTileDrop({ delayMs: 60 });
   }
 

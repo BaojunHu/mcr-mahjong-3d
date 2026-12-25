@@ -329,7 +329,6 @@ export class RoomManager {
     };
     const userId = input.userId ?? `user-${randomUUID()}`;
     this.assertUserNotInRoom(userId);
-    console.log('>>> server.createRoom settings', JSON.stringify({ inputSettings: input.settings ?? null, settings }));
     const player: PlayerRecord = {
       id: 'p0',
       name: input.playerName,
@@ -1198,7 +1197,6 @@ export class RoomManager {
 
   private settingsInfo(settings: RoomSettings): RoomSettingsInfo {
     const info: RoomSettingsInfo = { ...settings, minFan: settings.requireEightFan ? 8 : 0 };
-    console.log('>>> server.settingsInfo', JSON.stringify(info));
     return info;
   }
 
