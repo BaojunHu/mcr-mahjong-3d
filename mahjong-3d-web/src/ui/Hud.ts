@@ -18,6 +18,7 @@ import {
   PlayerGender,
   RoomStatus,
   RoundPhase,
+  SystemSound,
   ToastTone,
   Wind,
   WinMethod,
@@ -99,6 +100,8 @@ export interface RoomFormSettings {
   roundWind: Wind;
   botLevel?: BotLevel;
   feltTheme: FeltTheme;
+  /** 是否开启音效（默认关闭） */
+  soundEnabled?: boolean;
 }
 
 export interface HudCallbacks {
@@ -120,6 +123,8 @@ export interface HudCallbacks {
   onPlayerNameChange: (name: string) => void;
   onPlayerGenderChange: (gender: PlayerGender) => void;
   onDeclareTing: () => void;
+  /** 界面音效（按钮点击 / 弹窗 / 记分板等） */
+  onUiSound: (sound: SystemSound) => void;
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -277,10 +282,11 @@ export class Hud {
   private readonly roomWindButtons: HTMLButtonElement[] = [];
   private readonly roomBotLevelButtons: HTMLButtonElement[] = [];
   private readonly roomFeltButtons: HTMLButtonElement[] = [];
+  private readonly roomSound: HTMLInputElement;
   private readonly nameModal: HTMLElement;
   private readonly namePromptInput: HTMLInputElement;
   private readonly genderButtons: HTMLButtonElement[] = [];
-  private playerGender: PlayerGender = PlayerGender.Male;
+  private playerGender: PlayerGender | null = null;
   private namePromptConfirm: ((name: string) => void) | null = null;
   private roomWind: Wind = Wind.East;
   private roomBotLevel: BotLevel = BotLevel.Easy;
@@ -297,6 +303,13 @@ export class Hud {
     this.root = root;
     this.callbacks = callbacks;
     this.root.innerHTML = '';
+
+    // 统一界面点击音：所有按钮按下时播放一次（牌桌画布上的点击不计入）
+    this.root.addEventListener('pointerdown', (ev) => {
+      const target = ev.target instanceof Element ? ev.target.closest('button') : null;
+      if (!target || (target as HTMLButtonElement).disabled) return;
+      this.callbacks.onUiSound(SystemSound.UiClick);
+    });
 
     // 顶栏
     const topbar = el('header', 'topbar panel');
@@ -645,7 +658,22 @@ export class Hud {
     }
     feltRow.append(feltInfo, feltGroup);
 
-    settingList.append(ruleRow, windRow, botRow, feltRow);
+    const soundRow = el('div', 'setting-row');
+    const soundInfo = el('div', 'setting-info');
+    soundInfo.append(
+      el('span', 'setting-name', '音效'),
+      el('span', 'setting-desc', '默认关闭；开启后播放背景音乐、叫牌语音与操作音效。'),
+    );
+    const soundSwitch = el('label', 'switch');
+    this.roomSound = el('input');
+    this.roomSound.type = 'checkbox';
+    this.roomSound.id = 'setting-sound';
+    const soundTrack = el('span', 'switch-track');
+    soundTrack.append(el('span', 'switch-thumb'));
+    soundSwitch.append(this.roomSound, soundTrack);
+    soundRow.append(soundInfo, soundSwitch);
+
+    settingList.append(ruleRow, windRow, botRow, feltRow, soundRow);
 
     const roomActions = el('div', 'room-actions');
     const roomCancel = el('button', 'btn ghost', '取消');
@@ -662,6 +690,7 @@ export class Hud {
         roundWind: this.roomWind,
         botLevel: this.roomBotLevel,
         feltTheme: this.roomFeltTheme,
+        soundEnabled: this.roomSound.checked,
       };
       this.hideRoomSettings();
       this.callbacks.onStartRoom(settings);
@@ -787,6 +816,10 @@ export class Hud {
     lobbyCreate.addEventListener('click', () => {
       if (!this.lobbyNameInput.value.trim()) {
         this.rejectEmptyName(this.lobbyNameInput, '请输入昵称后再创建房间');
+        return;
+      }
+      if (!this.playerGender) {
+        this.rejectGender(this.lobbyListView);
         return;
       }
       this.callbacks.onCreateRoom();
@@ -931,6 +964,7 @@ export class Hud {
 
   openMockModal(): void {
     this.mockModal.classList.remove('hidden');
+    this.callbacks.onUiSound(SystemSound.UiButton);
   }
 
   hideMockModal(): void {
@@ -965,10 +999,12 @@ export class Hud {
     this.roomBotLevel = settings.botLevel ?? BotLevel.Easy;
     this.roomFeltTheme = settings.feltTheme ?? DEFAULT_FELT_THEME;
     this.roomEightFan.checked = settings.requireEightFan;
+    this.roomSound.checked = Boolean(settings.soundEnabled);
     this.syncRoomWindButtons();
     this.syncRoomBotLevelButtons();
     this.syncRoomFeltButtons();
     this.roomModal.classList.remove('hidden');
+    this.callbacks.onUiSound(SystemSound.UiButton);
   }
 
   hideRoomSettings(): void {
@@ -1023,11 +1059,16 @@ export class Hud {
     this.confirmOnCancel = null;
   }
 
-  /** 性别选择：默认男生，切换即保存，加入对局时随昵称一起提交 */
+  /** 性别选择：不预设默认值，必须由玩家主动选择（决定语音音色） */
   private buildGenderField(): HTMLElement {
     const field = el('div', 'lobby-gender-field');
-    field.append(el('span', 'lobby-field-label', '性别（决定语音音色，默认男生）'));
+    field.append(el('span', 'lobby-field-label', '性别（必选，决定语音音色）'), this.buildGenderGroup());
+    return field;
+  }
+
+  private buildGenderGroup(): HTMLElement {
     const group = el('div', 'gender-seg');
+    group.addEventListener('animationend', () => group.classList.remove('shake'));
     for (const gender of [PlayerGender.Male, PlayerGender.Female]) {
       const button = el('button', 'gender-chip', gender === PlayerGender.Male ? '男生' : '女生');
       button.type = 'button';
@@ -1036,9 +1077,8 @@ export class Hud {
       this.genderButtons.push(button);
       group.append(button);
     }
-    field.append(group);
     this.syncGenderButtons();
-    return field;
+    return group;
   }
 
   private selectGender(gender: PlayerGender): void {
@@ -1050,15 +1090,25 @@ export class Hud {
 
   private syncGenderButtons(): void {
     for (const button of this.genderButtons) {
-      const active = button.dataset.gender === this.playerGender;
+      const active = this.playerGender !== null && button.dataset.gender === this.playerGender;
       button.classList.toggle('active', active);
       button.setAttribute('aria-pressed', String(active));
     }
   }
 
-  setPlayerGender(gender: PlayerGender): void {
+  setPlayerGender(gender: PlayerGender | null): void {
     this.playerGender = gender;
     this.syncGenderButtons();
+  }
+
+  /** 未选择性别时的提示：抖动该区域内的性别选择器并弹出提示 */
+  private rejectGender(scope: HTMLElement): void {
+    this.showToast('请先选择性别后再继续', ToastTone.Error);
+    const group = scope.querySelector<HTMLElement>('.gender-seg');
+    if (!group) return;
+    group.classList.remove('shake');
+    void group.offsetWidth;
+    group.classList.add('shake');
   }
 
   setPlayerName(name: string): void {
@@ -1100,6 +1150,10 @@ export class Hud {
     const name = this.namePromptInput.value.trim().slice(0, 24);
     if (!name) {
       this.rejectEmptyName(this.namePromptInput, '请输入昵称后再继续');
+      return;
+    }
+    if (!this.playerGender) {
+      this.rejectGender(this.nameModal);
       return;
     }
     const onConfirm = this.namePromptConfirm;
@@ -1197,6 +1251,7 @@ export class Hud {
     this.lobbyModal.classList.remove('hidden');
     this.lobbyListView.classList.remove('hidden');
     this.lobbyRoomView.classList.add('hidden');
+    this.callbacks.onUiSound(SystemSound.UiButton);
   }
 
   showLobbyRoom(state: LobbyState, selfId: string | null): void {
@@ -1278,6 +1333,7 @@ export class Hud {
     }
     this.renderScoreboard(snap);
     this.scoreModal.classList.remove('hidden');
+    this.callbacks.onUiSound(SystemSound.Ranking);
   }
 
   hideScoreboard(): void {
@@ -1861,6 +1917,7 @@ export class Hud {
     }
 
     this.modal.classList.remove('hidden');
+    this.callbacks.onUiSound(SystemSound.UiButton);
     this.runResultCounts();
   }
 

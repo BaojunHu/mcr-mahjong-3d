@@ -7,11 +7,13 @@ import {
 import type { McrClaimOption } from 'miaoda-game-mcr-mahjong-rules';
 import {
   DEFAULT_FELT_THEME,
+  DEFAULT_SERVER_PORT,
   HUMAN_ID as FALLBACK_PLAYER_ID,
   WIND_CHARS,
   parseFeltThemeInput,
 } from '../config';
 import { AudioManager } from '../audio/AudioManager';
+import { VoicePlayer } from '../audio/VoicePlayer';
 import { DataPort } from '../net/DataPort';
 import { LocalGateway, makeClientAction } from '../net/LocalGateway';
 import { RemoteGateway } from '../net/RemoteGateway';
@@ -37,7 +39,10 @@ import {
   RoomStatus,
   RoundPhase,
   RuleEventType,
+  SystemSound,
   ToastTone,
+  VoiceAction,
+  VoiceLine,
   WinEventSource,
   Wind,
   isBotLevel,
@@ -76,6 +81,8 @@ interface RoomSettingsState {
   roundWind: Wind;
   botLevel: BotLevel;
   feltTheme: FeltTheme;
+  /** 是否开启音效，默认关闭 */
+  soundEnabled: boolean;
 }
 
 const SETTINGS_STORAGE_KEY = 'mahjong3d.roomSettings.v1';
@@ -103,7 +110,7 @@ function resolveServerUrl(): string {
   if (fromQuery) return fromQuery;
   if (window.location.protocol === 'https:') return `wss://${window.location.host}`;
   const host = window.location.hostname || '127.0.0.1';
-  return `ws://${host}:8080`;
+  return `ws://${host}:${DEFAULT_SERVER_PORT}`;
 }
 
 function loadPlayerName(): string {
@@ -130,15 +137,16 @@ function savePlayerName(name: string): void {
   }
 }
 
-/** 性别决定语音音色，默认男生 */
-function loadPlayerGender(): PlayerGender {
+/** 性别决定语音音色，未选择时返回 null（不预设默认值） */
+function loadPlayerGender(): PlayerGender | null {
   try {
     const saved = window.localStorage.getItem(PLAYER_GENDER_STORAGE_KEY);
     if (saved === PlayerGender.Female) return PlayerGender.Female;
+    if (saved === PlayerGender.Male) return PlayerGender.Male;
   } catch {
     // ignore storage errors
   }
-  return PlayerGender.Male;
+  return null;
 }
 
 function savePlayerGender(gender: PlayerGender): void {
@@ -156,6 +164,16 @@ interface PlannedStep {
 }
 
 const ROLE_BY_REL = ['你', '下家', '对家', '上家'];
+
+/** 轮到自己出牌后：闹钟提醒 / 催促台词的等待时长 */
+const TURN_ALERT_MS = 8000;
+const TURN_HURRY_MS = 16000;
+/** 自己和牌达到该番数时播放「夸赞」台词 */
+const PRAISE_FAN = 16;
+/** 结算弹窗达到该番数时播放「成就」音效 */
+const ACHIEVEMENT_FAN = 24;
+/** 无性别信息时按座位交替的男女声（0 下家 / 1 对家 / 2 上家） */
+const SEAT_GENDERS: readonly PlayerGender[] = [PlayerGender.Male, PlayerGender.Female];
 
 function roleLabel(snapshot: GameSnapshot, playerId: string): string {
   const view = snapshot.view;
@@ -197,9 +215,9 @@ export class MahjongSession {
   private lobbyState: LobbyState | null = null;
   private currentRoute: AppRoute = AppRoute.Lobby;
   private playerName = loadPlayerName();
-  private playerGender = loadPlayerGender();
+  private playerGender: PlayerGender | null = loadPlayerGender();
   private confirmedPlayerName = this.playerName;
-  private muted = false;
+  private muted = true;
   private disposed = false;
   private tingCacheKey = '';
   private tingCache: TingHintView[] = [];
@@ -208,6 +226,9 @@ export class MahjongSession {
   private chiMenuOpen = false;
   private chiClaimKey = '';
   private botsPaused = false;
+  private readonly voice = new VoicePlayer();
+  private turnWatchKey = '';
+  private turnWatchTimers: number[] = [];
   private settings: RoomSettingsState = this.loadSettings();
 
   constructor(scene: GameScene, audio: AudioManager, hudRoot: HTMLElement) {
@@ -259,10 +280,12 @@ export class MahjongSession {
       onPlayerNameChange: (name) => this.onPlayerNameChange(name),
       onPlayerGenderChange: (gender) => this.onPlayerGenderChange(gender),
       onDeclareTing: () => this.declareTing(),
+      onUiSound: (sound) => this.voice.playSystem(sound),
     });
     this.hud.configureRoomModal(this.mode);
     this.hud.setPlayerName(this.playerName);
     this.hud.setPlayerGender(this.playerGender);
+    this.applySoundEnabled(this.settings.soundEnabled);
     this.scene.setFeltTheme(this.settings.feltTheme);
 
     this.scene.setCallbacks({
@@ -384,7 +407,7 @@ export class MahjongSession {
     const fromHud = this.hud.getPlayerName();
     const candidate = (fromHud || this.playerName).trim().slice(0, 24);
     const cached = this.confirmedPlayerName.trim().slice(0, 24);
-    if (cached && candidate === cached) {
+    if (cached && candidate === cached && this.playerGender) {
       this.playerName = cached;
       onReady(cached);
       return;
@@ -430,7 +453,11 @@ export class MahjongSession {
       this.hud.showToast('你已在房间中，请先离开当前房间', ToastTone.Error);
       return;
     }
-    this.ensureConfirmedPlayerName((playerName) => gateway.joinRoom(roomId, playerName, this.playerGender));
+    this.ensureConfirmedPlayerName((playerName) => {
+      const gender = this.playerGender;
+      if (!gender) return;
+      gateway.joinRoom(roomId, playerName, gender);
+    });
   }
 
   private onRemoteRoomState(state: LobbyState | null): void {
@@ -452,6 +479,7 @@ export class MahjongSession {
 
   private onRemoteJoined(): void {
     this.hud.hideRoomSettings();
+    this.voice.startAmbience();
   }
 
   private onRemoteRoomLeft(): void {
@@ -462,6 +490,8 @@ export class MahjongSession {
     this.selectedTileId = null;
     this.pending = false;
     this.roundToken += 1;
+    this.voice.stopAmbience();
+    this.clearTurnWatch();
     if (this.resultTimer !== null) {
       window.clearTimeout(this.resultTimer);
       this.resultTimer = null;
@@ -560,6 +590,7 @@ export class MahjongSession {
           roundWind?: unknown;
           botLevel?: unknown;
           feltTheme?: unknown;
+          soundEnabled?: unknown;
         };
         const roundWind = isWind(parsed.roundWind) ? parsed.roundWind : Wind.East;
         const botLevel: BotLevel = isBotLevel(parsed.botLevel) ? parsed.botLevel : BotLevel.Easy;
@@ -570,6 +601,7 @@ export class MahjongSession {
           roundWind,
           botLevel,
           feltTheme: feltTheme ?? DEFAULT_FELT_THEME,
+          soundEnabled: Boolean(parsed.soundEnabled),
         };
       }
     } catch {
@@ -580,6 +612,7 @@ export class MahjongSession {
       roundWind: Wind.East,
       botLevel: BotLevel.Easy,
       feltTheme: fromQuery ?? DEFAULT_FELT_THEME,
+      soundEnabled: false,
     };
   }
 
@@ -605,14 +638,18 @@ export class MahjongSession {
       roundWind: settings.roundWind,
       botLevel: settings.botLevel ?? BotLevel.Easy,
       feltTheme: settings.feltTheme,
+      soundEnabled: settings.soundEnabled ?? false,
     };
     this.saveSettings();
+    this.applySoundEnabled(this.settings.soundEnabled);
     this.hud.hideRoomSettings();
     if (this.mode === AppMode.Remote) {
       this.ensureConfirmedPlayerName((playerName) => {
+        const gender = this.playerGender;
+        if (!gender) return;
         this.remoteGateway?.createRoom({
           playerName,
-          gender: this.playerGender,
+          gender,
           settings: {
             requireEightFan: settings.requireEightFan,
             roundWind: settings.roundWind,
@@ -655,9 +692,32 @@ export class MahjongSession {
   }
 
   toggleMute(): void {
-    this.muted = !this.muted;
+    this.settings.soundEnabled = this.muted;
+    this.saveSettings();
+    this.applySoundEnabled(this.settings.soundEnabled);
+  }
+
+  /** 音效开关统一入口：同时控制合成音效、语音与背景音乐（默认关闭） */
+  private applySoundEnabled(enabled: boolean): void {
+    this.muted = !enabled;
     this.audio.setMuted(this.muted);
+    this.voice.setMuted(this.muted);
     this.hud.setMuted(this.muted);
+  }
+
+  /** 浏览器要求首次用户交互后才能出声：同时解锁合成音效与语音资源 */
+  unlockAudio(): void {
+    this.audio.unlock();
+    this.voice.unlock();
+  }
+
+  /** 开局音效：洗牌 → 掷骰 → 对局开始播报，并随机起一条背景音乐 */
+  private playRoundIntro(): void {
+    this.audio.play(AudioCue.Deal);
+    this.voice.startAmbience();
+    this.voice.playSystem(SystemSound.Shuffle);
+    this.voice.playSystem(SystemSound.Dice, { delayMs: 420, volume: 0.5 });
+    this.voice.playSystem(SystemSound.RoundStart, { delayMs: 900 });
   }
 
   private clearPort(): void {
@@ -691,7 +751,7 @@ export class MahjongSession {
     this.botsPaused = false;
     this.hud.setBotsPaused(false);
     this.hud.hideResult();
-    this.audio.play(AudioCue.Deal);
+    this.playRoundIntro();
     this.scene.setFeltTheme(settings.feltTheme);
     local.newRound({
       seed,
@@ -787,7 +847,7 @@ export class MahjongSession {
       this.pumpAgain = false;
       this.hud.hideResult();
       this.hud.hideLobby();
-      this.audio.play(AudioCue.Deal);
+      this.playRoundIntro();
     }
     this.snapshot = snap;
     if (roundChanged && this.mode === AppMode.Remote) {
@@ -803,6 +863,7 @@ export class MahjongSession {
         if (this.seenTingPlayers.has(pid)) continue;
         this.seenTingPlayers.add(pid);
         this.playSeatBurst(ActionSprite.Ting, pid);
+        this.voice.playAction(VoiceAction.Ting, this.genderOf(pid), { delayMs: 200 });
       }
     }
     const claimWindow = view.claimWindow;
@@ -857,11 +918,13 @@ export class MahjongSession {
       json: JSON.stringify({ v: env.v, type: env.type, seq: env.seq, payload: env.payload }),
     });
     this.audio.play(isWin ? AudioCue.Win : AudioCue.Pass);
+    this.playHandEndLines(snap);
     if (this.resultTimer !== null) window.clearTimeout(this.resultTimer);
     this.resultTimer = window.setTimeout(() => {
       this.resultTimer = null;
       if (this.snapshot?.roundId === snap.roundId) {
         const winTileFace = snap.view.winResult?.winningTile.face;
+        this.playResultSound(snap);
         this.hud.showResult(
           snap,
           winTileFace ? this.thumbForFace(winTileFace) : undefined,
@@ -869,6 +932,33 @@ export class MahjongSession {
         );
       }
     }, 720);
+  }
+
+  /** 局末台词：自己和出高番牌时夸赞一句 */
+  private playHandEndLines(snap: GameSnapshot): void {
+    const win = snap.view.winResult;
+    if (!win || win.winnerId !== this.selfId()) return;
+    if (win.settlement.totalFan < PRAISE_FAN) return;
+    this.voice.playLine(VoiceLine.Praise, this.selfGender(), { delayMs: 1100 });
+  }
+
+  /** 结算弹窗音效：大牌成就 / 自己扣分 / 分数滚动 */
+  private playResultSound(snap: GameSnapshot): void {
+    const win = snap.view.winResult;
+    this.voice.playWinningHandSlide({ delayMs: 120 });
+    if (!win) {
+      this.voice.playSystem(SystemSound.GameOver, { delayMs: 240, volume: 0.5 });
+      return;
+    }
+    const selfId = this.selfId();
+    const delta = win.settlement.deltas[selfId] ?? 0;
+    if (win.winnerId === selfId && win.settlement.totalFan >= ACHIEVEMENT_FAN) {
+      this.voice.playSystem(SystemSound.Achievement, { delayMs: 240 });
+    } else if (delta < 0) {
+      this.voice.playSystem(SystemSound.Penalty, { delayMs: 240 });
+    } else {
+      this.voice.playSystem(SystemSound.GameOver, { delayMs: 240, volume: 0.5 });
+    }
   }
 
   /** 把结算公开的和牌牌组转换为缩略图分组：暗手（含和牌张）、副露、花牌。 */
@@ -906,20 +996,27 @@ export class MahjongSession {
     switch (event.type) {
       case RuleEventType.TileDrawn:
         this.audio.play(AudioCue.Draw);
+        // 摸牌是暗手动作，只有自己摸牌时才补一声牌进托盘的滑动声
+        if (event.playerId === this.selfId()) this.voice.playSystem(SystemSound.Tray, { volume: 0.32 });
         break;
       case RuleEventType.TileDiscarded:
         this.audio.play(AudioCue.Discard);
+        this.playDiscardCall(event.playerId, event.tileId);
         break;
       case RuleEventType.MeldDeclared:
         this.audio.play(AudioCue.Meld);
         this.playSeatBurst(MELD_BURST_SPRITE[event.kind as MeldKind], event.playerId);
+        this.voice.playAction(MELD_VOICE_ACTION[event.kind as MeldKind], this.genderOf(event.playerId));
         break;
       case RuleEventType.FlowerReplaced:
         this.audio.play(AudioCue.Draw);
+        this.voice.playAction(VoiceAction.ReplaceFlower, this.genderOf(event.playerId));
         break;
       case RuleEventType.HandWon:
         this.audio.play(AudioCue.Win);
         this.playSeatBurst(ActionSprite.Win, event.result.winnerId);
+        this.voice.playAction(VoiceAction.Win, this.genderOf(event.result.winnerId));
+        this.voice.playWinJingle({ delayMs: 260 });
         break;
       case RuleEventType.HandDrawn:
         this.audio.play(AudioCue.Pass);
@@ -927,6 +1024,27 @@ export class MahjongSession {
       default:
         break;
     }
+  }
+
+  /** 出牌喊牌：按玩家性别播放牌面语音，并叠加一张牌落桌的轻响 */
+  private playDiscardCall(playerId: string, tileId: string): void {
+    const face = parseTileId(tileId).face;
+    if (!isFlowerFace(face)) this.voice.playFace(face, this.genderOf(playerId));
+    this.voice.playTileDrop({ delayMs: 60 });
+  }
+
+  /** 自己的语音音色：正常流程必须选过性别，未选只可能来自调试入口，回退男声 */
+  private selfGender(): PlayerGender {
+    return this.playerGender ?? PlayerGender.Male;
+  }
+
+  /** 玩家语音音色：自己用设置里的性别，联机其他玩家用大厅下发的性别，本地机器人按座位交替 */
+  private genderOf(playerId: string): PlayerGender {
+    if (playerId === this.selfId()) return this.selfGender();
+    const fromLobby = this.lobbyState?.players.find((player) => player.id === playerId)?.gender;
+    if (fromLobby) return fromLobby;
+    const seat = this.snapshot?.view.playerOrder.indexOf(playerId) ?? 0;
+    return SEAT_GENDERS[Math.max(0, seat - 1) % SEAT_GENDERS.length] ?? PlayerGender.Male;
   }
 
   /** 按玩家相对座位播放操作字牌弹出动画（自己/下家/对家/上家） */
@@ -1142,6 +1260,7 @@ export class MahjongSession {
     if (!result.ok) {
       this.hud.showToast(result.error?.message ? `操作失败：${result.error.message}` : '操作未被规则允许', ToastTone.Error);
       this.audio.play(AudioCue.Error);
+      this.voice.playBonk();
     }
     return result.ok;
   }
@@ -1217,6 +1336,7 @@ export class MahjongSession {
     }
     this.selectedTileId = tileId;
     this.audio.play(AudioCue.Select);
+    this.voice.playSystem(SystemSound.UiSelect);
     this.syncScene(true);
     this.syncHud();
   }
@@ -1599,6 +1719,35 @@ export class MahjongSession {
       waitingTing &&
       tingHints.some((hint) => hint.qualified);
     this.hud.setTingDeclare(showTingDeclare, false, this.pending);
+    this.syncTurnWatch(
+      `${snap.roundId}:${snap.lastEventSeq}`,
+      !finished &&
+        !selfDeclared &&
+        view.phase === RoundPhase.Discard &&
+        view.activePlayerId === selfId,
+    );
+  }
+
+  /** 轮到自己出牌时开始计时：久未操作先响闹钟，再播一句催促台词 */
+  private syncTurnWatch(key: string, waiting: boolean): void {
+    if (!waiting) {
+      if (!this.turnWatchKey) return;
+      this.turnWatchKey = '';
+      this.clearTurnWatch();
+      return;
+    }
+    if (key === this.turnWatchKey) return;
+    this.turnWatchKey = key;
+    this.clearTurnWatch();
+    this.turnWatchTimers = [
+      window.setTimeout(() => this.voice.playSystem(SystemSound.Timer), TURN_ALERT_MS),
+      window.setTimeout(() => this.voice.playLine(VoiceLine.Hurry, this.selfGender()), TURN_HURRY_MS),
+    ];
+  }
+
+  private clearTurnWatch(): void {
+    for (const timer of this.turnWatchTimers) window.clearTimeout(timer);
+    this.turnWatchTimers = [];
   }
 
   /**
@@ -1760,6 +1909,8 @@ export class MahjongSession {
     window.removeEventListener('popstate', this.handleRouteEvent);
     window.removeEventListener('hashchange', this.handleRouteEvent);
     if (this.resultTimer !== null) window.clearTimeout(this.resultTimer);
+    this.clearTurnWatch();
+    this.voice.dispose();
     this.gateway.close();
   }
 }
@@ -1769,6 +1920,13 @@ const MELD_BURST_SPRITE: Record<MeldKind, ActionSprite> = {
   [MeldKind.Chow]: ActionSprite.Chi,
   [MeldKind.Pung]: ActionSprite.Pung,
   [MeldKind.Kong]: ActionSprite.Kong,
+};
+
+/** 副露类型 → 叫牌语音 */
+const MELD_VOICE_ACTION: Record<MeldKind, VoiceAction> = {
+  [MeldKind.Chow]: VoiceAction.Chow,
+  [MeldKind.Pung]: VoiceAction.Pung,
+  [MeldKind.Kong]: VoiceAction.Kong,
 };
 
 function rankClaim(option: McrClaimOption): number {

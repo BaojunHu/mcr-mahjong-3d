@@ -81,7 +81,7 @@ const audio = new AudioManager();
 const session = new MahjongSession(scene, audio, uiRoot);
 
 window.addEventListener('pointerdown', (ev) => {
-  if (ev.isTrusted) audio.unlock();
+  if (ev.isTrusted) session.unlockAudio();
 });
 
 window.mahjongPort = {

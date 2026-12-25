@@ -72,3 +72,6 @@ export function parseFeltThemeInput(raw: string | null | undefined): FeltTheme |
 export const HUMAN_ID = 'p0';
 export const PLAYER_ORDER = ['p0', 'p1', 'p2', 'p3'] as const;
 export const INITIAL_WALL_COUNT_FALLBACK = 89;
+
+/** 默认 WebSocket 端口，需与服务端 DEFAULT_WS_PORT 保持一致 */
+export const DEFAULT_SERVER_PORT = 9527;

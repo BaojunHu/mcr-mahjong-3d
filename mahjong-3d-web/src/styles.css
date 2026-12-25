@@ -2293,6 +2293,12 @@ html.force-landscape #app {
   outline-offset: 2px;
 }
 
+.gender-seg.shake .gender-chip {
+  border-color: rgba(160, 56, 42, 0.72);
+  box-shadow: 0 0 0 3px rgba(160, 56, 42, 0.16);
+  animation: nameShake 0.36s ease;
+}
+
 .lobby-field-label {
   font-size: 12px;
   font-weight: 800;

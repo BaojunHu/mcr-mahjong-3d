@@ -4,6 +4,9 @@ import type { ServerEnvelope } from '../core/protocol.js';
 import type { Connection, ConnectionHandler } from '../ports/connection.js';
 import type { Logger } from '../ports/logger.js';
 
+/** 默认 WebSocket 端口，避开 8080 等高频占用端口 */
+export const DEFAULT_WS_PORT = 9527;
+
 class WsConnection implements Connection {
   private readonly messageHandlers = new Set<(raw: string) => void>();
   private readonly closeHandlers = new Set<() => void>();
