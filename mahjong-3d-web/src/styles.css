@@ -2080,7 +2080,7 @@ html.force-landscape #app {
   visibility: hidden;
 }
 
-#ui.route-lobby > :not(.lobby-page):not(.room-modal):not(.name-modal):not(.toast) {
+#ui.route-lobby > :not(.lobby-page):not(.room-modal):not(.name-modal):not(.confirm-modal):not(.toast) {
   display: none !important;
 }
 
