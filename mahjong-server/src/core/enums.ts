@@ -17,6 +17,12 @@ export enum Wind {
   North = 'N',
 }
 
+/** 玩家性别（决定使用男声还是女声语音包） */
+export enum PlayerGender {
+  Male = 'male',
+  Female = 'female',
+}
+
 /** 牌桌桌布主题 */
 export enum FeltTheme {
   Indigo = 'indigo',

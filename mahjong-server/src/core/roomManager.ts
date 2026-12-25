@@ -13,6 +13,7 @@ import {
   ErrorCode,
   FeltTheme,
   HandOutcome,
+  PlayerGender,
   RoomStatus,
   RoundPhase,
   RuleEventType,
@@ -177,6 +178,7 @@ export class RoomManager {
   createRoom(input: {
     name?: string;
     playerName: string;
+    gender?: PlayerGender;
     settings?: Partial<RoomSettings>;
     seed?: number;
     userId?: string;
@@ -193,6 +195,7 @@ export class RoomManager {
     const player: PlayerRecord = {
       id: 'p0',
       name: input.playerName,
+      gender: input.gender ?? PlayerGender.Male,
       userId,
       token: randomBytes(16).toString('hex'),
       seat: 0,
@@ -228,21 +231,27 @@ export class RoomManager {
     };
   }
 
-  joinRoom(roomId: string, playerName: string, userIdInput?: string): JoinRoomResult {
-    const room = this.requireRoom(roomId);
+  joinRoom(input: {
+    roomId: string;
+    playerName: string;
+    gender?: PlayerGender;
+    userId?: string;
+  }): JoinRoomResult {
+    const room = this.requireRoom(input.roomId);
     if (room.status !== RoomStatus.Waiting) {
       throw new ServiceError(ErrorCode.RoomInProgress, '房间正在对局中，无法加入');
     }
     if (room.players.size >= MAX_PLAYERS) {
       throw new ServiceError(ErrorCode.RoomFull, '房间已满');
     }
-    const userId = userIdInput ?? `user-${randomUUID()}`;
+    const userId = input.userId ?? `user-${randomUUID()}`;
     this.assertUserNotInRoom(userId);
     const seat = this.pickFreeSeat(room);
     if (seat === null) throw new ServiceError(ErrorCode.RoomFull, '房间已满');
     const player: PlayerRecord = {
       id: SEAT_IDS[seat],
-      name: playerName,
+      name: input.playerName,
+      gender: input.gender ?? PlayerGender.Male,
       userId,
       token: randomBytes(16).toString('hex'),
       seat,
@@ -846,6 +855,7 @@ export class RoomManager {
     return {
       id: player.id,
       name: player.name,
+      gender: player.gender,
       seat: player.seat,
       connected: player.connected,
       ready: player.ready,
@@ -890,6 +900,7 @@ export class RoomManager {
       players: Array.from(room.players.values()).map((player) => ({
         id: player.id,
         name: player.name,
+        gender: player.gender,
         userId: player.userId,
         token: player.token,
         seat: player.seat,
@@ -933,6 +944,7 @@ export class RoomManager {
       playerMap.set(p.id, {
         id: p.id,
         name: p.name,
+        gender: p.gender ?? PlayerGender.Male,
         userId: p.userId ?? `legacy-${meta.id}-${p.id}`,
         token: p.token,
         seat: p.seat,

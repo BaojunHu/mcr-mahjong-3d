@@ -27,6 +27,14 @@ export enum Wind {
   North = 'N',
 }
 
+/** 玩家性别（决定使用男声还是女声语音包） */
+export enum PlayerGender {
+  /** 男生 */
+  Male = 'male',
+  /** 女生 */
+  Female = 'female',
+}
+
 export enum ClientActionType {
   /** 摸牌 */
   Draw = 'draw',

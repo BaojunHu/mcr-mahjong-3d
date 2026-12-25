@@ -162,11 +162,12 @@ export class MahjongService implements ConnectionHandler {
         this.assertNoSession(record);
         const userId = message.payload.userId ?? record.userId ?? undefined;
         if (userId) record.userId = userId;
-        const res = this.roomManager.joinRoom(
-          message.payload.roomId,
-          message.payload.playerName,
+        const res = this.roomManager.joinRoom({
+          roomId: message.payload.roomId,
+          playerName: message.payload.playerName,
+          gender: message.payload.gender,
           userId,
-        );
+        });
         this.bind(record, message.payload.roomId, res.player.id);
         this.sendOutbound(record, {
           type: ServerMessageType.RoomJoined,

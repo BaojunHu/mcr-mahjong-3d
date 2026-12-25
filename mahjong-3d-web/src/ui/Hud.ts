@@ -15,6 +15,7 @@ import {
   ConnectionStatus,
   FeltTheme,
   HandOutcome,
+  PlayerGender,
   RoomStatus,
   RoundPhase,
   ToastTone,
@@ -117,6 +118,7 @@ export interface HudCallbacks {
   onStartGame: () => void;
   onLeaveRoom: () => void;
   onPlayerNameChange: (name: string) => void;
+  onPlayerGenderChange: (gender: PlayerGender) => void;
   onDeclareTing: () => void;
 }
 
@@ -277,6 +279,8 @@ export class Hud {
   private readonly roomFeltButtons: HTMLButtonElement[] = [];
   private readonly nameModal: HTMLElement;
   private readonly namePromptInput: HTMLInputElement;
+  private readonly genderButtons: HTMLButtonElement[] = [];
+  private playerGender: PlayerGender = PlayerGender.Male;
   private namePromptConfirm: ((name: string) => void) | null = null;
   private roomWind: Wind = Wind.East;
   private roomBotLevel: BotLevel = BotLevel.Easy;
@@ -701,9 +705,9 @@ export class Hud {
     const nameCard = el('div', 'room-card name-card panel');
     const nameHead = el('div', 'room-head');
     nameHead.append(
-      el('div', 'result-kicker', 'PLAYER NAME'),
-      el('h2', 'room-title', '确认你的昵称'),
-      el('p', 'room-subtitle', '创建或加入房间前请先确认昵称，确认后会记住，下次无需再次填写。'),
+      el('div', 'result-kicker', 'PLAYER PROFILE'),
+      el('h2', 'room-title', '确认你的昵称与性别'),
+      el('p', 'room-subtitle', '加入对局前请确认昵称与性别（性别决定对局中的语音音色），确认后会记住，下次无需再次填写。'),
     );
     const nameField = el('label', 'lobby-name-field name-field');
     nameField.append(el('span', 'lobby-field-label', '昵称（必填）'));
@@ -733,7 +737,7 @@ export class Hud {
     nameConfirm.type = 'button';
     nameConfirm.addEventListener('click', () => this.submitNamePrompt());
     nameActions.append(nameCancel, nameConfirm);
-    nameCard.append(nameHead, nameField, nameActions);
+    nameCard.append(nameHead, nameField, this.buildGenderField(), nameActions);
     this.nameModal.append(nameCard);
     this.root.append(this.nameModal);
 
@@ -791,7 +795,7 @@ export class Hud {
     lobbyRefresh.type = 'button';
     lobbyRefresh.addEventListener('click', () => this.callbacks.onRefreshRooms());
     createCard.append(lobbyCreate, lobbyRefresh);
-    side.append(nameWrap, createCard);
+    side.append(nameWrap, this.buildGenderField(), createCard);
 
     const main = el('section', 'lobby-main');
     const listHead = el('div', 'lobby-list-head');
@@ -1017,6 +1021,44 @@ export class Hud {
     this.confirmModal.classList.add('hidden');
     this.confirmOnOk = null;
     this.confirmOnCancel = null;
+  }
+
+  /** 性别选择：默认男生，切换即保存，加入对局时随昵称一起提交 */
+  private buildGenderField(): HTMLElement {
+    const field = el('div', 'lobby-gender-field');
+    field.append(el('span', 'lobby-field-label', '性别（决定语音音色，默认男生）'));
+    const group = el('div', 'gender-seg');
+    for (const gender of [PlayerGender.Male, PlayerGender.Female]) {
+      const button = el('button', 'gender-chip', gender === PlayerGender.Male ? '男生' : '女生');
+      button.type = 'button';
+      button.dataset.gender = gender;
+      button.addEventListener('click', () => this.selectGender(gender));
+      this.genderButtons.push(button);
+      group.append(button);
+    }
+    field.append(group);
+    this.syncGenderButtons();
+    return field;
+  }
+
+  private selectGender(gender: PlayerGender): void {
+    if (this.playerGender === gender) return;
+    this.playerGender = gender;
+    this.syncGenderButtons();
+    this.callbacks.onPlayerGenderChange(gender);
+  }
+
+  private syncGenderButtons(): void {
+    for (const button of this.genderButtons) {
+      const active = button.dataset.gender === this.playerGender;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', String(active));
+    }
+  }
+
+  setPlayerGender(gender: PlayerGender): void {
+    this.playerGender = gender;
+    this.syncGenderButtons();
   }
 
   setPlayerName(name: string): void {

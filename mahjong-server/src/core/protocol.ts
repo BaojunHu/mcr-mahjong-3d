@@ -15,6 +15,7 @@ import {
   ClientMessageType,
   ErrorCode,
   FeltTheme,
+  PlayerGender,
   MeldKind,
   ServerMessageType,
   Wind,
@@ -99,6 +100,8 @@ export type ProjectedRuleEvent = McrRoundPlayerEvent & {
 export interface CreateRoomPayload {
   name?: string;
   playerName: string;
+  /** 玩家性别，缺省按男生处理 */
+  gender?: PlayerGender;
   settings?: Partial<RoomSettings>;
   seed?: number;
   userId?: string;
@@ -107,6 +110,8 @@ export interface CreateRoomPayload {
 export interface JoinRoomPayload {
   roomId: string;
   playerName: string;
+  /** 玩家性别，缺省按男生处理 */
+  gender?: PlayerGender;
   userId?: string;
 }
 
@@ -233,6 +238,7 @@ export interface ServerMessagePayloads {
 const windSchema = z.nativeEnum(Wind) satisfies z.ZodType<McrWind>;
 const botLevelSchema = z.nativeEnum(BotLevel) satisfies z.ZodType<BotLevel>;
 const feltThemeSchema = z.nativeEnum(FeltTheme) satisfies z.ZodType<FeltTheme>;
+const genderSchema = z.nativeEnum(PlayerGender) satisfies z.ZodType<PlayerGender>;
 
 const roomSettingsSchema = z
   .object({
@@ -309,12 +315,14 @@ const payloadSchemas = {
   [ClientMessageType.CreateRoom]: z.object({
     name: z.string().trim().max(48).optional(),
     playerName: z.string().trim().min(1).max(24),
+    gender: genderSchema.optional(),
     settings: roomSettingsSchema.optional(),
     seed: z.number().finite().optional(),
     userId: z.string().min(1).max(64).optional(),
   }),  [ClientMessageType.JoinRoom]: z.object({
     roomId: roomIdSchema,
     playerName: z.string().trim().min(1).max(24),
+    gender: genderSchema.optional(),
     userId: z.string().min(1).max(64).optional(),
   }),
   [ClientMessageType.Reconnect]: z.object({

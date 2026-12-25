@@ -32,6 +32,7 @@ import {
   ErrorCode,
   FeltTheme,
   MeldKind,
+  PlayerGender,
   ProgressAction,
   RoomStatus,
   RoundPhase,
@@ -79,6 +80,7 @@ interface RoomSettingsState {
 
 const SETTINGS_STORAGE_KEY = 'mahjong3d.roomSettings.v1';
 const PLAYER_NAME_STORAGE_KEY = 'mahjong3d.playerName.confirmed.v1';
+const PLAYER_GENDER_STORAGE_KEY = 'mahjong3d.playerGender.v1';
 const LEGACY_PLAYER_NAME_STORAGE_KEYS = ['mahjong3d.playerName.v1', 'mahjong3d.playerName.v2'];
 
 const REMOTE_ERROR_TEXT: Partial<Record<ErrorCode, string>> = {
@@ -123,6 +125,25 @@ function savePlayerName(name: string): void {
     } else {
       window.localStorage.removeItem(PLAYER_NAME_STORAGE_KEY);
     }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+/** 性别决定语音音色，默认男生 */
+function loadPlayerGender(): PlayerGender {
+  try {
+    const saved = window.localStorage.getItem(PLAYER_GENDER_STORAGE_KEY);
+    if (saved === PlayerGender.Female) return PlayerGender.Female;
+  } catch {
+    // ignore storage errors
+  }
+  return PlayerGender.Male;
+}
+
+function savePlayerGender(gender: PlayerGender): void {
+  try {
+    window.localStorage.setItem(PLAYER_GENDER_STORAGE_KEY, gender);
   } catch {
     // ignore storage errors
   }
@@ -176,6 +197,7 @@ export class MahjongSession {
   private lobbyState: LobbyState | null = null;
   private currentRoute: AppRoute = AppRoute.Lobby;
   private playerName = loadPlayerName();
+  private playerGender = loadPlayerGender();
   private confirmedPlayerName = this.playerName;
   private muted = false;
   private disposed = false;
@@ -235,10 +257,12 @@ export class MahjongSession {
       onStartGame: () => this.remoteGateway?.startGame(),
       onLeaveRoom: () => this.requestLeaveRoom(),
       onPlayerNameChange: (name) => this.onPlayerNameChange(name),
+      onPlayerGenderChange: (gender) => this.onPlayerGenderChange(gender),
       onDeclareTing: () => this.declareTing(),
     });
     this.hud.configureRoomModal(this.mode);
     this.hud.setPlayerName(this.playerName);
+    this.hud.setPlayerGender(this.playerGender);
     this.scene.setFeltTheme(this.settings.feltTheme);
 
     this.scene.setCallbacks({
@@ -351,6 +375,11 @@ export class MahjongSession {
     this.playerName = name;
   }
 
+  private onPlayerGenderChange(gender: PlayerGender): void {
+    this.playerGender = gender;
+    savePlayerGender(gender);
+  }
+
   private ensureConfirmedPlayerName(onReady: (name: string) => void): void {
     const fromHud = this.hud.getPlayerName();
     const candidate = (fromHud || this.playerName).trim().slice(0, 24);
@@ -401,7 +430,7 @@ export class MahjongSession {
       this.hud.showToast('你已在房间中，请先离开当前房间', ToastTone.Error);
       return;
     }
-    this.ensureConfirmedPlayerName((playerName) => gateway.joinRoom(roomId, playerName));
+    this.ensureConfirmedPlayerName((playerName) => gateway.joinRoom(roomId, playerName, this.playerGender));
   }
 
   private onRemoteRoomState(state: LobbyState | null): void {
@@ -583,6 +612,7 @@ export class MahjongSession {
       this.ensureConfirmedPlayerName((playerName) => {
         this.remoteGateway?.createRoom({
           playerName,
+          gender: this.playerGender,
           settings: {
             requireEightFan: settings.requireEightFan,
             roundWind: settings.roundWind,
@@ -606,6 +636,7 @@ export class MahjongSession {
       this.hud.setLobbyConnection('正在连接服务端…', ConnectionStatus.Reconnecting);
       await this.gateway.init();
       this.hud.setPlayerName(this.playerName);
+      this.hud.setPlayerGender(this.playerGender);
       if (!window.location.hash || window.location.hash === '#') {
         window.history.replaceState(null, '', routeHash(AppRoute.Lobby));
       }

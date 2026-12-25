@@ -25,6 +25,7 @@ import {
   ConnectionStatus,
   ErrorCode,
   FeltTheme,
+  PlayerGender,
   ServerMessageType,
   TransportState,
   Wind,
@@ -99,6 +100,7 @@ export class RemoteGateway implements GameGateway {
 
   createRoom(input: {
     playerName: string;
+    gender: PlayerGender;
     settings: {
       requireEightFan: boolean;
       roundWind: Wind;
@@ -110,13 +112,14 @@ export class RemoteGateway implements GameGateway {
     this.send(ClientMessageType.CreateRoom, {
       name: input.name,
       playerName: input.playerName,
+      gender: input.gender,
       settings: input.settings,
       userId: this.userId,
     });
   }
 
-  joinRoom(roomId: string, playerName: string): void {
-    this.send(ClientMessageType.JoinRoom, { roomId, playerName, userId: this.userId });
+  joinRoom(roomId: string, playerName: string, gender: PlayerGender): void {
+    this.send(ClientMessageType.JoinRoom, { roomId, playerName, gender, userId: this.userId });
   }
 
   startGame(): void {

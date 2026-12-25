@@ -14,6 +14,7 @@ import {
   ErrorCode,
   FeltTheme,
   HandOutcome,
+  PlayerGender,
   RoomStatus,
   Wind,
   WinMethod,
@@ -141,6 +142,8 @@ export interface RoomSummary {
 export interface LobbyPlayer {
   id: string;
   name: string;
+  /** 玩家性别，决定语音音色 */
+  gender: PlayerGender;
   seat: number;
   connected: boolean;
   ready: boolean;

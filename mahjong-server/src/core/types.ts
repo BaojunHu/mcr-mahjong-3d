@@ -1,6 +1,6 @@
 import type { McrPhysicalTile } from 'miaoda-game-mcr-mahjong-analysis-core';
 import type { McrRoundState } from 'miaoda-game-mcr-mahjong-rules';
-import { BotLevel, FeltTheme, HandOutcome, RoomStatus, WinMethod, Wind } from './enums.js';
+import { BotLevel, FeltTheme, HandOutcome, PlayerGender, RoomStatus, WinMethod, Wind } from './enums.js';
 
 /** 结算时公开的和牌者牌组（暗手含和牌张）。 */
 export interface WinningHandInfo {
@@ -37,6 +37,8 @@ export const DEFAULT_ROOM_SETTINGS: RoomSettings = {
 export interface PlayerRecord {
   id: SeatPlayerId;
   name: string;
+  /** 玩家性别，决定语音音色 */
+  gender: PlayerGender;
   userId: string;
   token: string;
   seat: SeatIndex;
@@ -47,6 +49,8 @@ export interface PlayerRecord {
 export interface PersistedPlayer {
   id: SeatPlayerId;
   name: string;
+  /** 旧快照没有该字段，恢复时按男生处理 */
+  gender?: PlayerGender;
   userId?: string;
   token: string;
   seat: SeatIndex;
@@ -105,6 +109,7 @@ export interface RoomSnapshot {
 export interface PlayerPublic {
   id: SeatPlayerId;
   name: string;
+  gender: PlayerGender;
   seat: SeatIndex;
   connected: boolean;
   ready: boolean;

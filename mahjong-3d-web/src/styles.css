@@ -2251,6 +2251,48 @@ html.force-landscape #app {
   gap: 7px;
 }
 
+.lobby-gender-field {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.gender-seg {
+  display: flex;
+  gap: 8px;
+}
+
+.gender-chip {
+  flex: 1;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(42, 33, 26, 0.18);
+  background: #fffdf8;
+  color: var(--lobby-ink-soft);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.gender-chip:hover {
+  border-color: rgba(47, 111, 96, 0.42);
+  color: #2f6f60;
+}
+
+.gender-chip.active {
+  background: #2f6f60;
+  border-color: #2f6f60;
+  color: #fff;
+  box-shadow: 0 6px 14px rgba(16, 53, 45, 0.24);
+}
+
+.gender-chip:focus-visible {
+  outline: 2px solid rgba(47, 111, 96, 0.5);
+  outline-offset: 2px;
+}
+
 .lobby-field-label {
   font-size: 12px;
   font-weight: 800;
