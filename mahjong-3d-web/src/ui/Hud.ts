@@ -84,6 +84,8 @@ export interface HudUpdate {
   tableRightEdgeX: number;
   tingHints: TingHintView[];
   notice?: string;
+  /** 当前是否轮到自己在出牌阶段（用于持续高亮轮次提示与底部提示条） */
+  myTurn: boolean;
 }
 
 export interface PortEntry {
@@ -97,6 +99,8 @@ export interface WindSwapEntry {
   wind: string;
   name: string;
   isDealer: boolean;
+  /** 是否为当前玩家自己（弹窗中高亮显示） */
+  isSelf?: boolean;
   /** 换风确认弹窗中该玩家是否已确认（机器人视为自动确认） */
   confirmed?: boolean;
 }
@@ -108,6 +112,21 @@ export interface WindSwapConfirmOptions {
   selfConfirmed: boolean;
   onConfirm: () => void;
 }
+
+interface WindSwapTileRefs {
+  item: HTMLElement;
+  flip: HTMLElement;
+  front: HTMLElement;
+  wind: string;
+}
+
+/** 换风弹窗：弹出后停留多久再开始翻牌（ms） */
+const WIND_SWAP_HOLD_MS = 1000;
+/** 换风弹窗：疯狂切换时每一步的间隔（ms） */
+const WIND_SWAP_STEP_MS = 115;
+/** 换风弹窗：各座位开始翻牌的错峰间隔（ms） */
+const WIND_SWAP_STAGGER_MS = 80;
+const WIND_SWAP_CHAR_LIST: readonly Wind[] = [Wind.East, Wind.South, Wind.West, Wind.North];
 
 export type RoomWind = Wind;
 
@@ -242,6 +261,9 @@ export class Hud {
   private readonly portStatus: HTMLElement;
   private readonly portLog: HTMLElement;
   private readonly hintText: HTMLElement;
+  private readonly hintRow: HTMLElement;
+  private readonly turnCue: HTMLElement;
+  private turnCueTimer: number | null = null;
   private readonly actionDock: HTMLElement;
   private readonly actionNotice: HTMLElement;
   private readonly actionRow: HTMLElement;
@@ -302,6 +324,7 @@ export class Hud {
   private readonly scoreHistory: HTMLElement;
   private lastSnapshot: GameSnapshot | null = null;
   private readonly mockModal: HTMLElement;
+  private readonly mockNote: HTMLElement;
   private readonly pauseChip: HTMLButtonElement;
   private readonly roomEightFan: HTMLInputElement;
   private readonly roomWindButtons: HTMLButtonElement[] = [];
@@ -324,6 +347,7 @@ export class Hud {
   private resultVisible = false;
   private resultCountFrame = 0;
   private readonly windSwapOverlay: HTMLElement;
+  private windSwapTimers: number[] = [];
   private readonly tableNextBar: HTMLElement;
   private readonly tableNextBtn: HTMLButtonElement;
 
@@ -503,11 +527,23 @@ export class Hud {
 
     // 底部提示
     const bottom = el('footer', 'bottom-bar');
-    const hintRow = el('div', 'hint-row');
+    this.hintRow = el('div', 'hint-row');
     this.hintText = el('span', 'hint-text', '');
-    hintRow.append(this.hintText);
-    bottom.append(hintRow);
+    this.hintRow.append(this.hintText);
+    bottom.append(this.hintRow);
     this.root.append(bottom);
+
+    // 轮到自己出牌时的醒目动画提示（从底部弹出、漂浮在自己手牌下方，纯视觉不拦截点击）
+    this.turnCue = el('div', 'turn-cue hidden');
+    this.turnCue.setAttribute('aria-live', 'polite');
+    const cueGlow = el('span', 'turn-cue-glow');
+    const cueCard = el('div', 'turn-cue-card');
+    cueCard.append(
+      el('strong', 'turn-cue-title', '轮到你出牌'),
+      el('span', 'turn-cue-sub', '点击手牌选中 · 再点一次打出'),
+    );
+    this.turnCue.append(cueGlow, cueCard);
+    this.root.append(this.turnCue);
 
     // 悬浮在自己手牌上方的操作区（吃碰杠胡 / 打出等）
     this.actionDock = el('div', 'action-dock hidden');
@@ -808,10 +844,17 @@ export class Hud {
     personalList.append(personalSoundRow, personalFeltRow);
 
     const personalActions = el('div', 'room-actions');
+    const personalMock = el('button', 'btn ghost personal-mock-btn', '快捷测试');
+    personalMock.type = 'button';
+    personalMock.title = '快捷构造吃 / 碰 / 杠 / 听 / 胡等测试局面';
+    personalMock.addEventListener('click', () => {
+      this.hidePersonalSettings();
+      this.openMockModal();
+    });
     const personalDone = el('button', 'btn primary', '完成');
     personalDone.type = 'button';
     personalDone.addEventListener('click', () => this.hidePersonalSettings());
-    personalActions.append(personalDone);
+    personalActions.append(personalMock, personalDone);
     personalCard.append(personalHead, personalList, personalActions);
     this.personalModal.append(personalCard);
     this.root.append(this.personalModal);
@@ -1047,13 +1090,12 @@ export class Hud {
       mockGrid.append(item);
     }
     const mockFoot = el('div', 'mock-foot');
-    mockFoot.append(
-      el(
-        'span',
-        'mock-note',
-        '提示：部分局面会暂停自动对手（如听牌/补花），点右下角「继续」恢复；不影响当前房间的 8 番设置。',
-      ),
+    this.mockNote = el(
+      'span',
+      'mock-note',
+      '提示：部分局面会暂停自动对手（如听牌/补花），点右下角「继续」恢复；不影响当前房间的 8 番设置。',
     );
+    mockFoot.append(this.mockNote);
     const mockClose = el('button', 'btn ghost', '关闭');
     mockClose.type = 'button';
     mockClose.addEventListener('click', () => this.hideMockModal());
@@ -1587,6 +1629,8 @@ export class Hud {
     this.pillRule.classList.toggle('relaxed', !requireEight);
     this.pillTurn.textContent = update.turnText;
     this.pillTurn.classList.toggle('thinking', update.pending);
+    this.pillTurn.classList.toggle('my-turn', update.myTurn);
+    this.hintRow.classList.toggle('my-turn', update.myTurn);
     if (this.portStatus.dataset.mode !== update.modeText) {
       this.portStatus.dataset.mode = update.modeText;
       this.portStatus.textContent = update.modeText;
@@ -1610,6 +1654,33 @@ export class Hud {
     this.actionDock.classList.toggle('hidden', !showDock);
     this.tileDock.classList.toggle('hidden', update.tileButtons.length === 0);
     this.renderTingHints(update.tingHints);
+  }
+
+  /** 轮到自己出牌：从屏幕底部弹出「轮到你出牌」提示并在手牌下方漂浮（约 2.6 秒后淡出） */
+  showTurnCue(): void {
+    if (this.turnCueTimer !== null) {
+      window.clearTimeout(this.turnCueTimer);
+      this.turnCueTimer = null;
+    }
+    this.turnCue.classList.remove('hidden', 'show');
+    // 强制重排，保证连续两次轮到自己时动画都能从头播放
+    void this.turnCue.offsetWidth;
+    this.turnCue.classList.add('show');
+    this.turnCueTimer = window.setTimeout(() => {
+      this.turnCueTimer = null;
+      this.turnCue.classList.remove('show');
+      this.turnCue.classList.add('hidden');
+    }, 2700);
+  }
+
+  /** 结束本轮出牌提示：离开出牌阶段或已打出牌时立即收起动画 */
+  hideTurnCue(): void {
+    if (this.turnCueTimer !== null) {
+      window.clearTimeout(this.turnCueTimer);
+      this.turnCueTimer = null;
+    }
+    this.turnCue.classList.remove('show');
+    this.turnCue.classList.add('hidden');
   }
 
   setActionAnchor(
@@ -2159,16 +2230,27 @@ export class Hud {
   /** 换风调座二次确认弹窗：展示新风向，等待所有真人玩家确认后才进入牌局 */
   showWindSwapConfirm(options: WindSwapConfirmOptions): void {
     if (options.entries.length === 0) return;
+    this.clearWindSwapTimers();
     const alreadyOpen = !this.windSwapOverlay.classList.contains('hidden');
+    const animate = !alreadyOpen;
     this.windSwapOverlay.innerHTML = '';
-    const card = el('div', `wind-swap-card${alreadyOpen ? ' wind-swap-card-static' : ''}`);
+    const card = el('div', `wind-swap-card${animate ? '' : ' wind-swap-card-static'}`);
     card.append(el('div', 'wind-swap-kicker', '换风调座'), el('h3', 'wind-swap-title', '风向已重新分配'));
     const row = el('div', 'wind-swap-row');
+    const tiles: WindSwapTileRefs[] = [];
     options.entries.forEach((entry, index) => {
-      const item = el('div', 'wind-swap-item');
+      const item = el('div', `wind-swap-item${entry.isSelf ? ' is-self' : ''}`);
       item.style.setProperty('--i', String(index));
-      item.append(el('span', 'wind-swap-char', entry.wind), el('span', 'wind-swap-name', entry.name));
+      // 第一行：风向牌（可 3D 翻面，弹窗打开时先盖牌背）；第二行：玩家昵称
+      const flip = el('div', `wind-swap-flip${animate ? ' is-flipped' : ''}`);
+      const inner = el('div', 'wind-swap-flip-inner');
+      const front = el('span', 'wind-swap-char wind-swap-char-front', entry.wind);
+      const back = el('span', 'wind-swap-char wind-swap-char-back', '风');
+      inner.append(front, back);
+      flip.append(inner);
+      item.append(flip, el('span', 'wind-swap-name', entry.name));
       if (entry.isDealer) item.append(el('span', 'wind-swap-dealer', '庄'));
+      if (entry.isSelf) item.append(el('span', 'wind-swap-self-tag', '自己'));
       if (entry.confirmed !== undefined) {
         item.append(
           el(
@@ -2179,6 +2261,7 @@ export class Hud {
         );
       }
       row.append(item);
+      tiles.push({ item, flip, front, wind: entry.wind });
     });
     card.append(row);
     const actions = el('div', 'wind-swap-actions');
@@ -2189,7 +2272,8 @@ export class Hud {
       confirmBtn.disabled = true;
     } else {
       confirmBtn.textContent = '确认';
-      confirmBtn.disabled = false;
+      // 翻牌揭晓前先禁用，等风向翻开后再允许确认
+      confirmBtn.disabled = animate;
       confirmBtn.addEventListener('click', () => {
         confirmBtn.disabled = true;
         options.onConfirm();
@@ -2202,10 +2286,57 @@ export class Hud {
     );
     this.windSwapOverlay.append(card);
     this.windSwapOverlay.classList.remove('hidden');
+    if (animate) {
+      this.runWindSwapFlip(tiles, () => {
+        if (!options.selfConfirmed) confirmBtn.disabled = false;
+      });
+    }
     if (!alreadyOpen) this.callbacks.onUiSound(SystemSound.UiButton);
   }
 
+  /** 换风弹窗翻牌动画：停留 1 秒 → 来回快速切换 10~20 次 → 翻开真正的风向 */
+  private runWindSwapFlip(tiles: WindSwapTileRefs[], onSettled: () => void): void {
+    let settledCount = 0;
+    tiles.forEach((tile, index) => {
+      // 10~20 次切换（取偶数）：偶数次后停在牌背，最后一次翻开即为定风
+      const rapidFlips = 10 + Math.floor(Math.random() * 6) * 2;
+      let shown = 0;
+      const step = (): void => {
+        if (shown >= rapidFlips) {
+          const settleTimer = window.setTimeout(() => {
+            tile.front.textContent = tile.wind;
+            tile.flip.classList.remove('is-flipped');
+            tile.item.classList.add('is-revealed');
+            // 每张牌翻动次数随机，必须等所有座位都翻开后再通知
+            settledCount += 1;
+            if (settledCount === tiles.length) onSettled();
+          }, WIND_SWAP_STEP_MS + 50);
+          this.windSwapTimers.push(settleTimer);
+          return;
+        }
+        if (shown % 2 === 0) {
+          const pickWind = WIND_SWAP_CHAR_LIST[Math.floor(Math.random() * WIND_SWAP_CHAR_LIST.length)] ?? Wind.East;
+          tile.front.textContent = WIND_CHARS[pickWind] ?? '东';
+          tile.flip.classList.remove('is-flipped');
+        } else {
+          tile.flip.classList.add('is-flipped');
+        }
+        shown += 1;
+        this.windSwapTimers.push(window.setTimeout(step, WIND_SWAP_STEP_MS));
+      };
+      this.windSwapTimers.push(
+        window.setTimeout(step, WIND_SWAP_HOLD_MS + index * WIND_SWAP_STAGGER_MS),
+      );
+    });
+  }
+
+  private clearWindSwapTimers(): void {
+    for (const timer of this.windSwapTimers) window.clearTimeout(timer);
+    this.windSwapTimers = [];
+  }
+
   hideWindSwapConfirm(): void {
+    this.clearWindSwapTimers();
     if (this.windSwapOverlay.classList.contains('hidden')) return;
     this.windSwapOverlay.classList.add('hidden');
     this.windSwapOverlay.innerHTML = '';

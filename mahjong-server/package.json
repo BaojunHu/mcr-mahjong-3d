@@ -7,7 +7,9 @@
     "node": ">=20"
   },
   "scripts": {
+    "predev:lan": "patch-package",
     "dev:lan": "tsx watch src/entries/lan.ts",
+    "predev:remote": "patch-package",
     "dev:remote": "tsx watch src/entries/remote.ts",
     "build": "tsc --noEmit",
     "start:lan": "tsx src/entries/lan.ts",

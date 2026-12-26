@@ -516,6 +516,7 @@ export class MahjongSession {
       state.dealerId ?? order[0],
       (pid, index) => names.get(pid) ?? this.snapshot?.scoreboard?.names[pid] ?? `电脑${index + 1}`,
       (pid) => !required.has(pid) || confirmed.has(pid),
+      selfId,
     );
     const selfConfirmed = selfId ? confirmed.has(selfId) : true;
     this.hud.showWindSwapConfirm({
@@ -532,12 +533,14 @@ export class MahjongSession {
     dealerId: string,
     nameOf: (pid: string, index: number) => string,
     confirmedOf?: (pid: string) => boolean,
+    selfId?: string | null,
   ): WindSwapEntry[] {
     const winds = [Wind.East, Wind.South, Wind.West, Wind.North];
     return order.map((pid, index) => ({
       wind: WIND_CHARS[winds[index] ?? Wind.East] ?? '东',
       name: nameOf(pid, index),
       isDealer: pid === dealerId,
+      isSelf: Boolean(selfId) && pid === selfId,
       ...(confirmedOf ? { confirmed: confirmedOf(pid) } : {}),
     }));
   }
@@ -755,9 +758,24 @@ export class MahjongSession {
     }
     this.goRoute(AppRoute.Game, true);
     await this.gateway.init();
+    const mockId = this.consumeGlobalMockParam();
+    if (mockId) {
+      this.loadMock(mockId);
+      return;
+    }
     this.logRoundInit();
     this.hud.openRoomSettings({ ...this.settings });
     this.queuePump();
+  }
+
+  /** 单机模式启动时消费 ?mock=<场景>（联机/移动端快捷测试跳转带入），并从地址栏清掉 */
+  private consumeGlobalMockParam(): string | null {
+    const url = new URL(window.location.href);
+    const raw = url.searchParams.get('mock');
+    if (!raw) return null;
+    url.searchParams.delete('mock');
+    window.history.replaceState(null, '', url.toString());
+    return findMockScenario(raw) ? raw : null;
   }
 
   getSnapshot(): GameSnapshot | null {
@@ -912,6 +930,7 @@ export class MahjongSession {
           plan.dealerId,
           (pid, index) => names[pid]?.trim() || (pid === selfId ? '你' : `电脑${index + 1}`),
           (pid) => pid !== selfId,
+          selfId,
         );
         this.hud.showWindSwapConfirm({
           entries,
@@ -956,13 +975,17 @@ export class MahjongSession {
 
   /** 快捷测试：直接载入指定的 Mock 局面（吃/碰/杠/听/胡等） */
   loadMock(id: string): void {
-    const local = this.localGateway;
-    if (!local) {
-      this.hud.showToast('联机模式不支持快捷测试，请使用 ?mode=local', ToastTone.Info);
-      return;
-    }
     const scenario = findMockScenario(id);
     if (!scenario) return;
+    const local = this.localGateway;
+    if (!local) {
+      // 联机模式（含移动端默认入口）无法直接载入 Mock：切到单机模式并带上 mock 参数，重新进入后自动载入该局面
+      const url = new URL(window.location.href);
+      url.searchParams.set('mode', AppMode.Local);
+      url.searchParams.set('mock', scenario.id);
+      window.location.assign(url.toString());
+      return;
+    }
     if (scenario.id === MockScenarioId.QuickWind) {
       this.startQuickWindTest();
       return;
@@ -1917,6 +1940,11 @@ export class MahjongSession {
     const modeText = `${engineLabel} · ${snap.rulesetId} · 圈风${roundWind} · ${requireEight ? '8番起胡' : '不足8番可胡'}`;
     const tingHints = this.getTingHints(snap);
     const handBounds = this.scene.getHandRowBounds();
+    const myDiscardTurn =
+      !finished &&
+      !selfDeclared &&
+      view.phase === RoundPhase.Discard &&
+      view.activePlayerId === selfId;
     const update: HudUpdate = {
       snapshot: snap,
       selectedTileId: this.selectedTileId,
@@ -1934,6 +1962,7 @@ export class MahjongSession {
       tableRightEdgeX: this.scene.getTableRightEdgePosition().x,
       tingHints,
       notice,
+      myTurn: myDiscardTurn,
     };
     this.hud.update(update);
     const waitingTing = isTingPhaseAllowed(view) && tingHints.length > 0;
@@ -1946,18 +1975,13 @@ export class MahjongSession {
       waitingTing &&
       tingHints.some((hint) => hint.qualified);
     this.hud.setTingDeclare(showTingDeclare, false, this.pending);
-    this.syncTurnWatch(
-      `${snap.roundId}:${snap.lastEventSeq}`,
-      !finished &&
-        !selfDeclared &&
-        view.phase === RoundPhase.Discard &&
-        view.activePlayerId === selfId,
-    );
+    this.syncTurnWatch(`${snap.roundId}:${snap.lastEventSeq}`, myDiscardTurn);
   }
 
-  /** 轮到自己出牌时开始计时：久未操作先响闹钟，再播一句催促台词 */
+  /** 轮到自己出牌时开始计时：先弹「轮到你出牌」动画提示，久未操作再响闹钟、播催促台词 */
   private syncTurnWatch(key: string, waiting: boolean): void {
     if (!waiting) {
+      this.hud.hideTurnCue();
       if (!this.turnWatchKey) return;
       this.turnWatchKey = '';
       this.clearTurnWatch();
@@ -1966,6 +1990,7 @@ export class MahjongSession {
     if (key === this.turnWatchKey) return;
     this.turnWatchKey = key;
     this.clearTurnWatch();
+    this.hud.showTurnCue();
     this.turnWatchTimers = [
       window.setTimeout(() => this.voice.playSystem(SystemSound.Timer), TURN_ALERT_MS),
       window.setTimeout(() => this.voice.playLine(VoiceLine.Hurry, this.selfGender()), TURN_HURRY_MS),
