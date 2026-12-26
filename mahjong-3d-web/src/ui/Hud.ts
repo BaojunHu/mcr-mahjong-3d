@@ -24,7 +24,11 @@ import {
   WinMethod,
 } from '../net/enums';
 import { ACTION_SPRITE_ALT, ACTION_SPRITE_SRC } from './actionSprites';
+import { isCompactUi } from './screenOrientation';
 import { faceLabel, normalizeFanName } from '../rules/faces';
+
+/** 联机大厅每页房间数：矮屏 3 列 × 3 行正好一屏放下，房间再多也翻页而不是滚动 */
+const LOBBY_PAGE_SIZE = 9;
 
 export interface ActionTileIcon {
   src: string;
@@ -320,6 +324,12 @@ export class Hud {
   private readonly lobbyRoomView: HTMLElement;
   private readonly lobbyRoomList: HTMLElement;
   private readonly lobbyListCount: HTMLElement;
+  private readonly lobbyPager: HTMLElement;
+  private readonly lobbyPagerLabel: HTMLElement;
+  private readonly lobbyPagerPrev: HTMLButtonElement;
+  private readonly lobbyPagerNext: HTMLButtonElement;
+  private lobbyRooms: RoomSummary[] = [];
+  private lobbyPageIndex = 0;
   private readonly lobbyRoomCode: HTMLElement;
   private readonly lobbyCopyBtn: HTMLButtonElement;
   private readonly lobbyRoomName: HTMLElement;
@@ -331,6 +341,7 @@ export class Hud {
   private readonly scoreSubtitle: HTMLElement;
   private readonly scoreTotals: HTMLElement;
   private readonly scoreHistory: HTMLElement;
+  private readonly scoreLegend: HTMLElement;
   private lastSnapshot: GameSnapshot | null = null;
   private readonly mockModal: HTMLElement;
   private readonly mockNote: HTMLElement;
@@ -360,6 +371,11 @@ export class Hud {
   private windSwapTimers: number[] = [];
   private readonly tableNextBar: HTMLElement;
   private readonly tableNextBtn: HTMLButtonElement;
+  private readonly menuBtn: HTMLButtonElement;
+  private readonly menuDrawer: HTMLElement;
+  private readonly menuScrim: HTMLElement;
+  private menuOpen = false;
+  private currentRoute: AppRoute | null = null;
 
   constructor(root: HTMLElement, callbacks: HudCallbacks) {
     this.root = root;
@@ -372,6 +388,9 @@ export class Hud {
       if (!target || (target as HTMLButtonElement).disabled) return;
       this.callbacks.onUiSound(SystemSound.UiClick);
     });
+
+    // 视口/横竖屏尺寸变化时重新适配当前打开的弹窗，保证一屏完整展示且不出现滚动条
+    window.addEventListener('resize', () => this.refitOpenDialogs());
 
     // 顶栏
     const topbar = el('header', 'topbar panel');
@@ -391,52 +410,100 @@ export class Hud {
     this.pillTurn = el('span', 'pill accent', '准备中');
     status.append(this.pillRound, this.pillWall, this.pillRule, this.pillTurn);
 
-    const topActions = el('div', 'top-actions');
-    const lobbyBtn = el('button', 'btn ghost small', '大厅');
+    // 抽屉式主菜单：低频入口全部收进抽屉，顶栏只保留菜单按钮、状态与记分入口
+    const lobbyBtn = el('button', 'menu-item', '联机大厅');
     lobbyBtn.type = 'button';
     lobbyBtn.title = '查看联机房间列表 / 当前房间';
-    lobbyBtn.addEventListener('click', () => this.callbacks.onOpenLobby());
-    const mockBtn = el('button', 'btn ghost small mock-toggle', '快捷测试');
+    lobbyBtn.addEventListener('click', () => {
+      this.closeMenu();
+      this.callbacks.onOpenLobby();
+    });
+    const mockBtn = el('button', 'menu-item', '快捷测试');
     mockBtn.type = 'button';
     mockBtn.title = '快捷构造吃 / 碰 / 杠 / 听 / 胡等测试局面';
-    mockBtn.addEventListener('click', () => this.openMockModal());
-    const personalBtn = el('button', 'btn ghost small', '设置');
+    mockBtn.addEventListener('click', () => {
+      this.closeMenu();
+      this.openMockModal();
+    });
+    const personalBtn = el('button', 'menu-item', '个人设置');
     personalBtn.type = 'button';
     personalBtn.title = '个人设置：音效与桌布，仅对自己生效';
-    personalBtn.addEventListener('click', () => this.callbacks.onOpenPersonalSettings());
-    const debugLink = el('a', 'btn ghost small', '牌面检查');
+    personalBtn.addEventListener('click', () => {
+      this.closeMenu();
+      this.callbacks.onOpenPersonalSettings();
+    });
+    const debugLink = el('a', 'menu-item', '牌面检查');
     debugLink.href = './debug.html';
     debugLink.target = '_blank';
     debugLink.rel = 'noopener';
     debugLink.title = '打开全部牌面渲染检查页';
-    this.btnMute = el('button', 'btn ghost small', '音效 开');
+    this.btnMute = el('button', 'menu-item', '音效 开');
     this.btnMute.type = 'button';
     this.btnMute.title = '开关音效';
     this.btnMute.addEventListener('click', () => this.callbacks.onToggleMute());
-    this.btnPort = el('button', 'btn ghost small port-toggle', '数据端口');
+    this.btnPort = el('button', 'menu-item port-toggle', '数据端口');
     this.btnPort.type = 'button';
     this.btnPort.title = '查看前端上送口消息';
-    this.btnPort.addEventListener('click', () => this.togglePort());
-    this.btnLeaveMatch = el('button', 'btn ghost small hidden leave-match-btn', '离开对局');
+    this.btnPort.addEventListener('click', () => {
+      this.closeMenu();
+      this.togglePort();
+    });
+    this.btnLeaveMatch = el('button', 'menu-item danger hidden leave-match-btn', '离开对局');
     this.btnLeaveMatch.type = 'button';
     this.btnLeaveMatch.title = '离开当前对局并退出房间';
-    this.btnLeaveMatch.addEventListener('click', () => this.callbacks.onLeaveRoom());
-    const btnNew = el('button', 'btn primary small', '创建房间');
+    this.btnLeaveMatch.addEventListener('click', () => {
+      this.closeMenu();
+      this.callbacks.onLeaveRoom();
+    });
+    const btnNew = el('button', 'menu-item primary', '创建房间');
     btnNew.type = 'button';
     btnNew.title = '创建房间并设置对局规则';
-    btnNew.addEventListener('click', () => this.callbacks.onCreateRoom());
-    topActions.append(
-      lobbyBtn,
-      mockBtn,
-      personalBtn,
-      debugLink,
-      this.btnMute,
-      this.btnPort,
-      this.btnLeaveMatch,
-      btnNew,
-    );
-    topbar.append(brand, status, topActions);
+    btnNew.addEventListener('click', () => {
+      this.closeMenu();
+      this.callbacks.onCreateRoom();
+    });
+
+    this.menuBtn = el('button', 'hud-fab menu-fab', '');
+    this.menuBtn.type = 'button';
+    this.menuBtn.title = '菜单';
+    this.menuBtn.setAttribute('aria-label', '打开菜单');
+    this.menuBtn.innerHTML =
+      '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+    this.menuBtn.addEventListener('click', () => this.toggleMenu());
+    topbar.append(this.menuBtn, brand, status);
     this.root.append(topbar);
+
+    this.menuScrim = el('div', 'menu-scrim hidden');
+    this.menuScrim.addEventListener('click', () => this.closeMenu());
+    this.root.append(this.menuScrim);
+
+    this.menuDrawer = el('aside', 'menu-drawer hidden');
+    this.menuDrawer.setAttribute('aria-label', '主菜单');
+    const menuHead = el('div', 'menu-head');
+    menuHead.append(el('span', 'menu-title', '菜单'));
+    const menuClose = el('button', 'menu-close', '');
+    menuClose.type = 'button';
+    menuClose.setAttribute('aria-label', '关闭菜单');
+    menuClose.innerHTML =
+      '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+    menuClose.addEventListener('click', () => this.closeMenu());
+    menuHead.append(menuClose);
+    const menuBody = el('div', 'menu-body');
+    const groupPlay = el('section', 'menu-group');
+    groupPlay.append(el('h3', 'menu-group-title', '对局'), btnNew, this.btnLeaveMatch);
+    const groupSystem = el('section', 'menu-group');
+    groupSystem.append(
+      el('h3', 'menu-group-title', '房间与系统'),
+      lobbyBtn,
+      personalBtn,
+      this.btnMute,
+      mockBtn,
+      this.btnPort,
+      debugLink,
+    );
+    menuBody.append(groupPlay, groupSystem);
+    this.menuDrawer.append(menuHead, menuBody);
+    this.root.append(this.menuDrawer);
 
     // 听牌 / 可和牌提示（右侧牌桌旁垂直控制区：灯泡在上，听牌按钮在下）
     this.tingDock = el('div', 'ting-dock');
@@ -639,7 +706,9 @@ export class Hud {
     const resultActions = el('div', 'a-actions');
     resultActions.append(this.modalAgain, this.modalLeave);
 
-    body.append(this.drawEmpty, this.resultHandSec, this.fanSec, this.settleSec, resultActions);
+    const resultScroll = el('div', 'a-scroll');
+    resultScroll.append(this.drawEmpty, this.resultHandSec, this.fanSec, this.settleSec);
+    body.append(resultScroll, resultActions);
     card.append(hero, body);
     this.modal.append(card);
     this.root.append(this.modal);
@@ -965,7 +1034,7 @@ export class Hud {
     this.lobbyNameInput.type = 'text';
     this.lobbyNameInput.maxLength = 24;
     this.lobbyNameInput.required = true;
-    this.lobbyNameInput.placeholder = '请输入昵称后创建或加入房间';
+    this.lobbyNameInput.placeholder = '输入昵称';
     this.lobbyNameInput.addEventListener('animationend', () => {
       this.lobbyNameInput.classList.remove('shake');
     });
@@ -1004,7 +1073,16 @@ export class Hud {
     listTitleWrap.append(el('h3', 'lobby-list-title', '房间列表'));
     this.lobbyListCount = el('span', 'lobby-list-count', '');
     listTitleWrap.append(this.lobbyListCount);
-    listHead.append(listTitleWrap, el('span', 'lobby-list-hint', '选一张空位牌桌加入'));
+    this.lobbyPager = el('div', 'lobby-pager hidden');
+    this.lobbyPagerPrev = el('button', 'btn ghost small lobby-pager-btn', '上一页');
+    this.lobbyPagerPrev.type = 'button';
+    this.lobbyPagerPrev.addEventListener('click', () => this.turnLobbyPage(-1));
+    this.lobbyPagerLabel = el('span', 'lobby-pager-label', '');
+    this.lobbyPagerNext = el('button', 'btn ghost small lobby-pager-btn', '下一页');
+    this.lobbyPagerNext.type = 'button';
+    this.lobbyPagerNext.addEventListener('click', () => this.turnLobbyPage(1));
+    this.lobbyPager.append(this.lobbyPagerPrev, this.lobbyPagerLabel, this.lobbyPagerNext);
+    listHead.append(listTitleWrap, el('span', 'lobby-list-hint', '选一张空位牌桌加入'), this.lobbyPager);
     this.lobbyRoomList = el('div', 'lobby-room-list');
     main.append(listHead, this.lobbyRoomList);
     listView.append(side, main);
@@ -1060,6 +1138,9 @@ export class Hud {
     scoreHead.append(this.scoreSubtitle);
     this.scoreTotals = el('div', 'score-totals');
     this.scoreHistory = el('div', 'score-history');
+    this.scoreLegend = el('span', 'score-legend', '');
+    const scoreSectionTitle = el('h3', 'score-section-title', '每局记录');
+    scoreSectionTitle.append(this.scoreLegend);
     const scoreActions = el('div', 'room-actions score-actions');
     const scoreClose = el('button', 'btn ghost', '关闭');
     scoreClose.type = 'button';
@@ -1068,7 +1149,7 @@ export class Hud {
     scoreCard.append(
       scoreHead,
       this.scoreTotals,
-      el('h3', 'score-section-title', '每局记录'),
+      scoreSectionTitle,
       this.scoreHistory,
       scoreActions,
     );
@@ -1120,17 +1201,101 @@ export class Hud {
     this.root.append(this.pauseChip);
 
     // 移动端记分板入口（座位面板在窄屏下隐藏）
-    const scoreFab = el('button', 'score-fab', '记分板');
+    const scoreFab = el('button', 'score-fab', '');
     scoreFab.type = 'button';
     scoreFab.title = '查看累计得分与每局记录';
+    scoreFab.setAttribute('aria-label', '记分板');
+    scoreFab.innerHTML =
+      '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M5 20V10M12 20V4M19 20v-7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg><span>记分</span>';
     scoreFab.addEventListener('click', () => this.openScoreboard());
     this.root.append(scoreFab);
 
     this.applyPortVisibility();
   }
 
+  private syncMenu(): void {
+    this.menuDrawer.classList.toggle('hidden', !this.menuOpen);
+    this.menuScrim.classList.toggle('hidden', !this.menuOpen);
+    this.menuBtn.classList.toggle('active', this.menuOpen);
+    this.menuBtn.setAttribute('aria-expanded', this.menuOpen ? 'true' : 'false');
+    if (this.menuOpen) this.fitMenuDrawer();
+  }
+
+  toggleMenu(): void {
+    this.menuOpen = !this.menuOpen;
+    this.syncMenu();
+    this.callbacks.onUiSound(SystemSound.UiButton);
+  }
+
+  closeMenu(): void {
+    if (!this.menuOpen) return;
+    this.menuOpen = false;
+    this.syncMenu();
+  }
+
+  isMenuOpen(): boolean {
+    return this.menuOpen;
+  }
+
+  /** 读取弹窗容器可用于放置卡片的内部尺寸 */
+  private modalContentSize(host: HTMLElement): { width: number; height: number } {
+    const style = getComputedStyle(host);
+    const padX = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
+    const padY = (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0);
+    return {
+      width: Math.max(0, host.clientWidth - padX),
+      height: Math.max(0, host.clientHeight - padY),
+    };
+  }
+
+  /** 弹窗内容超过可视区域时整体等比缩放兜底，确保无滚动条且内容不被裁切 */
+  private applyFitScale(card: HTMLElement | null, availWidth: number, availHeight: number): void {
+    if (!card || availWidth <= 0 || availHeight <= 0) return;
+    card.style.removeProperty('--fit-scale');
+    const width = card.offsetWidth;
+    const height = card.offsetHeight;
+    if (width <= 0 || height <= 0) return;
+    const scale = Math.min(1, availWidth / width, availHeight / height);
+    if (scale < 0.995) {
+      card.style.setProperty('--fit-scale', String(Math.floor(scale * 1000) / 1000));
+    }
+  }
+
+  private fitModalCard(card: HTMLElement | null): void {
+    if (!card) return;
+    const host = card.parentElement;
+    if (!host || host.classList.contains('hidden')) return;
+    const { width, height } = this.modalContentSize(host);
+    this.applyFitScale(card, width, height);
+  }
+
+  private fitMenuDrawer(): void {
+    if (!this.menuOpen) return;
+    this.applyFitScale(this.menuDrawer, this.root.clientWidth, this.root.clientHeight);
+  }
+
+  private refitOpenDialogs(): void {
+    this.fitMenuDrawer();
+    const targets: Array<[HTMLElement, string]> = [
+      [this.roomModal, '.room-card'],
+      [this.personalModal, '.room-card'],
+      [this.confirmModal, '.room-card'],
+      [this.nameModal, '.room-card'],
+      [this.mockModal, '.mock-card'],
+      [this.modal, '.rc-a'],
+      [this.windSwapOverlay, '.wind-swap-card'],
+    ];
+    for (const [modal, selector] of targets) {
+      if (modal.classList.contains('hidden')) continue;
+      this.fitModalCard(modal.querySelector<HTMLElement>(selector));
+    }
+    if (!this.scoreModal.classList.contains('hidden')) this.layoutScoreboard();
+    if (!this.lobbyModal.classList.contains('hidden')) this.renderLobbyRooms();
+  }
+
   openMockModal(): void {
     this.mockModal.classList.remove('hidden');
+    this.fitModalCard(this.mockModal.querySelector<HTMLElement>('.mock-card'));
     this.callbacks.onUiSound(SystemSound.UiButton);
   }
 
@@ -1171,6 +1336,7 @@ export class Hud {
     this.syncRoomBotLevelButtons();
     this.syncRoomFeltButtons();
     this.roomModal.classList.remove('hidden');
+    this.fitModalCard(this.roomModal.querySelector<HTMLElement>('.room-card'));
     this.callbacks.onUiSound(SystemSound.UiButton);
   }
 
@@ -1186,6 +1352,7 @@ export class Hud {
     this.personalSound.checked = settings.soundEnabled;
     this.setPersonalFeltTheme(settings.feltTheme);
     this.personalModal.classList.remove('hidden');
+    this.fitModalCard(this.personalModal.querySelector<HTMLElement>('.room-card'));
     this.callbacks.onUiSound(SystemSound.UiButton);
   }
 
@@ -1244,6 +1411,7 @@ export class Hud {
     this.confirmOnOk = options.onConfirm;
     this.confirmOnCancel = options.onCancel ?? null;
     this.confirmModal.classList.remove('hidden');
+    this.fitModalCard(this.confirmModal.querySelector<HTMLElement>('.room-card'));
   }
 
   hideConfirm(): void {
@@ -1320,6 +1488,7 @@ export class Hud {
     this.namePromptInput.value = initial.trim().slice(0, 24);
     this.namePromptConfirm = onConfirm;
     this.nameModal.classList.remove('hidden');
+    this.fitModalCard(this.nameModal.querySelector<HTMLElement>('.room-card'));
     window.requestAnimationFrame(() => {
       this.namePromptInput.focus();
       this.namePromptInput.select();
@@ -1363,9 +1532,33 @@ export class Hud {
   }
 
   setLobbyRooms(rooms: RoomSummary[]): void {
+    this.lobbyRooms = rooms;
     this.lobbyListCount.textContent = rooms.length ? `${rooms.length} 张牌桌` : '';
+    this.renderLobbyRooms();
+  }
+
+  /** 大厅每页房间数：窄屏/极矮屏按可放下行数收缩，房间再多也翻页而不是出现滚动条 */
+  private lobbyPageSize(): number {
+    const width = this.root.clientWidth || window.innerWidth;
+    const height = this.root.clientHeight || window.innerHeight;
+    if (width <= 520) return 3;
+    return height <= 370 ? 6 : LOBBY_PAGE_SIZE;
+  }
+
+  private turnLobbyPage(delta: number): void {
+    const pageSize = this.lobbyPageSize();
+    const pageCount = Math.max(1, Math.ceil(this.lobbyRooms.length / pageSize));
+    const next = Math.min(Math.max(0, this.lobbyPageIndex + delta), pageCount - 1);
+    if (next === this.lobbyPageIndex) return;
+    this.lobbyPageIndex = next;
+    this.renderLobbyRooms();
+  }
+
+  private renderLobbyRooms(): void {
+    const rooms = this.lobbyRooms;
     this.lobbyRoomList.innerHTML = '';
     if (rooms.length === 0) {
+      this.lobbyPager.classList.add('hidden');
       const empty = el('div', 'lobby-empty');
       empty.append(
         el('strong', 'lobby-empty-title', '还没有开着的牌桌'),
@@ -1374,7 +1567,15 @@ export class Hud {
       this.lobbyRoomList.append(empty);
       return;
     }
-    for (const room of rooms) {
+    const pageSize = this.lobbyPageSize();
+    const pageCount = Math.ceil(rooms.length / pageSize);
+    this.lobbyPageIndex = Math.min(Math.max(0, this.lobbyPageIndex), pageCount - 1);
+    this.lobbyPager.classList.toggle('hidden', pageCount <= 1);
+    this.lobbyPagerLabel.textContent = `${this.lobbyPageIndex + 1}/${pageCount}`;
+    this.lobbyPagerPrev.disabled = this.lobbyPageIndex <= 0;
+    this.lobbyPagerNext.disabled = this.lobbyPageIndex >= pageCount - 1;
+    const pageRooms = rooms.slice(this.lobbyPageIndex * pageSize, (this.lobbyPageIndex + 1) * pageSize);
+    for (const room of pageRooms) {
       const card = el('article', 'lobby-room-card');
       const head = el('div', 'lobby-room-card-head');
       head.append(el('h4', 'lobby-room-name', room.name));
@@ -1435,6 +1636,12 @@ export class Hud {
   }
 
   setRoute(route: AppRoute): void {
+    // 只在路由真正变化时关闭抽屉：联机 start() 期间会在连接完成后重复
+    // setRoute(Lobby)，若每次都关闭会把玩家刚打开的菜单误关掉
+    if (this.currentRoute !== route) {
+      this.currentRoute = route;
+      this.closeMenu();
+    }
     this.root.classList.toggle('route-lobby', route === AppRoute.Lobby);
     document.getElementById('app')?.classList.toggle('route-lobby', route === AppRoute.Lobby);
   }
@@ -1445,6 +1652,10 @@ export class Hud {
 
   openLobby(): void {
     this.hasRoomCode = false;
+    if (this.lobbyPageIndex !== 0) {
+      this.lobbyPageIndex = 0;
+      if (this.lobbyRooms.length > 0) this.renderLobbyRooms();
+    }
     this.lobbyModal.classList.remove('hidden');
     this.lobbyListView.classList.remove('hidden');
     this.lobbyRoomView.classList.add('hidden');
@@ -1560,8 +1771,9 @@ export class Hud {
       this.showToast('记分板将在联机对局开始后显示', ToastTone.Info);
       return;
     }
-    this.renderScoreboard(snap);
+    // 先显示再渲染，布局计算才能拿到真实可用尺寸
     this.scoreModal.classList.remove('hidden');
+    this.renderScoreboard(snap);
     this.callbacks.onUiSound(SystemSound.Ranking);
   }
 
@@ -1590,32 +1802,100 @@ export class Hud {
       );
       this.scoreTotals.append(item);
     }
+    this.scoreLegend.textContent = `得分顺序：${order.map((id) => displayName(id)).join(' / ')}`;
 
     this.scoreHistory.innerHTML = '';
+    const historyCount = sb.history.length;
+    this.scoreHistory.dataset.density = historyCount > 20 ? 'xs' : historyCount > 12 ? 'sm' : 'md';
     if (sb.history.length === 0) {
       this.scoreHistory.append(el('div', 'score-empty', '还没有已结算的牌局'));
+      this.layoutScoreboard();
       return;
     }
     for (const record of [...sb.history].reverse()) {
       const row = el('div', 'score-hand');
       const head = el('div', 'score-hand-head');
       const outcome = this.describeHandRecord(record, displayName);
-      head.append(
-        el('span', 'score-hand-index', `第 ${record.index} 局`),
-        el('span', 'score-hand-result', outcome),
-      );
+      const outcomeEl = el('span', 'score-hand-result', outcome);
+      outcomeEl.title = outcome;
+      head.append(el('span', 'score-hand-index', `第 ${record.index} 局`), outcomeEl);
       const deltas = el('div', 'score-hand-deltas');
       for (const id of order) {
         const delta = record.deltas[id] ?? 0;
         const tone = delta > 0 ? 'plus' : delta < 0 ? 'minus' : 'zero';
-        const valueText = delta > 0 ? `+${delta}` : delta < 0 ? `${delta}` : '不输不赢';
+        const valueText = delta > 0 ? `+${delta}` : delta < 0 ? `${delta}` : '0';
         const chip = el('span', `score-delta ${tone}`);
+        if (delta === 0) chip.title = '不输不赢';
         chip.append(el('strong', 'score-delta-name', displayName(id)), el('span', 'score-delta-value', valueText));
         deltas.append(chip);
       }
       row.append(head, deltas);
       this.scoreHistory.append(row);
     }
+    this.layoutScoreboard();
+  }
+
+  /** 记分板自适应：记录少且放得下时保持卡片视图；否则切换为单行多列并按可用高度动态分配行列 */
+  private layoutScoreboard(): void {
+    if (this.scoreModal.classList.contains('hidden')) return;
+    const card = this.scoreModal.querySelector<HTMLElement>('.score-card');
+    if (!card) return;
+    const rows = Array.from(this.scoreHistory.querySelectorAll<HTMLElement>('.score-hand'));
+    card.style.removeProperty('--fit-scale');
+    this.scoreHistory.removeAttribute('data-layout');
+    this.scoreHistory.style.removeProperty('--score-cols');
+    this.scoreHistory.style.removeProperty('--score-rows');
+    const count = rows.length;
+    if (count === 0) {
+      this.fitModalCard(card);
+      return;
+    }
+    const { height: availHeight } = this.modalContentSize(this.scoreModal);
+    const compact = this.root.clientHeight <= 430;
+    if (!compact && card.offsetHeight <= availHeight + 0.5) {
+      this.fitModalCard(card);
+      return;
+    }
+    this.scoreHistory.dataset.layout = 'dense';
+    const densities: Array<'md' | 'sm' | 'xs'> = ['md', 'sm', 'xs'];
+    for (const density of densities) {
+      this.scoreHistory.dataset.density = density;
+      this.scoreHistory.style.setProperty('--score-cols', '1');
+      this.scoreHistory.style.setProperty('--score-rows', String(count));
+      void card.offsetHeight;
+      const rowHeight = Math.max(1, rows[0].offsetHeight);
+      const rowGap = parseFloat(getComputedStyle(this.scoreHistory).rowGap) || 0;
+      const fixedHeight = card.offsetHeight - this.scoreHistory.offsetHeight;
+      const availHistory = availHeight - fixedHeight;
+      // 预留少量行容差，优先少加列保证结果文本可读，轻微超出交给整体缩放兜底
+      const maxRows = Math.max(1, Math.floor((availHistory + rowGap) / (rowHeight + rowGap)) + 2);
+      const historyWidth = this.scoreHistory.clientWidth;
+      // 单行记录的列宽下限：保证每列仍能容纳「局数 + 结果 + 4 个分数」，避免列过窄导致结果文本被截成空
+      const minColWidth = compact
+        ? density === 'md' ? 240 : density === 'sm' ? 220 : 200
+        : density === 'md' ? 320 : density === 'sm' ? 300 : 280;
+      const maxCols = Math.max(
+        1,
+        Math.min(count, Math.floor((historyWidth + rowGap) / (minColWidth + rowGap))),
+      );
+      let cols = Math.max(Math.min(2, count), Math.ceil(count / maxRows));
+      cols = Math.min(cols, maxCols);
+      this.scoreHistory.style.setProperty('--score-cols', String(cols));
+      this.scoreHistory.style.setProperty('--score-rows', String(Math.ceil(count / cols)));
+      void card.offsetHeight;
+      // 略微超出时优先用整体等比缩放兜底，避免为了几像素强行加列把结果文本挤没
+      const overflowTolerance = Math.max(8, availHeight * 0.04);
+      let guard = 0;
+      while (card.offsetHeight > availHeight + overflowTolerance && cols < maxCols && guard < 16) {
+        cols += 1;
+        guard += 1;
+        this.scoreHistory.style.setProperty('--score-cols', String(cols));
+        this.scoreHistory.style.setProperty('--score-rows', String(Math.ceil(count / cols)));
+        void card.offsetHeight;
+      }
+      if (card.offsetHeight <= availHeight + 0.5) break;
+    }
+    this.fitModalCard(card);
   }
 
   private describeHandRecord(record: HandRecord, nameOf: (id: string | null) => string): string {
@@ -1736,6 +2016,13 @@ export class Hud {
   setTingDockPosition(handRowY: number, tableRightEdgeX: number): void {
     const width = this.root.clientWidth || window.innerWidth;
     const height = this.root.clientHeight || window.innerHeight;
+    if (isCompactUi()) {
+      // 手机横屏：听牌控件固定在右侧竖排操作列
+      this.tingDock.style.top = '46%';
+      this.tingDock.style.right = '8px';
+      this.tingDock.style.left = 'auto';
+      return;
+    }
     const clampedY = Math.min(height - 46, Math.max(100, handRowY));
     this.tingDock.style.top = `${clampedY}px`;
     if (Number.isFinite(tableRightEdgeX)) {
@@ -2213,6 +2500,7 @@ export class Hud {
       );
     }
     this.modal.classList.remove('hidden');
+    this.fitModalCard(this.modal.querySelector<HTMLElement>('.rc-a'));
     this.callbacks.onUiSound(SystemSound.UiButton);
     this.runResultCounts();
   }
@@ -2319,6 +2607,7 @@ export class Hud {
     );
     this.windSwapOverlay.append(card);
     this.windSwapOverlay.classList.remove('hidden');
+    this.fitModalCard(card);
     if (animate) {
       this.runWindSwapFlip(tiles, () => {
         if (!options.selfConfirmed) confirmBtn.disabled = false;

@@ -53,6 +53,8 @@ body {
   position: fixed;
   inset: 0;
   overflow: hidden;
+  /* 作为尺寸容器：弹窗的紧凑布局按应用真实可视尺寸适配（含竖屏 CSS 旋转兜底场景） */
+  container-type: size;
 }
 
 /* 移动端无法原生锁定横屏时，用 CSS 将整个应用旋转为横屏 */
@@ -5943,11 +5945,13 @@ html.compact-ui .lobby-ready-btn.btn.primary {
 @keyframes windSwapPop {
   from {
     opacity: 0;
-    transform: scale(0.9) translateY(10px);
+    scale: 0.9;
+    translate: 0 10px;
   }
   to {
     opacity: 1;
-    transform: none;
+    scale: 1;
+    translate: 0 0;
   }
 }
 

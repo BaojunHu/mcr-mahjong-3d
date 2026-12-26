@@ -403,21 +403,40 @@ export class GameScene {
   private fitCamera(viewHeight: number = window.innerHeight): void {
     const aspect = this.camera.aspect;
     const portrait = aspect < 0.82;
-    // 手机横屏 / 竖屏 CSS 旋转后可用高度很小（≤480），HUD 也更紧凑，取景需要为顶栏与底部提示留更窄的安全边距
-    const compact = viewHeight <= 480;
-    const fov = portrait ? 40 : 34;
-    const elev = portrait ? 1.14 : 0.93;
-    const side = portrait ? TABLE.half - 0.42 : TABLE.half + 0.22;
-    const back = portrait ? TABLE.half - 0.25 : TABLE.half + 0.22;
-    const points = [
-      new THREE.Vector3(-side, 0.06, -back),
-      new THREE.Vector3(side, 0.06, -back),
-      new THREE.Vector3(-side, 0.06, TABLE.half + 0.12),
-      new THREE.Vector3(side, 0.06, TABLE.half + 0.12),
-      new THREE.Vector3(-3.3, 0.32, 4.05),
-      new THREE.Vector3(3.3, 0.32, 4.05),
-      new THREE.Vector3(0, 0.42, 4.18),
-    ];
+    // 桌面网页保留整桌取景；手机横屏（短边 ≤ 520）改用「只框住牌、木框允许出屏」的近景取景
+    const compact = viewHeight <= 520 && !portrait;
+    const fov = portrait ? 42 : compact ? 32 : 36;
+    const elev = portrait ? 1.06 : compact ? 1.02 : 0.92;
+    const points: THREE.Vector3[] = compact
+      ? [
+          // 对家手牌（放大后的牌背外沿）
+          new THREE.Vector3(-3.15, 0.36, -4.08),
+          new THREE.Vector3(3.15, 0.36, -4.08),
+          // 上家 / 下家手牌
+          new THREE.Vector3(4.15, 0.36, -3.15),
+          new THREE.Vector3(4.15, 0.36, 3.15),
+          new THREE.Vector3(-4.15, 0.36, -3.15),
+          new THREE.Vector3(-4.15, 0.36, 3.15),
+          // 自己手牌前端底边（14 张满手时的牌脚，避免被屏幕下沿裁掉）
+          new THREE.Vector3(-3.86, 0.2, 4.12),
+          new THREE.Vector3(3.86, 0.2, 4.12),
+          new THREE.Vector3(-3.3, 0.2, 4.2),
+          new THREE.Vector3(3.3, 0.2, 4.2),
+          new THREE.Vector3(0, 0.2, 4.27),
+        ]
+      : (() => {
+          const side = portrait ? TABLE.half - 0.42 : TABLE.half + 0.22;
+          const back = portrait ? TABLE.half - 0.25 : TABLE.half + 0.22;
+          return [
+            new THREE.Vector3(-side, 0.06, -back),
+            new THREE.Vector3(side, 0.06, -back),
+            new THREE.Vector3(-side, 0.06, TABLE.half + 0.12),
+            new THREE.Vector3(side, 0.06, TABLE.half + 0.12),
+            new THREE.Vector3(-3.3, 0.32, 4.15),
+            new THREE.Vector3(3.3, 0.32, 4.15),
+            new THREE.Vector3(0, 0.42, 4.3),
+          ];
+        })();
     const target = new THREE.Vector3(0, 0, 0.15);
     const dir = new THREE.Vector3(0, Math.sin(elev), Math.cos(elev));
     const cam = new THREE.PerspectiveCamera(fov, aspect, 0.1, 90);
@@ -425,6 +444,16 @@ export class GameScene {
     const right = new THREE.Vector3();
     const up = new THREE.Vector3();
     let dist = 12;
+
+    // 预留 UI 遮挡区：顶部 HUD、底部提示条与左右安全边距
+    const marginLeft = compact ? 0.012 : 0.03;
+    const marginRight = compact ? 0.012 : 0.03;
+    const marginTop = portrait ? 0.125 : compact ? 0.108 : 0.095;
+    const marginBottom = portrait ? 0.08 : compact ? 0.066 : 0.06;
+    const safeMinX = -1 + 2 * marginLeft;
+    const safeMaxX = 1 - 2 * marginRight;
+    const safeMinY = -1 + 2 * marginBottom;
+    const safeMaxY = 1 - 2 * marginTop;
 
     for (let iter = 0; iter < 24; iter++) {
       cam.position.copy(target).addScaledVector(dir, dist);
@@ -444,15 +473,6 @@ export class GameScene {
       }
       const cx = (minX + maxX) / 2;
       const cy = (minY + maxY) / 2;
-      // 预留 UI 遮挡区：顶部顶栏、底部提示条与左右安全边距
-      const marginLeft = 0.03;
-      const marginRight = 0.03;
-      const marginTop = portrait ? 0.125 : compact ? 0.13 : 0.095;
-      const marginBottom = portrait ? 0.08 : compact ? 0.085 : 0.06;
-      const safeMinX = -1 + 2 * marginLeft;
-      const safeMaxX = 1 - 2 * marginRight;
-      const safeMinY = -1 + 2 * marginBottom;
-      const safeMaxY = 1 - 2 * marginTop;
       const k = Math.max(
         (maxX - minX) / (safeMaxX - safeMinX),
         (maxY - minY) / (safeMaxY - safeMinY),
@@ -478,7 +498,7 @@ export class GameScene {
     this.camera.updateProjectionMatrix();
     this.camera.updateMatrixWorld();
 
-    // 雾距随相机距离调整：竖屏取景更远时避免整个牌桌被雾洗白
+    // 雾距随相机距离调整：取景更远时避免整个牌桌被雾洗白
     if (this.scene.fog instanceof THREE.Fog) {
       this.scene.fog.near = Math.max(10, dist * 0.96);
       this.scene.fog.far = Math.max(36, dist * 2.55);

@@ -25,17 +25,38 @@ export const VIEWER_DISCARD_ZONE = {
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
 const X_AXIS = new THREE.Vector3(1, 0, 0);
 
-const HAND_Z = 3.66;
-const HAND_SPACING = 0.44;
-const HAND_EXTRA_GAP = 0.15;
-const HAND_TILT = 0.34;
+// 移动端横屏为第一目标：手牌贴近屏幕下沿、间距拉开、更直立以正对镜头
+const HAND_Z = 3.9;
+const HAND_SPACING = 0.54;
+const HAND_EXTRA_GAP = 0.2;
+const HAND_TILT = 0.4;
+const HAND_SCALE = 1.22;
 const HAND_CENTER_Y =
-  (TILE.h / 2) * Math.sin(HAND_TILT) + (TILE.d / 2) * Math.cos(HAND_TILT) + 0.008;
+  (TILE.h / 2) * HAND_SCALE * Math.sin(HAND_TILT) + (TILE.d / 2) * HAND_SCALE * Math.cos(HAND_TILT) + 0.008;
 
-const RIVER_SCALE = 0.62;
-const MELD_SCALE = 0.58;
-const OTHER_HAND_SCALE = 0.72;
-const FLOWER_SCALE = 0.52;
+// 牌河放大到接近手牌比例，保证手机横屏也能看清牌面
+const RIVER_SCALE = 1.05;
+const RIVER_CELL_W = TILE.w * RIVER_SCALE;
+const RIVER_CELL_H = TILE.h * RIVER_SCALE;
+const RIVER_STEP_X = RIVER_CELL_W + 0.012;
+const RIVER_STEP_Z = RIVER_CELL_H + 0.014;
+// 牌河第一行用 5 列缩短横向跨度：四家牌河才不会在对角互相压到，
+// 同时把起点尽量贴近桌心，给放大后的牌河留出径向空间
+const RIVER_START_Z = 1.44;
+const RIVER_FIRST_ROW_COLS = 5;
+const RIVER_COLS = 6;
+
+// 副露统一放大，并改放到各家右侧靠手的角落（风车式互不占角），把桌心径向空间让给牌河
+const MELD_SCALE = 0.88;
+const MELD_SPACING = TILE.w * MELD_SCALE + 0.015;
+const MELD_START_X = 1.52;
+const MELD_BASE_Z = 1.75;
+const MELD_ROW_STEP = 0.53;
+const MELD_ROWS = 4;
+
+// 对手手牌同步放大，牌背更清晰
+const OTHER_HAND_SCALE = 1.05;
+const FLOWER_SCALE = 0.56;
 const FLOWER_INSET = 0.008;
 const FLOWER_HALF_W = (TILE.w / 2) * FLOWER_SCALE;
 const FLOWER_HALF_H = (TILE.h / 2) * FLOWER_SCALE;
@@ -143,13 +164,13 @@ export function buildRenderModel(snapshot: GameSnapshot, selectedTileId: string 
       }
       const n = hand.length;
       const gap = hasDrawnAtEnd ? HAND_EXTRA_GAP : 0;
-      const total = TILE.w + Math.max(0, n - 1) * HAND_SPACING + gap;
-      const startX = -total / 2 + TILE.w / 2;
+      const total = TILE.w * HAND_SCALE + Math.max(0, n - 1) * HAND_SPACING + gap;
+      const startX = -total / 2 + (TILE.w * HAND_SCALE) / 2;
       hand.forEach((tile, i) => {
         const extra = hasDrawnAtEnd && i === n - 1 ? gap : 0;
         const localX = startX + i * HAND_SPACING + extra;
         const selected = tile.id === selectedTileId;
-        const y = HAND_CENTER_Y + (selected ? 0.14 : 0);
+        const y = HAND_CENTER_Y + (selected ? 0.16 : 0);
         const p = placement(
           tile.id,
           tile.face,
@@ -160,7 +181,7 @@ export function buildRenderModel(snapshot: GameSnapshot, selectedTileId: string 
           localX,
           y,
           HAND_Z,
-          selected ? 1.06 : 1,
+          selected ? HAND_SCALE + 0.06 : HAND_SCALE,
           -Math.PI / 2 + HAND_TILT,
         );
         placements.push(p);
@@ -244,14 +265,25 @@ export function buildRenderModel(snapshot: GameSnapshot, selectedTileId: string 
       });
     }
 
-    // 牌河
+    // 牌河：第一行 5 列，其余每行 6 列
     const discards = snapshot.discardsByPlayer[playerId] ?? [];
     const riverY = flatFaceUpY(RIVER_SCALE);
     discards.forEach((tile, i) => {
-      const col = i % 6;
-      const row = Math.floor(i / 6);
-      const localX = (col - 2.5) * 0.288;
-      const localZ = 1.5 + row * 0.37;
+      let row: number;
+      let col: number;
+      let cols: number;
+      if (i < RIVER_FIRST_ROW_COLS) {
+        row = 0;
+        col = i;
+        cols = RIVER_FIRST_ROW_COLS;
+      } else {
+        const rest = i - RIVER_FIRST_ROW_COLS;
+        row = 1 + Math.floor(rest / RIVER_COLS);
+        col = rest % RIVER_COLS;
+        cols = RIVER_COLS;
+      }
+      const localX = (col - (cols - 1) / 2) * RIVER_STEP_X;
+      const localZ = RIVER_START_Z + row * RIVER_STEP_Z;
       placements.push(
         placement(
           tile.id,
@@ -292,16 +324,13 @@ export function buildRenderModel(snapshot: GameSnapshot, selectedTileId: string 
           groups.push(specs);
         }
       });
-      const spacing = TILE.w * MELD_SCALE + 0.015;
-      const groupGap = 0.15;
-      const totalTiles = groups.reduce((n, g) => n + g.length, 0);
-      const totalWidth = totalTiles * spacing + Math.max(0, groups.length - 1) * groupGap;
-      let cursor = -totalWidth / 2;
+      // 每家副露排在自家右侧（风车式：每家住一个角），每组占一行，最多 4 组
       const y = flatFaceUpY(MELD_SCALE);
-      for (const group of groups) {
-        for (const spec of group) {
-          const localX = cursor + spacing / 2;
-          cursor += spacing;
+      groups.forEach((group, groupIndex) => {
+        const row = groupIndex % MELD_ROWS;
+        const localZ = MELD_BASE_Z + row * MELD_ROW_STEP;
+        group.forEach((spec, tileIndex) => {
+          const localX = MELD_START_X + MELD_SPACING / 2 + tileIndex * MELD_SPACING;
           placements.push(
             placement(
               spec.id,
@@ -312,14 +341,13 @@ export function buildRenderModel(snapshot: GameSnapshot, selectedTileId: string 
               yaw,
               localX,
               y,
-              3.02,
+              localZ,
               MELD_SCALE,
               spec.faceUp ? -Math.PI / 2 : Math.PI / 2,
             ),
           );
-        }
-        cursor += groupGap;
-      }
+        });
+      });
     }
   }
 

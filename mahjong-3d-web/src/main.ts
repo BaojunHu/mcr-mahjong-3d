@@ -1,18 +1,23 @@
 import './styles.css';
+import './ui/redesign.css';
+import './ui/redesign-overlays.css';
 import { AudioManager } from './audio/AudioManager';
 import { preloadVoiceClips } from './audio/voicePreloader';
 import { MahjongSession } from './game/MahjongSession';
-import { AppMode, FeltTheme, RoundPhase, Wind } from './net/enums';
+import { AppMode, ConnectionStatus, FeltTheme, RoundPhase, Wind } from './net/enums';
 import {
   PROTOCOL_VERSION,
   RULES_VERSION,
   type ClientAction,
   type ClientEnvelope,
   type GameSnapshot,
+  type LobbyState,
+  type RoomSummary,
 } from './net/protocol';
 import type { Transport } from './net/Transport';
 import { GameScene } from './scene/GameScene';
 import { LoadingOverlay } from './ui/LoadingOverlay';
+import type { Hud } from './ui/Hud';
 import { initDisableZoom, initMobileLandscape } from './ui/screenOrientation';
 
 interface MahjongPortApi {
@@ -41,6 +46,9 @@ interface MahjongDebugApi {
   loadMock(id: string): void;
   setBotsPaused(paused: boolean): void;
   openMock: () => void;
+  openLobby: (options?: { playerName?: string; rooms?: RoomSummary[] }) => void;
+  showLobbyRoom: (state: LobbyState) => void;
+  getHud: () => Hud;
 }
 
 declare global {
@@ -121,6 +129,14 @@ window.__mahjong = {
   loadMock: (id) => session.loadMock(id),
   setBotsPaused: (paused) => session.setBotsPaused(paused),
   openMock: () => session.hud.openMockModal(),
+  openLobby: (options = {}) => {
+    if (options.playerName) session.hud.setPlayerName(options.playerName);
+    session.hud.openLobby();
+    session.hud.setLobbyConnection('已连接', ConnectionStatus.Connected);
+    session.hud.setLobbyRooms(options.rooms ?? []);
+  },
+  showLobbyRoom: (state) => session.hud.showLobbyRoom(state, state.hostPlayerId),
+  getHud: () => session.hud,
   selectTile: (tileId) => {
     const snap = session.getSnapshot();
     const view = snap?.view;

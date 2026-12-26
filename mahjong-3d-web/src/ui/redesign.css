@@ -1,0 +1,1129 @@
+/* ==========================================================================
+   移动端优先重设计层（redesign.css）
+   --------------------------------------------------------------------------
+   · 设计语言：深玉色玻璃 HUD + 暖金强调 + 纸白正文，承载在 3D 牌桌之上
+   · 排版：12 / 14 / 16 / 20 / 24 五级，字重不超过 700
+   · 间距：4 / 8 / 12 / 16 / 24 / 32；圆角：8 / 12 / 16 / full
+   · 动效：统一 cubic-bezier(0.22, 1, 0.36, 1)，只动 transform / opacity
+   · 本文件只覆盖视觉与布局，不改业务逻辑；选择器统一以 #ui 提升优先级
+   ========================================================================== */
+
+:root {
+  --g-surface: rgba(9, 26, 21, 0.72);
+  --g-surface-strong: rgba(8, 21, 17, 0.9);
+  --g-surface-solid: #0d221c;
+  --g-surface-raised: #153027;
+  --g-line: rgba(255, 255, 255, 0.12);
+  --g-line-strong: rgba(255, 255, 255, 0.24);
+  --g-text: #f3f7f4;
+  --g-text-soft: rgba(233, 243, 238, 0.68);
+  --g-text-faint: rgba(233, 243, 238, 0.46);
+  --g-gold: #e9bd63;
+  --g-gold-strong: #f5d089;
+  --g-gold-ink: #2a1c05;
+  --g-gold-soft: rgba(233, 189, 99, 0.16);
+  --g-gold-line: rgba(233, 189, 99, 0.42);
+  --g-danger: #ef715c;
+  --g-danger-ink: #2c0c06;
+  --g-blur: blur(14px) saturate(1.25);
+  --g-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --g-shadow: 0 16px 40px rgba(0, 12, 9, 0.42);
+  --g-shadow-soft: 0 6px 18px rgba(0, 12, 9, 0.28);
+  --g-r-sm: 8px;
+  --g-r-md: 12px;
+  --g-r-lg: 16px;
+  --g-r-full: 999px;
+}
+
+#ui button:focus-visible,
+#ui a:focus-visible,
+#ui input:focus-visible {
+  outline: 2px solid var(--g-gold-strong);
+  outline-offset: 2px;
+}
+
+/* ==========================================================================
+   1. 对局内 HUD
+   ========================================================================== */
+
+/* ---------- 顶栏：透明化，只承载菜单按钮与状态胶囊 ---------- */
+#ui .topbar {
+  position: absolute;
+  top: calc(6px + env(safe-area-inset-top));
+  left: calc(8px + env(safe-area-inset-left));
+  right: calc(8px + env(safe-area-inset-right));
+  bottom: auto;
+  transform: none;
+  max-width: none;
+  width: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: flex-start;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  pointer-events: none;
+  z-index: 14;
+}
+
+#ui .topbar > * {
+  pointer-events: auto;
+}
+
+#ui .topbar .brand {
+  display: none;
+}
+
+/* 圆形/方形玻璃图标按钮：菜单、记分、听牌等 */
+#ui .hud-fab {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: var(--g-r-md);
+  border: 1px solid var(--g-line);
+  background: var(--g-surface);
+  color: var(--g-text);
+  backdrop-filter: var(--g-blur);
+  -webkit-backdrop-filter: var(--g-blur);
+  box-shadow: var(--g-shadow-soft);
+  cursor: pointer;
+  transition: background 0.3s var(--g-ease), border-color 0.3s var(--g-ease),
+    transform 0.3s var(--g-ease), color 0.3s var(--g-ease);
+}
+
+#ui .hud-fab:hover {
+  background: rgba(18, 48, 39, 0.88);
+  border-color: var(--g-line-strong);
+}
+
+#ui .hud-fab:active {
+  transform: scale(0.94);
+}
+
+#ui .hud-fab.active {
+  border-color: var(--g-gold-line);
+  color: var(--g-gold-strong);
+  background: rgba(46, 37, 14, 0.84);
+}
+
+#ui .menu-fab {
+  order: 0;
+}
+
+/* 状态胶囊 */
+#ui .top-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
+  justify-content: flex-start;
+  overflow: hidden;
+}
+
+#ui .pill {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--g-r-full);
+  border: 1px solid var(--g-line);
+  background: var(--g-surface);
+  backdrop-filter: var(--g-blur);
+  -webkit-backdrop-filter: var(--g-blur);
+  color: var(--g-text);
+  font-size: 12px;
+  line-height: 1;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  box-shadow: var(--g-shadow-soft);
+  transform: none;
+  animation: none;
+}
+
+#ui .pill.rule.relaxed {
+  color: var(--g-text-soft);
+}
+
+#ui .pill.accent {
+  color: var(--g-gold-strong);
+  background: rgba(40, 33, 14, 0.76);
+  border-color: var(--g-gold-line);
+  font-weight: 600;
+}
+
+#ui .pill.accent.thinking {
+  color: var(--g-text-soft);
+  background: var(--g-surface);
+  border-color: var(--g-line);
+}
+
+#ui .pill.accent.my-turn {
+  color: var(--g-gold-ink);
+  background: var(--g-gold);
+  border-color: transparent;
+  font-weight: 700;
+  box-shadow: 0 0 0 3px rgba(233, 189, 99, 0.24), var(--g-shadow-soft);
+  animation: gTurnPulse 1.6s ease-in-out infinite;
+}
+
+@keyframes gTurnPulse {
+  50% {
+    box-shadow: 0 0 0 6px rgba(233, 189, 99, 0.1), var(--g-shadow-soft);
+  }
+}
+
+/* ---------- 座位记分条：顶栏中央四个人名牌 ---------- */
+#ui .players.panel {
+  display: block;
+  position: absolute;
+  top: calc(54px + env(safe-area-inset-top));
+  left: calc(8px + env(safe-area-inset-left));
+  right: auto;
+  bottom: auto;
+  transform: none;
+  width: auto;
+  height: auto;
+  padding: 0;
+  margin: 0;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  z-index: 13;
+  pointer-events: none;
+}
+
+#ui .players-head {
+  display: none;
+}
+
+#ui .player-list {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  pointer-events: none;
+}
+
+#ui .player-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px 0 4px;
+  border-radius: var(--g-r-sm);
+  background: var(--g-surface);
+  border: 1px solid var(--g-line);
+  backdrop-filter: var(--g-blur);
+  -webkit-backdrop-filter: var(--g-blur);
+  box-shadow: var(--g-shadow-soft);
+  pointer-events: auto;
+  transition: border-color 0.3s var(--g-ease), background 0.3s var(--g-ease);
+}
+
+#ui .player-row.active {
+  background: rgba(46, 37, 14, 0.82);
+  border-color: var(--g-gold-line);
+  box-shadow: 0 0 0 2px rgba(233, 189, 99, 0.14), var(--g-shadow-soft);
+}
+
+#ui .wind-badge {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  flex: none;
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--g-text);
+  background: rgba(255, 255, 255, 0.1);
+  box-shadow: none;
+}
+
+#ui .wind-badge.viewer {
+  color: var(--g-gold-ink);
+  background: var(--g-gold);
+}
+
+#ui .player-info {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+#ui .player-name-row {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+}
+
+#ui .player-name {
+  max-width: 4.4em;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--g-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#ui .player-meta {
+  display: none;
+}
+
+#ui .dealer-badge {
+  flex: none;
+  padding: 1px 4px;
+  border-radius: 4px;
+  font-size: 10px;
+  line-height: 1.2;
+  font-weight: 700;
+  color: var(--g-gold-ink);
+  background: var(--g-gold);
+}
+
+#ui .player-score {
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--g-text-soft);
+}
+
+#ui .player-score.plus {
+  color: #7fd6a8;
+}
+
+#ui .player-score.minus {
+  color: #f58b78;
+}
+
+/* ---------- 记分入口：顶栏右端 ---------- */
+/* 原来的「记分板」浮动按钮改为放在顶栏右端的玻璃按钮 */
+#ui .score-fab {
+  position: absolute;
+  top: calc(6px + env(safe-area-inset-top));
+  right: calc(8px + env(safe-area-inset-right));
+  left: auto;
+  bottom: auto;
+  transform: none;
+  z-index: 14;
+  height: 40px;
+  width: auto;
+  min-width: 40px;
+  padding: 0 12px 0 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border-radius: var(--g-r-md);
+  border: 1px solid var(--g-line);
+  background: var(--g-surface);
+  color: var(--g-text);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  backdrop-filter: var(--g-blur);
+  -webkit-backdrop-filter: var(--g-blur);
+  box-shadow: var(--g-shadow-soft);
+  cursor: pointer;
+  transition: background 0.3s var(--g-ease), transform 0.3s var(--g-ease), border-color 0.3s var(--g-ease);
+}
+
+#ui .score-fab:hover {
+  background: rgba(18, 48, 39, 0.88);
+  border-color: var(--g-line-strong);
+}
+
+#ui .score-fab:active {
+  transform: scale(0.95);
+}
+
+#ui .score-fab svg {
+  flex: none;
+  color: var(--g-gold-strong);
+}
+
+/* 桌面端（非紧凑）：顶栏位置与尺寸同样生效，顶栏按钮略大一点 */
+html:not(.compact-ui) #ui .hud-fab,
+html:not(.compact-ui) #ui .score-fab {
+  height: 44px;
+}
+
+html:not(.compact-ui) #ui .score-fab {
+  padding: 0 14px 0 12px;
+}
+
+html:not(.compact-ui) #ui .player-row {
+  height: 34px;
+  padding: 0 12px 0 5px;
+}
+
+/* ---------- 抽屉主菜单 ---------- */
+#ui .menu-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  pointer-events: auto;
+  background: rgba(2, 12, 9, 0.42);
+  animation: gFadeIn 0.3s var(--g-ease) both;
+}
+
+#ui .menu-drawer.hidden,
+#ui .menu-scrim.hidden {
+  display: none;
+}
+
+#ui .menu-drawer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: auto;
+  z-index: 41;
+  width: min(300px, calc(var(--app-width) - 48px));
+  min-height: 100%;
+  max-height: none;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  /* 抽屉继承自 #ui 的 pointer-events: none，必须显式恢复，否则菜单内按钮与遮罩都点不到 */
+  pointer-events: auto;
+  background: rgba(9, 24, 19, 0.94);
+  border-right: 1px solid var(--g-line);
+  box-shadow: var(--g-shadow);
+  backdrop-filter: var(--g-blur);
+  -webkit-backdrop-filter: var(--g-blur);
+  transform: scale(var(--fit-scale, 1));
+  transform-origin: left top;
+  animation: gDrawerIn 0.4s var(--g-ease) both;
+}
+
+@keyframes gDrawerIn {
+  from {
+    opacity: 0;
+    translate: -16px 0;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+@keyframes gFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+#ui .menu-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 12px 8px 16px;
+}
+
+#ui .menu-title {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--g-text);
+  letter-spacing: 0.02em;
+}
+
+#ui .menu-close {
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--g-r-sm);
+  border: 1px solid var(--g-line);
+  background: transparent;
+  color: var(--g-text-soft);
+  cursor: pointer;
+  transition: background 0.3s var(--g-ease), color 0.3s var(--g-ease);
+}
+
+#ui .menu-close:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--g-text);
+}
+
+#ui .menu-body {
+  flex: none;
+  overflow: hidden;
+  padding: 0 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+#ui .menu-group {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+#ui .menu-group-title {
+  grid-column: 1 / -1;
+  margin: 0 0 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--g-text-faint);
+  letter-spacing: 0.12em;
+}
+
+#ui .menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  width: 100%;
+  min-height: 42px;
+  padding: 0 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-radius: var(--g-r-md);
+  border: 1px solid var(--g-line);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--g-text);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background 0.3s var(--g-ease), border-color 0.3s var(--g-ease), transform 0.3s var(--g-ease);
+}
+
+#ui .menu-item:hover {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: var(--g-line-strong);
+}
+
+#ui .menu-item:active {
+  transform: scale(0.985);
+}
+
+#ui .menu-item.primary {
+  color: var(--g-gold-ink);
+  background: var(--g-gold);
+  border-color: transparent;
+  font-weight: 700;
+}
+
+#ui .menu-item.primary:hover {
+  background: var(--g-gold-strong);
+}
+
+#ui .menu-item.danger {
+  color: #ffb9ad;
+  border-color: rgba(239, 113, 92, 0.36);
+  background: rgba(120, 36, 24, 0.28);
+}
+
+#ui .menu-item.danger:hover {
+  background: rgba(160, 48, 32, 0.42);
+}
+
+#ui .menu-item.active {
+  border-color: var(--g-gold-line);
+  color: var(--g-gold-strong);
+}
+
+#ui .menu-item.off {
+  color: var(--g-text-soft);
+}
+
+/* 菜单在宽屏下贴右上角更像主机/移动端抽屉：默认左上，下面在宽屏改为左上也无妨，保持一致 */
+
+/* ---------- 数据端口面板：手机上改为右侧抽屉浮层 ---------- */
+#ui .port-panel {
+  position: absolute;
+  top: calc(52px + env(safe-area-inset-top));
+  right: calc(8px + env(safe-area-inset-right));
+  left: auto;
+  bottom: calc(8px + env(safe-area-inset-bottom));
+  width: min(360px, calc(var(--app-width) - 16px));
+  max-height: none;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  padding: 12px;
+  border-radius: var(--g-r-lg);
+  border: 1px solid var(--g-line);
+  background: var(--g-surface-strong);
+  box-shadow: var(--g-shadow);
+  backdrop-filter: var(--g-blur);
+  -webkit-backdrop-filter: var(--g-blur);
+}
+
+#ui .port-panel.collapsed {
+  display: none;
+}
+
+#ui .port-panel .panel-h2,
+#ui .port-panel .panel-sub,
+#ui .port-panel .port-hint {
+  color: var(--g-text-soft);
+}
+
+#ui .port-panel .panel-h2 {
+  font-size: 14px;
+  color: var(--g-text);
+}
+
+#ui .port-status {
+  color: var(--g-gold-strong);
+  font-size: 12px;
+}
+
+#ui .port-log {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+#ui .port-entry {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: var(--g-line);
+  color: var(--g-text);
+}
+
+/* ---------- 底部提示条：收成一颗贴底的小胶囊 ---------- */
+#ui .bottom-bar {
+  position: absolute;
+  left: 50%;
+  right: auto;
+  bottom: calc(4px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  display: flex;
+  justify-content: center;
+  max-width: calc(var(--app-width) - 24px);
+  padding: 0;
+  background: none;
+  border: 0;
+  z-index: 11;
+  pointer-events: none;
+}
+
+#ui .hint-row {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 12px;
+  border-radius: var(--g-r-full);
+  border: 1px solid transparent;
+  background: rgba(5, 16, 13, 0.62);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: none;
+  animation: none;
+  transform: none;
+}
+
+#ui .hint-text {
+  font-size: 11px;
+  line-height: 1.4;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.8);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: calc(var(--app-width) - 48px);
+}
+
+#ui .hint-row.my-turn {
+  background: var(--g-gold);
+  border-color: transparent;
+  box-shadow: 0 0 0 3px rgba(233, 189, 99, 0.22);
+  animation: none;
+}
+
+#ui .hint-row.my-turn .hint-text {
+  color: var(--g-gold-ink);
+  font-weight: 700;
+}
+
+/* ---------- 轮到自己出牌：金箔横幅 ---------- */
+#ui .turn-cue {
+  bottom: calc(37% + env(safe-area-inset-bottom));
+  z-index: 46;
+}
+
+#ui .turn-cue-glow {
+  display: none;
+}
+
+#ui .turn-cue-card {
+  gap: 8px;
+  padding: 6px 16px 6px 18px;
+  border-radius: var(--g-r-full);
+  background: var(--g-gold);
+  border: 1px solid rgba(255, 236, 190, 0.7);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35), 0 0 0 4px rgba(233, 189, 99, 0.18);
+}
+
+#ui .turn-cue-card::before {
+  display: none;
+}
+
+#ui .turn-cue-card::after {
+  display: none;
+}
+
+#ui .turn-cue-title {
+  font-family: var(--font-ui);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1.2;
+  color: var(--g-gold-ink);
+  background: none;
+  -webkit-text-fill-color: currentColor;
+}
+
+#ui .turn-cue-sub {
+  padding-left: 8px;
+  border-left: 1px solid rgba(42, 28, 5, 0.28);
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(42, 28, 5, 0.78);
+  line-height: 1.2;
+}
+
+/* ---------- 吃碰杠胡操作区：手牌上方居中的玻璃胶囊工具栏 ---------- */
+#ui .action-dock {
+  position: absolute;
+  left: 50% !important;
+  right: auto !important;
+  top: auto !important;
+  bottom: calc(37% + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 44;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+}
+
+#ui .action-dock.hidden {
+  display: none;
+}
+
+#ui .action-dock .action-row {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px;
+  max-width: none;
+  padding: 4px 10px;
+  border-radius: var(--g-r-full);
+  background: rgba(7, 21, 17, 0.74);
+  border: 1px solid var(--g-line);
+  backdrop-filter: var(--g-blur);
+  -webkit-backdrop-filter: var(--g-blur);
+  box-shadow: var(--g-shadow);
+  pointer-events: auto;
+}
+
+#ui .action-btn {
+  min-width: 0;
+  padding: 2px 4px;
+  margin: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  border-radius: var(--g-r-md);
+  animation: gBtnIn 0.3s var(--g-ease) both;
+}
+
+@keyframes gBtnIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+#ui .action-btn .btn-sprite-wrap,
+#ui .action-btn.ghost .btn-sprite-wrap {
+  min-width: 56px;
+  min-height: 52px;
+  padding: 0;
+}
+
+#ui .action-btn .action-sprite,
+#ui .action-btn.ghost .action-sprite {
+  height: 48px;
+  max-width: 72px;
+}
+
+#ui .action-btn.win .action-sprite {
+  height: 54px;
+  max-width: 78px;
+}
+
+#ui .action-btn:hover,
+#ui .action-btn:active {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
+#ui .action-notice {
+  margin: 0;
+  padding: 4px 12px;
+  max-width: min(360px, calc(var(--app-width) - 32px));
+  border-radius: var(--g-r-full);
+  background: rgba(7, 21, 17, 0.78);
+  border: 1px solid var(--g-line);
+  color: var(--g-text);
+  font-size: 12px;
+  line-height: 1.4;
+  backdrop-filter: var(--g-blur);
+  -webkit-backdrop-filter: var(--g-blur);
+}
+
+/* 文字型操作按钮（如「打出」带手牌缩略图） */
+#ui .action-btn.has-tiles {
+  padding: 4px 8px;
+  border-radius: var(--g-r-md);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--g-line);
+}
+
+#ui .action-btn.has-tiles .btn-main {
+  font-size: 13px;
+  color: var(--g-text);
+}
+
+#ui .action-btn.has-tiles .btn-sub {
+  font-size: 11px;
+  color: var(--g-text-soft);
+}
+
+#ui .action-btn.has-tiles .tile-thumb {
+  width: 28px;
+  height: 38px;
+  border-radius: 4px;
+}
+
+#ui .action-btn.has-tiles.win .btn-main {
+  color: var(--g-gold-strong);
+  font-size: 15px;
+}
+
+/* ---------- 吃法选择条 ---------- */
+#ui .tile-dock {
+  position: absolute;
+  left: 50% !important;
+  top: auto !important;
+  bottom: calc(50% + env(safe-area-inset-bottom)) !important;
+  transform: translateX(-50%);
+  z-index: 45;
+  padding: 6px 10px;
+  border-radius: var(--g-r-lg);
+  background: rgba(7, 21, 17, 0.8);
+  border: 1px solid var(--g-line);
+  backdrop-filter: var(--g-blur);
+  -webkit-backdrop-filter: var(--g-blur);
+  box-shadow: var(--g-shadow);
+  pointer-events: auto;
+}
+
+#ui .tile-dock.hidden {
+  display: none;
+}
+
+#ui .tile-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* ---------- 听牌 / 宣言听牌：右缘竖排玻璃圆钮 ---------- */
+#ui .ting-dock {
+  width: 48px;
+  height: 108px;
+  right: calc(8px + env(safe-area-inset-right));
+  top: 46%;
+  transform: translateY(-50%);
+  z-index: 16;
+}
+
+#ui .ting-fab {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: auto;
+  transform: none;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: var(--g-surface);
+  border: 1px solid var(--g-line);
+  backdrop-filter: var(--g-blur);
+  -webkit-backdrop-filter: var(--g-blur);
+  box-shadow: var(--g-shadow-soft);
+  transition: transform 0.3s var(--g-ease), border-color 0.3s var(--g-ease), background 0.3s var(--g-ease);
+}
+
+#ui .ting-fab::before {
+  display: none;
+}
+
+#ui .ting-fab:hover,
+#ui .ting-fab.active {
+  transform: scale(1.06);
+  background: rgba(46, 37, 14, 0.86);
+  border-color: var(--g-gold-line);
+}
+
+#ui .ting-fab:active {
+  transform: scale(0.94);
+}
+
+#ui .ting-bulb {
+  width: 30px;
+  height: 30px;
+  filter: none;
+}
+
+#ui .ting-fab-count {
+  top: -3px;
+  right: -3px;
+  min-width: 18px;
+  height: 18px;
+  border: 2px solid #0b1f19;
+  background: var(--g-gold);
+  color: var(--g-gold-ink);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+#ui .ting-declare-btn {
+  position: absolute;
+  left: 0;
+  top: 56px;
+  right: auto;
+  bottom: auto;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--g-line);
+  background: var(--g-surface);
+  backdrop-filter: var(--g-blur);
+  -webkit-backdrop-filter: var(--g-blur);
+  box-shadow: var(--g-shadow-soft);
+  transition: transform 0.3s var(--g-ease), border-color 0.3s var(--g-ease);
+}
+
+#ui .ting-declare-btn .ting-sprite {
+  width: 34px;
+  height: 34px;
+  object-fit: contain;
+}
+
+#ui .ting-declare-btn:hover {
+  transform: scale(1.06);
+  border-color: var(--g-gold-line);
+}
+
+#ui .ting-declare-btn.declared {
+  border-color: var(--g-gold-line);
+  background: rgba(46, 37, 14, 0.86);
+}
+
+/* 听牌提示卡：深色玻璃浮层 */
+#ui .ting-hint.panel {
+  right: calc(100% + 12px);
+  top: 50%;
+  transform: translateY(-50%);
+  min-width: 196px;
+  max-width: min(260px, calc(var(--app-width) - 140px));
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--g-r-lg);
+  background: var(--g-surface-strong);
+  border: 1px solid var(--g-line);
+  box-shadow: var(--g-shadow);
+  backdrop-filter: var(--g-blur);
+  -webkit-backdrop-filter: var(--g-blur);
+  color: var(--g-text);
+}
+
+#ui .ting-hint::after {
+  display: none;
+}
+
+#ui .ting-badge {
+  background: var(--g-gold);
+  color: var(--g-gold-ink);
+}
+
+#ui .ting-title {
+  color: var(--g-text);
+}
+
+#ui .ting-sub {
+  color: var(--g-text-faint);
+}
+
+#ui .ting-item {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: var(--g-line);
+  color: var(--g-text);
+}
+
+/* ---------- Toast ---------- */
+#ui .toast {
+  bottom: calc(48% + env(safe-area-inset-bottom));
+  padding: 8px 16px;
+  border-radius: var(--g-r-full);
+  background: rgba(9, 24, 19, 0.92);
+  border: 1px solid var(--g-line);
+  color: var(--g-text);
+  font-size: 12px;
+  font-weight: 600;
+  box-shadow: var(--g-shadow);
+  transition: opacity 0.3s var(--g-ease), transform 0.3s var(--g-ease);
+}
+
+#ui .toast.error {
+  background: rgba(120, 34, 22, 0.94);
+  border-color: rgba(239, 113, 92, 0.45);
+  color: #ffe4de;
+}
+
+/* ---------- 暂停自动动作的胶囊 ---------- */
+#ui .pause-chip {
+  position: absolute;
+  top: calc(52px + env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: auto;
+  right: auto;
+  z-index: 20;
+  padding: 6px 14px;
+  border-radius: var(--g-r-full);
+  border: 1px solid var(--g-gold-line);
+  background: rgba(40, 33, 14, 0.86);
+  color: var(--g-gold-strong);
+  font-size: 12px;
+  font-weight: 600;
+  backdrop-filter: var(--g-blur);
+  -webkit-backdrop-filter: var(--g-blur);
+  box-shadow: var(--g-shadow-soft);
+  cursor: pointer;
+}
+
+#ui .pause-chip:hover {
+  transform: translateX(-50%);
+  background: rgba(58, 46, 16, 0.92);
+}
+
+/* ---------- 本地结算后的「开始」按钮 ---------- */
+#ui .table-next-bar {
+  bottom: calc(37% + env(safe-area-inset-bottom));
+  z-index: 48;
+}
+
+#ui .table-next-btn {
+  min-width: 132px;
+  padding: 10px 28px;
+  border-radius: var(--g-r-full);
+  border: 0;
+  background: var(--g-gold);
+  color: var(--g-gold-ink);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.36);
+  transition: transform 0.3s var(--g-ease), background 0.3s var(--g-ease);
+}
+
+#ui .table-next-btn:hover {
+  background: var(--g-gold-strong);
+  transform: translateY(-1px);
+}
+
+#ui .table-next-btn:active {
+  transform: scale(0.96);
+}
+
+/* ---------- 对手听牌小标 ---------- */
+#ui .seat-ting-mark {
+  width: 22px;
+  height: 22px;
+  font-size: 12px;
+  color: var(--g-gold-ink);
+  background: var(--g-gold);
+  border: 1px solid rgba(255, 240, 200, 0.7);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+
+/* ---------- 窄屏（≤720px 宽）压缩顶栏 ---------- */
+@media (max-width: 720px) {
+  #ui .pill.rule {
+    display: none;
+  }
+
+  #ui .score-fab span {
+    display: none;
+  }
+
+  #ui .score-fab {
+    width: 40px;
+    padding: 0;
+  }
+
+  #ui .player-name {
+    display: none;
+  }
+
+  #ui .player-row {
+    padding: 0 8px 0 6px;
+  }
+}
+
+@media (max-width: 600px) {
+  #ui .players.panel {
+    display: none;
+  }
+}
+
+/* 手机横屏：抽屉更紧凑 */
+html.compact-ui #ui .menu-body {
+  gap: 10px;
+  padding: 0 12px 12px;
+}
+
+html.compact-ui #ui .menu-head {
+  padding: 10px 10px 6px 14px;
+}
