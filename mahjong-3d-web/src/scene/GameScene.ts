@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 import { COLORS, TABLE, TILE } from '../config';
-import { FeltTheme, RoundPhase, TileZone, Wind } from '../net/enums';
+import { FeltTheme, RoundPhase, TileSpecialFace, TileZone, Wind } from '../net/enums';
 import type { GameSnapshot } from '../net/protocol';
 import {
   buildRenderModel,
   playerYaw,
   seatHandOrigin,
+  seatSideTagAnchor,
   VIEWER_DISCARD_ZONE,
   viewerHandCenter,
   viewerTableRightEdge,
@@ -80,6 +81,8 @@ export class GameScene {
   private previewTileIds: string[] = [];
 
   private centerMat: THREE.MeshStandardMaterial;
+  private centerPlateBody: THREE.Mesh | null = null;
+  private centerPlateSurface: THREE.Mesh | null = null;
   private centerKey = '';
   private feltMaterial: THREE.MeshStandardMaterial | null = null;
   private feltTheme: FeltTheme = FeltTheme.Indigo;
@@ -235,11 +238,13 @@ export class GameScene {
     plateBody.position.y = 0.018;
     plateBody.renderOrder = 0;
     this.scene.add(plateBody);
+    this.centerPlateBody = plateBody;
     const centerPlate = new THREE.Mesh(new THREE.PlaneGeometry(plateSize, plateSize), this.centerMat);
     centerPlate.rotation.x = -Math.PI / 2;
     centerPlate.position.set(0, 0.066, 0);
     centerPlate.renderOrder = 1;
     this.scene.add(centerPlate);
+    this.centerPlateSurface = centerPlate;
 
     this.bindPointer();
     this.bindResize();
@@ -525,6 +530,14 @@ export class GameScene {
 
     const model = buildRenderModel(snapshot, interaction.selectedId);
     const nextIds = new Set<string>();
+    const revealMode = snapshot.remainingWall !== undefined;
+    if (this.centerPlateBody) this.centerPlateBody.visible = !revealMode;
+    if (this.centerPlateSurface) this.centerPlateSurface.visible = !revealMode;
+    const revealMaxRadius = model.reduce((max, p) => {
+      if (p.zone !== TileZone.Wall || !p.faceUp) return max;
+      return Math.max(max, Math.hypot(p.position.x, p.position.z));
+    }, 0);
+    const faceDownQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2);
 
     for (const p of model) {
       nextIds.add(p.id);
@@ -537,6 +550,30 @@ export class GameScene {
       };
 
       if (!view) {
+        if (p.zone === TileZone.Wall && p.faceUp) {
+          // 终局亮牌：剩余牌从背面朝上翻到正面
+          view = new TileView(p.id, this.assets, TileSpecialFace.Back, false, this.shadowParent);
+          this.views.set(p.id, view);
+          this.tilesGroup.add(view.root);
+          if (animate) {
+            const order = revealMaxRadius > 0 ? Math.hypot(p.position.x, p.position.z) / revealMaxRadius : 0;
+            view.snap({
+              position: target.position.clone(),
+              quaternion: faceDownQuat.clone(),
+              scale: target.scale,
+            });
+            view.revealTo(p.faceKey, target, {
+              duration: 0.46,
+              delay: 0.04 + order * 0.34,
+              arc: 0.16,
+            });
+          } else {
+            view.setFace(p.faceKey, true);
+            view.snap(target);
+          }
+          this.targets.set(p.id, target);
+          continue;
+        }
         view = new TileView(p.id, this.assets, p.faceKey, p.faceUp, this.shadowParent);
         this.views.set(p.id, view);
         this.tilesGroup.add(view.root);
@@ -1060,6 +1097,17 @@ export class GameScene {
   /** 自己这侧牌桌右外边缘的屏幕坐标（本地画布坐标），用于将听牌控件放在桌外边缘。 */
   getTableRightEdgePosition(): { x: number; y: number } {
     const v = viewerTableRightEdge().project(this.camera);
+    const size = canvasLocalSize(this.canvas);
+    return {
+      x: ((v.x + 1) / 2) * size.width,
+      y: ((1 - v.y) / 2) * size.height,
+    };
+  }
+
+  /** 其他玩家座位一侧的屏幕坐标（对手手牌行远端外侧，用于挂听牌小标识） */
+  getSeatTagPosition(playerId: string): { x: number; y: number } | null {
+    if (!this.snapshot) return null;
+    const v = seatSideTagAnchor(this.snapshot, playerId).project(this.camera);
     const size = canvasLocalSize(this.canvas);
     return {
       x: ((v.x + 1) / 2) * size.width,

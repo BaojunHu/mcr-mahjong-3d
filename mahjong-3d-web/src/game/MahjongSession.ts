@@ -71,6 +71,7 @@ import {
   type HudUpdate,
   type ResultHandGroup,
   type RoomFormSettings,
+  type SeatTingMark,
   type TingHintView,
   type WindSwapEntry,
 } from '../ui/Hud';
@@ -617,6 +618,24 @@ export class MahjongSession {
       this.scene.getHandRowPosition().y,
       this.scene.getTableRightEdgePosition().x,
     );
+    this.hud.setSeatTingMarks(this.buildSeatTingMarks());
+  };
+
+  /** 其他已宣言听牌的对手：计算其座位一侧的小标识屏幕坐标 */
+  private buildSeatTingMarks(): SeatTingMark[] {
+    const snap = this.snapshot;
+    if (!snap || this.isFinished()) return [];
+    const declared = snap.declaredTing ?? [];
+    if (declared.length === 0) return [];
+    const selfId = this.selfId();
+    const marks: SeatTingMark[] = [];
+    for (const pid of declared) {
+      if (pid === selfId) continue;
+      const pos = this.scene.getSeatTagPosition(pid);
+      if (!pos) continue;
+      marks.push({ playerId: pid, x: pos.x, y: pos.y });
+    }
+    return marks;
   };
 
   private thumbForFace(face: string): string {
@@ -1963,6 +1982,7 @@ export class MahjongSession {
       tingHints,
       notice,
       myTurn: myDiscardTurn,
+      seatTingMarks: this.buildSeatTingMarks(),
     };
     this.hud.update(update);
     const waitingTing = isTingPhaseAllowed(view) && tingHints.length > 0;

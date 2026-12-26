@@ -458,6 +458,9 @@ export class LocalGateway implements GameGateway {
       },
       declaredTing,
       winningHand: this.buildWinningHand(),
+      ...(this.state.winResult || this.state.drawResult
+        ? { remainingWall: this.state.wall.map((tile) => ({ ...tile })) }
+        : {}),
       windSwap: this.windSwap,
       matchEnded: this.matchEnded,
       ...(this.testWinKind ? { testWinKind: this.testWinKind } : {}),

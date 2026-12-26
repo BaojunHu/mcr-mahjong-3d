@@ -146,6 +146,7 @@ export class TileView {
   private readonly shadowMaterial: THREE.MeshBasicMaterial;
 
   private tween: TweenState | null = null;
+  private flipFaceKey: string | null = null;
   private faceKey = '';
   private dimmed = false;
   private dimBodyMat: THREE.MeshStandardMaterial | null = null;
@@ -222,14 +223,34 @@ export class TileView {
 
   snap(target: TileTransform): void {
     this.tween = null;
+    this.flipFaceKey = null;
     this.root.position.copy(target.position);
     this.root.quaternion.copy(target.quaternion);
     this.root.scale.setScalar(target.scale);
     this.syncShadow(1);
   }
 
+  /** 翻牌亮牌：当前背面朝上，翻转为正面朝上（过半时切换为真实牌面） */
+  revealTo(faceKey: string, target: TileTransform, opts: AnimateOptions = {}): void {
+    this.flipFaceKey = faceKey;
+    this.tween = {
+      fromPos: this.root.position.clone(),
+      toPos: target.position.clone(),
+      fromQuat: this.root.quaternion.clone(),
+      toQuat: target.quaternion.clone(),
+      fromScale: this.root.scale.x || 0.001,
+      toScale: target.scale,
+      t: 0,
+      dur: opts.duration ?? 0.42,
+      delay: opts.delay ?? 0,
+      arc: opts.arc ?? 0.14,
+      onDone: opts.onDone,
+    };
+  }
+
   animateTo(target: TileTransform, opts: AnimateOptions = {}): void {
     const duration = opts.duration ?? 0.34;
+    this.flipFaceKey = null;
     this.tween = {
       fromPos: this.root.position.clone(),
       toPos: target.position.clone(),
@@ -262,6 +283,11 @@ export class TileView {
     }
     tw.t = Math.min(tw.t + dt, tw.dur);
     const k = tw.t / tw.dur;
+    if (this.flipFaceKey && k >= 0.5) {
+      const faceKey = this.flipFaceKey;
+      this.flipFaceKey = null;
+      this.setFace(faceKey, true);
+    }
     const e = easeSmooth(k);
     this.root.position.lerpVectors(tw.fromPos, tw.toPos, e);
     this.root.position.y += Math.sin(k * Math.PI) * tw.arc;

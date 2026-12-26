@@ -323,38 +323,96 @@ export function buildRenderModel(snapshot: GameSnapshot, selectedTileId: string 
     }
   }
 
-  // 牌墙（装饰性，按剩余张数比例显示）
-  const wallRatio =
-    snapshot.initialWallCount > 0
-      ? THREE.MathUtils.clamp(view.wallCount / snapshot.initialWallCount, 0, 1)
-      : 0;
-  const visibleWallCount = Math.ceil(wallRatio * WALL_VISUAL_SLOTS);
-  const wallBaseY = (TILE.d / 2) * WALL_SCALE + 0.008;
-  const wallLayerStep = TILE.d * WALL_SCALE + 0.002;
-  for (let s = 0; s < Math.min(visibleWallCount, WALL_SLOTS.length); s++) {
-    const slot = WALL_SLOTS[s];
-    const yaw = slot.side * (Math.PI / 2);
-    const localX = (slot.index - 3) * 0.272;
-    const localZ = 0.96;
-    const y = wallBaseY + slot.layer * wallLayerStep;
-    placements.push(
-      placement(
-        `wall:${s}`,
-        TileSpecialFace.Back,
-        false,
-        TileZone.Wall,
-        'wall',
-        yaw,
-        localX,
-        y,
-        localZ,
-        WALL_SCALE,
-        Math.PI / 2,
-      ),
-    );
+  // 牌墙：终局亮牌时把剩余牌全部正面铺到桌心；对局中按剩余张数比例显示装饰牌墙
+  const remainingWall = snapshot.remainingWall;
+  if (remainingWall) {
+    const REVEAL_MAX_SIZE = 2.46;
+    const REVEAL_MAX_TILE_SCALE = 0.7;
+    const REVEAL_CELL_FILL = 0.92;
+    // 保持牌墙原始数组顺序：state.wall 队首即下一张摸牌（普通摸牌 shift 取队首），
+    // 因此按行从左到右、从上到下铺开就是即将发生的摸牌顺序，不能按花色排序。
+    const tiles = remainingWall;
+    const n = tiles.length;
+    if (n > 0) {
+      const cols = Math.max(1, Math.min(n, Math.ceil(Math.sqrt(n * 1.38))));
+      const rows = Math.ceil(n / cols);
+      const cellW = REVEAL_MAX_SIZE / cols;
+      const cellH = REVEAL_MAX_SIZE / rows;
+      const tileScale = Math.min(
+        REVEAL_MAX_TILE_SCALE,
+        (cellW * REVEAL_CELL_FILL) / TILE.w,
+        (cellH * REVEAL_CELL_FILL) / TILE.h,
+      );
+      const revealY = flatFaceUpY(tileScale);
+      tiles.forEach((tile, index) => {
+        const row = Math.floor(index / cols);
+        const col = index % cols;
+        const rowCount = row === rows - 1 ? n - row * cols : cols;
+        const localX = -((rowCount - 1) * cellW) / 2 + col * cellW;
+        const localZ = -REVEAL_MAX_SIZE / 2 + (row + 0.5) * cellH;
+        placements.push(
+          placement(
+            `reveal:${tile.id}`,
+            tile.face,
+            true,
+            TileZone.Wall,
+            'wall',
+            0,
+            localX,
+            revealY,
+            localZ,
+            tileScale,
+            -Math.PI / 2,
+          ),
+        );
+      });
+    }
+  } else {
+    const wallRatio =
+      snapshot.initialWallCount > 0
+        ? THREE.MathUtils.clamp(view.wallCount / snapshot.initialWallCount, 0, 1)
+        : 0;
+    const visibleWallCount = Math.ceil(wallRatio * WALL_VISUAL_SLOTS);
+    const wallBaseY = (TILE.d / 2) * WALL_SCALE + 0.008;
+    const wallLayerStep = TILE.d * WALL_SCALE + 0.002;
+    for (let s = 0; s < Math.min(visibleWallCount, WALL_SLOTS.length); s++) {
+      const slot = WALL_SLOTS[s];
+      const yaw = slot.side * (Math.PI / 2);
+      const localX = (slot.index - 3) * 0.272;
+      const localZ = 0.96;
+      const y = wallBaseY + slot.layer * wallLayerStep;
+      placements.push(
+        placement(
+          `wall:${s}`,
+          TileSpecialFace.Back,
+          false,
+          TileZone.Wall,
+          'wall',
+          yaw,
+          localX,
+          y,
+          localZ,
+          WALL_SCALE,
+          Math.PI / 2,
+        ),
+      );
+    }
   }
 
   return placements;
+}
+
+/** 其他玩家手牌行靠屏幕上方的末端外侧坐标（用于对手听牌小标识的屏幕定位） */
+export function seatSideTagAnchor(snapshot: GameSnapshot, playerId: string): THREE.Vector3 {
+  const yaw = playerYaw(snapshot, playerId);
+  const count = snapshot.view.otherHandCounts[playerId] ?? 0;
+  const spacing = TILE.w * OTHER_HAND_SCALE + 0.035;
+  const halfSpan = (Math.max(0, count - 1) * spacing + TILE.w * OTHER_HAND_SCALE) / 2;
+  const margin = 0.3;
+  const plus = localToWorld(yaw, halfSpan + margin, HAND_Z);
+  const minus = localToWorld(yaw, -(halfSpan + margin), HAND_Z);
+  const [wx, wz] = plus[1] <= minus[1] ? plus : minus;
+  return new THREE.Vector3(wx, 0.32, wz);
 }
 
 export function seatHandOrigin(snapshot: GameSnapshot, playerId: string): THREE.Vector3 {

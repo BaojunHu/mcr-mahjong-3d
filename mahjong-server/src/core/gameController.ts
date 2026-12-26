@@ -153,6 +153,9 @@ export class GameController {
       scoreboard: meta.scoreboard,
       declaredTing: [...(meta.tingPlayers ?? [])],
       winningHand: buildWinningHand(state),
+      ...(state.winResult || state.drawResult
+        ? { remainingWall: state.wall.map((tile) => ({ ...tile })) }
+        : {}),
       ...(meta.windSwap ? { windSwap: true } : {}),
       ...(meta.matchEnded ? { matchEnded: true } : {}),
       ...(meta.testWinKind ? { testWinKind: meta.testWinKind } : {}),

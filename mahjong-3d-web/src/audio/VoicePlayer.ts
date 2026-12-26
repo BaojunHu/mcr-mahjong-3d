@@ -23,6 +23,8 @@ const EXTRA_CLIP_IDS = {
   winningHandSlide: 'p1_12_向下',
   /** 表情「一闷棍」：非法操作提示 */
   bonk: 'p1_55_蓝',
+  /** 男生胡牌台词（男声，清单中归类为 MaleLine） */
+  maleWin: 'p1_13_hu',
 } as const;
 
 /** 同时最多混音的音轨数，避免快速出牌时堆叠过多实例 */
@@ -126,6 +128,12 @@ export class VoicePlayer {
 
   /** 吃 / 碰 / 杠 / 胡 / 听 / 补花 */
   playAction(action: VoiceAction, gender: PlayerGender, options: VoicePlayOptions = {}): void {
+    // 和牌喊话清单里只有女声（p1_02_g 胡），男声使用男生胡牌台词，避免男角色听到女声
+    if (action === VoiceAction.Win && gender === PlayerGender.Male) {
+      const maleWin = this.extraClip(EXTRA_CLIP_IDS.maleWin) ?? this.pickCall({ action }, gender);
+      this.playClip(maleWin, options);
+      return;
+    }
     this.playClip(this.pickCall({ action }, gender), options);
   }
 

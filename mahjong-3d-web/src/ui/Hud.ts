@@ -63,6 +63,13 @@ export interface TingHintView {
   qualified: boolean;
 }
 
+/** 对手听牌后挂在其座位一侧的小标识 */
+export interface SeatTingMark {
+  playerId: string;
+  x: number;
+  y: number;
+}
+
 export interface HudUpdate {
   snapshot: GameSnapshot | null;
   selectedTileId: string | null;
@@ -86,6 +93,8 @@ export interface HudUpdate {
   notice?: string;
   /** 当前是否轮到自己在出牌阶段（用于持续高亮轮次提示与底部提示条） */
   myTurn: boolean;
+  /** 对手听牌标识的屏幕坐标 */
+  seatTingMarks: SeatTingMark[];
 }
 
 export interface PortEntry {
@@ -344,6 +353,7 @@ export class Hud {
   private portOpen = window.innerWidth >= 1500;
   private readonly playerRows = new Map<string, HTMLElement>();
   private playerRowsOrder = '';
+  private readonly seatTingMarks = new Map<string, HTMLElement>();
   private resultVisible = false;
   private resultCountFrame = 0;
   private readonly windSwapOverlay: HTMLElement;
@@ -1641,6 +1651,7 @@ export class Hud {
     this.setTileDockAnchor(update.anchor.x, update.anchor.y);
     this.setTingDockPosition(update.handRowY, update.tableRightEdgeX);
     this.renderPlayers(snap);
+    this.setSeatTingMarks(update.seatTingMarks);
     this.renderButtons(update.buttons, update.pending);
     this.renderTileButtons(update.tileButtons, update.pending);
     if (update.notice) {
@@ -1930,6 +1941,28 @@ export class Hud {
     const show = this.tingHasHints && this.tingOpen;
     this.tingHint.classList.toggle('hidden', !show);
     this.tingFab.classList.toggle('active', show);
+  }
+
+  /** 更新对手听牌小标识：只保留当前仍在听牌的对手 */
+  setSeatTingMarks(marks: SeatTingMark[]): void {
+    const active = new Set<string>();
+    for (const mark of marks) {
+      active.add(mark.playerId);
+      let tag = this.seatTingMarks.get(mark.playerId);
+      if (!tag) {
+        tag = el('span', 'seat-ting-mark', '听');
+        tag.setAttribute('aria-label', '已听牌');
+        this.root.append(tag);
+        this.seatTingMarks.set(mark.playerId, tag);
+      }
+      tag.style.left = `${mark.x}px`;
+      tag.style.top = `${mark.y}px`;
+    }
+    for (const [pid, tag] of [...this.seatTingMarks]) {
+      if (active.has(pid)) continue;
+      tag.remove();
+      this.seatTingMarks.delete(pid);
+    }
   }
 
   /** 播放某位玩家操作（吃/碰/杠/胡/听）时的字牌弹出动画（按相对座位方向定位） */

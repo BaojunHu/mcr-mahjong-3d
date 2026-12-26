@@ -122,6 +122,8 @@ export interface PlayerViewPayload {
   scoreboard?: ScoreboardState;
   /** 仅结算时提供：和牌者完整牌组（暗手、副露、花牌） */
   winningHand?: WinningHandInfo | null;
+  /** 仅结算时提供：牌墙上尚未被取走的剩余牌（供终局亮牌展示） */
+  remainingWall?: McrPhysicalTile[];
   /** 本局已宣言听牌的玩家（听牌后动作受限且和牌 +1 番） */
   declaredTing?: string[];
   /** 本局开局时执行了换风调座，前端播放换风动画 */
