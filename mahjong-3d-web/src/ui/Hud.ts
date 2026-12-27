@@ -346,6 +346,7 @@ export class Hud {
   private readonly lobbyModal: HTMLElement;
   private readonly lobbyClose: HTMLButtonElement;
   private readonly lobbyShare: HTMLButtonElement;
+  private readonly lobbyLeave: HTMLButtonElement;
   private readonly lobbyStatus: HTMLElement;
   private readonly shareModal: HTMLElement;
   private readonly shareSub: HTMLElement;
@@ -1279,10 +1280,14 @@ export class Hud {
     this.lobbyShare.type = 'button';
     this.lobbyShare.title = '复制当前页面链接并显示二维码';
     this.lobbyShare.addEventListener('click', () => this.shareCurrentPage());
-    this.lobbyClose = el('button', 'btn ghost small lobby-close', '返回牌桌');
+    this.lobbyLeave = el('button', 'btn ghost small lobby-leave hidden', '离开房间');
+    this.lobbyLeave.type = 'button';
+    this.lobbyLeave.title = '离开当前房间';
+    this.lobbyLeave.addEventListener('click', () => this.callbacks.onLeaveRoom());
+    this.lobbyClose = el('button', 'btn ghost small lobby-close hidden', '返回牌桌');
     this.lobbyClose.type = 'button';
     this.lobbyClose.addEventListener('click', () => this.callbacks.onCloseLobby());
-    lobbyTop.append(lobbyBrand, this.lobbyShare, this.lobbyClose);
+    lobbyTop.append(lobbyBrand, this.lobbyShare, this.lobbyLeave, this.lobbyClose);
 
     // 列表视图：左侧开桌与身份，右侧开放牌桌
     const listView = el('div', 'lobby-grid');
@@ -1999,7 +2004,8 @@ export class Hud {
   }
 
   openLobby(): void {
-    this.lobbyClose.classList.remove('hidden');
+    this.lobbyClose.classList.add('hidden');
+    this.lobbyLeave.classList.add('hidden');
     this.lobbyShare.classList.add('hidden');
     if (this.lobbyPageIndex !== 0) {
       this.lobbyPageIndex = 0;
@@ -2012,7 +2018,10 @@ export class Hud {
   }
 
   showLobbyRoom(state: LobbyState, selfId: string | null): void {
-    this.lobbyClose.classList.remove('hidden');
+    // 仅对局进行中可「返回牌桌」；其余状态（等待/本局结束/换风）显示「离开房间」
+    const playing = state.status === RoomStatus.Playing;
+    this.lobbyClose.classList.toggle('hidden', !playing);
+    this.lobbyLeave.classList.remove('hidden');
     this.lobbyShare.classList.remove('hidden');
     this.lobbyModal.classList.remove('hidden');
     this.lobbyListView.classList.add('hidden');

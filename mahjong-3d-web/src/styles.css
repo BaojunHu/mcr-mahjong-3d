@@ -2139,6 +2139,8 @@ html.compact-ui .seat-ting-mark {
   display: none !important;
 }
 
+.lobby-share.hidden,
+.lobby-leave.hidden,
 .lobby-close.hidden {
   display: none;
 }

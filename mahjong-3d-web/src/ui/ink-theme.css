@@ -1337,6 +1337,19 @@
   letter-spacing: 0.1em;
 }
 
+#ui .lobby-page .lobby-top .btn.small.lobby-leave {
+  flex: none;
+  min-height: 48px;
+  padding: 0 22px;
+  border-radius: 999px;
+  font-family: var(--k-display);
+  font-size: 17px;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  color: var(--k-red-deep);
+  border-color: rgba(180, 59, 44, 0.42);
+}
+
 /* ---------- 房间列表页 ---------- */
 #ui .lobby-grid {
   flex: 1;
@@ -2504,6 +2517,12 @@
   }
 
   #ui .lobby-page .lobby-top .btn.small.lobby-share {
+    min-height: 36px;
+    padding: 0 14px;
+    font-size: 14px;
+  }
+
+  #ui .lobby-page .lobby-top .btn.small.lobby-leave {
     min-height: 36px;
     padding: 0 14px;
     font-size: 14px;

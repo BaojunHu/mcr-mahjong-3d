@@ -375,7 +375,6 @@ export class MahjongSession {
       this.hud.hideLobby();
       return;
     }
-    this.hud.setLobbyCloseVisible(true);
     if (this.lobbyState && this.remoteGateway?.roomId) {
       this.hud.showLobbyRoom(this.lobbyState, this.remoteGateway.playerId);
     } else {
