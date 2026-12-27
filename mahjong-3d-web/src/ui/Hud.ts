@@ -26,6 +26,7 @@ import {
   WinMethod,
 } from '../net/enums';
 import { ACTION_SPRITE_ALT, ACTION_SPRITE_SRC } from './actionSprites';
+import { resolveShareUrl } from '../net/nativeHost';
 import { getUiScale, isCompactUi } from './screenOrientation';
 import { faceLabel, normalizeFanName } from '../rules/faces';
 
@@ -350,6 +351,8 @@ export class Hud {
   private readonly shareSub: HTMLElement;
   private readonly shareQrImg: HTMLImageElement;
   private readonly shareLink: HTMLElement;
+  /** 当前弹窗里展示/复制的分享地址（原生壳内为局域网地址，普通浏览器为当前页地址） */
+  private shareUrl = '';
   private readonly lobbyNameInput: HTMLInputElement;
   private readonly lobbyListView: HTMLElement;
   private readonly lobbyRoomView: HTMLElement;
@@ -1492,7 +1495,7 @@ export class Hud {
     const shareActions = el('div', 'share-actions');
     const shareCopy = el('button', 'btn ghost share-copy', '复制链接');
     shareCopy.type = 'button';
-    shareCopy.addEventListener('click', () => void this.copyCurrentUrl());
+    shareCopy.addEventListener('click', () => void this.copyUrl(this.shareUrl || window.location.href));
     const shareClose = el('button', 'btn primary share-close', '关闭');
     shareClose.type = 'button';
     shareClose.addEventListener('click', () => this.hideShareModal());
@@ -3087,21 +3090,32 @@ export class Hud {
 
   /** 分享当前页面：复制链接到剪贴板并弹出当前页面二维码 */
   private shareCurrentPage(): void {
+    void this.openShareModal();
+  }
+
+  private async openShareModal(): Promise<void> {
+    let url: string;
+    try {
+      url = await resolveShareUrl(window.location.href);
+    } catch (err) {
+      this.showToast(err instanceof Error ? err.message : '无法获取分享地址，请检查网络连接', ToastTone.Error);
+      return;
+    }
+    this.shareUrl = url;
     this.shareSub.textContent = '正在复制链接…';
-    this.renderShareQr();
+    this.renderShareQr(url);
     this.shareModal.classList.remove('hidden');
     this.fitModalCard(this.shareModal.querySelector<HTMLElement>('.share-card'));
     this.callbacks.onUiSound(SystemSound.UiButton);
-    void this.copyCurrentUrl();
+    void this.copyUrl(url);
   }
 
   hideShareModal(): void {
     this.shareModal.classList.add('hidden');
   }
 
-  /** 复制当前页面链接到剪贴板（非安全上下文自动降级 execCommand），结果写入弹窗副标题 */
-  private async copyCurrentUrl(): Promise<boolean> {
-    const url = window.location.href;
+  /** 复制分享链接到剪贴板（非安全上下文自动降级 execCommand），结果写入弹窗副标题 */
+  private async copyUrl(url: string): Promise<boolean> {
     let copied = false;
     if (navigator.clipboard && window.isSecureContext) {
       try {
@@ -3137,9 +3151,8 @@ export class Hud {
     return copied;
   }
 
-  /** 生成当前页面链接的二维码 */
-  private renderShareQr(): void {
-    const url = window.location.href;
+  /** 生成分享链接的二维码 */
+  private renderShareQr(url: string): void {
     this.shareLink.textContent = url;
     try {
       const qr = qrcode(0, 'M');

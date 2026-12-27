@@ -17,6 +17,7 @@ import { VoicePlayer } from '../audio/VoicePlayer';
 import { DataPort } from '../net/DataPort';
 import { LocalGateway, makeClientAction } from '../net/LocalGateway';
 import { RemoteGateway } from '../net/RemoteGateway';
+import { isNativeHostApp } from '../net/nativeHost';
 import { WebSocketTransport } from '../net/Transport';
 import { parseRoute, routeHash, AppRoute } from '../router';
 import {
@@ -111,6 +112,8 @@ function resolveServerUrl(): string {
   const params = new URLSearchParams(window.location.search);
   const fromQuery = params.get('server');
   if (fromQuery) return fromQuery;
+  // 原生 App 壳内置本机服务端：页面来自本地资源（https://localhost），固定连回环地址
+  if (isNativeHostApp()) return `ws://127.0.0.1:${DEFAULT_SERVER_PORT}`;
   if (window.location.protocol === 'https:') return `wss://${window.location.host}`;
   const host = window.location.hostname || '127.0.0.1';
   return `ws://${host}:${DEFAULT_SERVER_PORT}`;

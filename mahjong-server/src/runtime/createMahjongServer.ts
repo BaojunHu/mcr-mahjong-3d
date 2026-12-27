@@ -1,4 +1,5 @@
 import { FileSnapshotStore } from '../adapters/fsSnapshotStore.js';
+import { createStaticHttpHandler } from '../adapters/staticHttp.js';
 import { UdpDiscovery } from '../adapters/udpDiscovery.js';
 import { WsServer } from '../adapters/wsServer.js';
 import { MahjongService } from '../core/mahjongService.js';
@@ -16,6 +17,8 @@ export interface MahjongServerConfig {
   port: number;
   snapshotDir?: string;
   discoveryPort?: number;
+  /** 传入后与 WebSocket 同端口托管该目录下的 Web 静态文件，并提供 /api/host-info */
+  staticDir?: string;
   heartbeatIntervalMs?: number;
   disconnectGraceMs?: number;
   /** 以下为测试/嵌入可注入项 */
@@ -49,12 +52,22 @@ export function createMahjongServer(config: MahjongServerConfig): MahjongServer 
     disconnectGraceMs: config.disconnectGraceMs ?? 30_000,
   });
 
+  let actualPort = config.port;
+  const requestListener = config.staticDir
+    ? createStaticHttpHandler({
+        staticDir: config.staticDir,
+        getPort: () => actualPort,
+        logger,
+      })
+    : undefined;
+
   const wsServer = new WsServer({
     host: config.host,
     port: config.port,
     handler: service,
     logger,
     heartbeatIntervalMs: config.heartbeatIntervalMs,
+    requestListener,
   });
 
   let discovery: Discovery | null = null;
@@ -73,6 +86,7 @@ export function createMahjongServer(config: MahjongServerConfig): MahjongServer 
         throw err;
       }
       started = true;
+      actualPort = address.port;
       if (config.mode === ServerMode.Lan) {
         discovery =
           config.discovery ??

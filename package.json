@@ -20,6 +20,8 @@
     "typecheck": "npm --prefix mahjong-3d-web run typecheck && npm --prefix mahjong-server run typecheck",
     "test": "npm --prefix mahjong-server run test",
     "audit:rules": "npm --prefix mahjong-3d-web run audit:rules",
-    "install:all": "npm --prefix mahjong-3d-web install && npm --prefix mahjong-server install"
+    "app:www": "npm --prefix app run build:www",
+    "app:sync": "npm --prefix app run sync:android",
+    "install:all": "npm --prefix mahjong-3d-web install && npm --prefix mahjong-server install && npm --prefix app install"
   }
 }

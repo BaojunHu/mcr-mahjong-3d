@@ -1,0 +1,117 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, ui]
+    paths:
+      - 'app/**'
+      - 'mahjong-3d-web/src/**'
+      - 'mahjong-3d-web/public/**'
+      - 'mahjong-3d-web/index.html'
+      - 'mahjong-3d-web/vite.config.ts'
+      - 'mahjong-3d-web/package.json'
+      - 'mahjong-3d-web/package-lock.json'
+      - 'mahjong-3d-web/patches/**'
+      - 'mahjong-server/src/**'
+      - 'mahjong-server/package.json'
+      - 'mahjong-server/package-lock.json'
+      - 'mahjong-server/patches/**'
+      - '.github/workflows/android.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      CAPACITOR_NODEJS_SKIP_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            mahjong-3d-web/package-lock.json
+            mahjong-server/package-lock.json
+            app/package-lock.json
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Install dependencies
+        run: |
+          npm --prefix mahjong-3d-web ci
+          npm --prefix mahjong-server ci
+          npm --prefix app ci
+
+      - name: Build app web assets and embedded server
+        run: npm --prefix app run build:www
+
+      - name: Sync Capacitor Android project
+        working-directory: app
+        run: npx cap sync android
+
+      - name: Decode signing keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [ -z "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            echo "::error::缺少 secret ANDROID_KEYSTORE_BASE64"
+            exit 1
+          fi
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d ' \r\n\t' | base64 -d > "$RUNNER_TEMP/release.jks"
+          chmod 600 "$RUNNER_TEMP/release.jks"
+
+      - name: Build release APK
+        working-directory: app/android
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/release.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          APP_VERSION_CODE: ${{ github.run_number }}
+          APP_VERSION_NAME: 1.0.${{ github.run_number }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Inspect release APK
+        run: |
+          set -euo pipefail
+          APK=app/android/app/build/outputs/apk/release/app-release.apk
+          ls -lh "$APK"
+          sha256sum "$APK"
+          BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BUILD_TOOLS/apksigner" verify --print-certs "$APK" | head -n 12
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: mcr-mahjong3d-release-apk
+          path: app/android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: android-build-${{ github.run_number }}
+          name: 国标麻将 Android 1.0.${{ github.run_number }}
+          body: |
+            自动构建的 release APK（包名 com.mcr.mahjong3d）。
+            - 提交：${{ github.sha }}
+            - 主机手机安装后打开即启动局域网服务，客机用浏览器扫码加入。
+          files: app/android/app/build/outputs/apk/release/app-release.apk
+          fail_on_unmatched_files: true
