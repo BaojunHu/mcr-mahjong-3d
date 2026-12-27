@@ -304,6 +304,10 @@ export class MahjongService implements ConnectionHandler {
       type: ServerMessageType.RoomJoined,
       payload: this.buildJoinedPayload(roomId, res.player, res.state, res.room),
     });
+    this.sendOutbound(record, {
+      type: ServerMessageType.RoomState,
+      payload: { roomId, state: res.state },
+    });
     this.roomManager.pushState(roomId, res.player.id);
   }
 

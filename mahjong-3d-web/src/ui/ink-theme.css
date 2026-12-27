@@ -950,6 +950,17 @@
   background: linear-gradient(160deg, #d65a45, #bd4030 55%, #9a3023);
 }
 
+#ui .table-next-btn:disabled {
+  opacity: 0.62;
+  cursor: default;
+  box-shadow: none;
+  transform: none;
+}
+
+#ui .table-next-btn:disabled:hover {
+  background: linear-gradient(160deg, #cb4d39, var(--k-red) 55%, var(--k-red-deep));
+}
+
 #ui .table-remaining-btn {
   font-family: var(--k-display);
   font-weight: 700;

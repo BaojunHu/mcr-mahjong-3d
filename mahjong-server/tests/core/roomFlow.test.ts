@@ -287,16 +287,30 @@ describe('房间与牌局流程', () => {
     expect(payloadOf(host, 'room_created').roomId).toBeTruthy();
   });
 
-  it('对局中玩家永久离场会中止当前牌局并回到等待状态', () => {
+  it('对局中玩家永久离场会中止当前牌局，房间保持进行中且不允许加入', () => {
     const ctx = createTestContext({ graceMs: 30_000 });
     const setup = startFourPlayerGame(ctx);
-    const p2 = setup.identities[2];
-    p2.conn.close(1000, 'gone');
+    const leaver = setup.identities[2];
+    leaver.conn.close(1000, 'gone');
     ctx.clock.advance(30_000);
     const state = payloadOf(setup.host, 'room_state');
-    expect(state.state.status).toBe('waiting');
+    expect(state.state.status).toBe('finished');
     expect(state.state.players).toHaveLength(3);
     expect(state.state.players.every((p) => !p.ready)).toBe(true);
+
+    // 开局后的房间只能退出不能进入：不出现在大厅列表，新玩家无法加入
+    send(setup.host, 'list_rooms', {});
+    expect(payloadOf(setup.host, 'room_list').rooms.map((room) => room.id)).not.toContain(setup.roomId);
+    const newcomer = ctx.pool.connect('newcomer');
+    send(newcomer, 'join_room', { roomId: setup.roomId, playerName: '新玩家' });
+    expect(payloadOf(newcomer, 'error').code).toBe('ROOM_IN_PROGRESS');
+
+    // 剩余真人全部准备后可在牌桌上直接开启下一局
+    for (const identity of setup.identities.filter((item) => item.playerId !== leaver.playerId)) {
+      send(identity.conn, 'ready', { roomId: setup.roomId });
+    }
+    expect(payloadOf(setup.host, 'room_state').state.status).toBe('playing');
+    expect(currentView(setup.host).view.phase).not.toBe('finished');
   });
 
   it('快照持久化后重启服务端可重连恢复牌局', async () => {
@@ -324,7 +338,8 @@ describe('房间与牌局流程', () => {
     const conn = ctx2.pool.connect('after-restart');
     send(conn, 'list_rooms', {});
     const rooms = payloadOf(conn, 'room_list').rooms;
-    expect(rooms.map((room) => room.id)).toContain(setup.roomId);
+    // 对局进行中的房间不再展示在大厅列表中，但快照仍在，原玩家可重连恢复牌局
+    expect(rooms.map((room) => room.id)).not.toContain(setup.roomId);
 
     send(conn, 'reconnect', {
       roomId: setup.roomId,

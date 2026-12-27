@@ -502,8 +502,9 @@ export class RoomManager {
   }
 
   listRooms(): RoomSummary[] {
+    // 房间是一次性的：只有开局前的等待房间允许被看到和加入，开局后的房间只能退出不能进入
     return Array.from(this.rooms.values())
-      .filter((room) => room.status !== RoomStatus.Finished)
+      .filter((room) => room.status === RoomStatus.Waiting)
       .sort((a, b) => a.createdAt - b.createdAt)
       .map((room) => this.toSummary(room));
   }
@@ -1045,11 +1046,12 @@ export class RoomManager {
     }
 
     if (room.game && room.status === RoomStatus.Playing) {
-      // 对局中有人离场：中止当前牌局，房间回到等待状态，剩余玩家可重新准备。
+      // 对局中有人离场：中止当前牌局，但房间保持进行中（不再回到等待房间，也不允许新玩家加入），
+      // 剩余玩家留在牌桌上重新准备下一局。
       this.clearBotTimer(room);
       room.game = null;
       room.processedActions.clear();
-      room.status = RoomStatus.Waiting;
+      room.status = RoomStatus.Finished;
       for (const p of room.players.values()) p.ready = false;
     }
     // 对局已结束（结算阶段）有人离场：保留已结束的牌局与 Finished 状态，剩余玩家仍可留在牌桌查看终局。
@@ -1060,6 +1062,8 @@ export class RoomManager {
     this.enqueuePersist(room);
     this.deps.notifier.roomListChanged();
     this.broadcastRoomState(room);
+    // 有人离开后剩余玩家若已全部准备，直接进入下一局
+    this.tryStartRound(room);
   }
 
   private destroyRoom(room: RoomRuntime): void {
@@ -1093,8 +1097,9 @@ export class RoomManager {
 
   private sendStateToPlayer(room: RoomRuntime, player: PlayerRecord): void {
     if (!player.connected) return;
-    if (room.game && room.status !== RoomStatus.WindSwap) this.sendPlayerView(room, player);
-    else this.sendRoomState(room, player);
+    // 换风调座阶段仍保留上一局终局牌桌，同时下发房间状态用于展示确认弹窗
+    if (room.game) this.sendPlayerView(room, player);
+    if (!room.game || room.status === RoomStatus.WindSwap) this.sendRoomState(room, player);
   }
 
   private sendPlayerView(room: RoomRuntime, player: PlayerRecord): void {

@@ -2003,6 +2003,10 @@ export class Hud {
     this.lobbyClose.classList.toggle('hidden', !visible);
   }
 
+  setLobbyLeaveVisible(visible: boolean): void {
+    this.lobbyLeave.classList.toggle('hidden', !visible);
+  }
+
   openLobby(): void {
     this.lobbyClose.classList.add('hidden');
     this.lobbyLeave.classList.add('hidden');
@@ -3081,10 +3085,10 @@ export class Hud {
     this.windSwapOverlay.innerHTML = '';
   }
 
-  /** 本地模式：结算弹窗关闭后，在下方显示「开始」按钮 */
-  showTableNextAction(label: string): void {
+  /** 结算弹窗关闭后，在牌桌下方显示「开始 / 准备」按钮（联机与本地共用） */
+  showTableNextAction(label: string, disabled = false): void {
     this.tableNextBtn.textContent = label;
-    this.tableNextBtn.disabled = false;
+    this.tableNextBtn.disabled = disabled;
     this.tableNextBar.classList.remove('hidden');
   }
 
