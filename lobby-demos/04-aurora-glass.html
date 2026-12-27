@@ -1,0 +1,618 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<title>DEMO 04 · 琉璃星穹 — 联机大厅</title>
+<style>
+  :root{
+    --ink:#f2f6ff; --soft:rgba(226,236,255,.72); --faint:rgba(206,222,255,.44);
+    --teal:#67f0e0; --violet:#9b8cff; --rose:#ff8fd0; --gold:#ffe1a6;
+    --line:rgba(255,255,255,.16); --line-hi:rgba(255,255,255,.34);
+    --display:"Songti SC","STSong","Noto Serif SC","SimSun",serif;
+    --ui:"PingFang SC","Microsoft YaHei UI","Segoe UI",system-ui,sans-serif;
+    --ease:cubic-bezier(.22,1,.36,1);
+    --glass:linear-gradient(155deg, rgba(24,36,74,.62), rgba(8,14,36,.72));
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden}
+  body{
+    font-family:var(--ui); color:var(--ink); background:#050817; position:relative; user-select:none;
+    background-image:radial-gradient(1000px 700px at 50% -10%, rgba(54,80,160,.32), transparent 65%), radial-gradient(800px 600px at 85% 95%, rgba(96,50,150,.25), transparent 62%);
+  }
+  #fx{position:fixed; inset:0; z-index:2; pointer-events:none}
+  .bg{position:fixed; inset:0; z-index:0; overflow:hidden; pointer-events:none}
+  .aurora{position:absolute; border-radius:50%; filter:blur(80px); opacity:.55; mix-blend-mode:screen; animation:auroraMove 16s ease-in-out infinite alternate}
+  .aurora.a1{width:62vmax;height:40vmax;left:-12vmax;top:-10vmax;background:radial-gradient(ellipse at 40% 40%, rgba(52,220,214,.55), rgba(66,130,255,.22) 48%, transparent 70%)}
+  .aurora.a2{width:54vmax;height:40vmax;right:-12vmax;bottom:-8vmax;background:radial-gradient(ellipse at 55% 55%, rgba(255,120,200,.42), rgba(150,110,255,.28) 48%, transparent 70%); animation-delay:-5s}
+  .aurora.a3{width:44vmax;height:32vmax;left:32%;top:24%;background:radial-gradient(ellipse, rgba(110,255,220,.28), transparent 68%); animation-delay:-10s}
+  @keyframes auroraMove{to{transform:translate3d(5vw,4vh,0) scale(1.16) rotate(8deg)}}
+  .bg::after{content:""; position:absolute; inset:0; background:radial-gradient(ellipse at 50% 50%, transparent 40%, rgba(2,4,14,.55) 100%); pointer-events:none}
+
+  .app{position:relative; z-index:4; height:100dvh; display:flex; flex-direction:column; padding:0 clamp(14px,2.4vw,34px)}
+  /* ---------- 顶栏 ---------- */
+  .top{height:clamp(58px,9vh,78px); flex:none; display:flex; align-items:center; gap:16px; position:relative}
+  .top::after{content:""; position:absolute; left:0; right:0; bottom:0; height:1px; background:linear-gradient(90deg, transparent, rgba(160,220,255,.45), rgba(200,150,255,.25) 60%, transparent)}
+  .brand{display:flex; align-items:center; gap:12px}
+  .brand-mark{
+    width:clamp(34px,4.6vh,44px); aspect-ratio:1; border-radius:50%; display:grid; place-items:center; position:relative;
+    font-family:var(--display); font-weight:900; font-size:clamp(19px,2.7vh,25px); color:#0a1230;
+    background:radial-gradient(circle at 32% 28%, #fff, #bfe9ff 30%, #8f9cff 65%, #ff9bd8 100%);
+    box-shadow:0 0 26px rgba(140,200,255,.55), inset 0 1px 0 rgba(255,255,255,.8);
+  }
+  .brand-mark::before{content:""; position:absolute; inset:-6px; border-radius:50%; border:1px solid rgba(190,220,255,.35); animation:spin 12s linear infinite; border-top-color:transparent; border-left-color:transparent}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  @keyframes spinCentered{from{transform:translate(-50%,-50%) rotate(0)}to{transform:translate(-50%,-50%) rotate(360deg)}}
+  .brand-title{font-family:var(--display); font-size:clamp(21px,3vh,28px); letter-spacing:.14em; line-height:1.05; font-weight:800;
+    background:linear-gradient(92deg,#fff 10%, #a9f6ff 45%, #d7c2ff 75%, #ffc0e6 95%); -webkit-background-clip:text; background-clip:text; color:transparent;
+    filter:drop-shadow(0 0 18px rgba(140,200,255,.32))}
+  .brand-sub{font-size:10.5px; letter-spacing:.28em; color:var(--faint); margin-top:3px}
+  .status{display:inline-flex; align-items:center; gap:8px; padding:7px 14px; border-radius:999px; font-size:11.5px; color:var(--soft);
+    background:rgba(255,255,255,.06); border:1px solid var(--line); backdrop-filter:blur(14px)}
+  .status i{width:7px; height:7px; border-radius:50%; background:var(--teal); box-shadow:0 0 10px var(--teal); animation:ping 2s infinite}
+  @keyframes ping{70%{box-shadow:0 0 0 8px rgba(103,240,224,0)}100%{box-shadow:0 0 0 0 rgba(103,240,224,0)}}
+  .top-actions{margin-left:auto; display:flex; align-items:center; gap:10px}
+  .view-switch{display:flex; padding:3px; border-radius:999px; background:rgba(255,255,255,.06); border:1px solid var(--line); backdrop-filter:blur(14px)}
+  .view-switch button{font:inherit; font-size:11.5px; letter-spacing:.05em; color:var(--soft); background:transparent; border:0; border-radius:999px; padding:6px 14px; cursor:pointer; transition:.3s var(--ease)}
+  .view-switch button.active{color:#081026; font-weight:700; background:linear-gradient(120deg,#a8f6ff,#c9c2ff 55%,#ffc0e6); box-shadow:0 2px 14px rgba(160,210,255,.45)}
+  .btn-ghost,.btn-primary{font:inherit; cursor:pointer; letter-spacing:.05em; display:inline-flex; align-items:center; justify-content:center; gap:7px; transition:transform .3s var(--ease), box-shadow .3s var(--ease), background .3s var(--ease), border-color .3s var(--ease)}
+  .btn-ghost{padding:9px 17px; font-size:12.5px; color:var(--ink); background:rgba(255,255,255,.07); border:1px solid var(--line); border-radius:999px; backdrop-filter:blur(14px)}
+  .btn-ghost:hover{background:rgba(255,255,255,.14); border-color:var(--line-hi); transform:translateY(-1px); box-shadow:0 8px 22px rgba(80,120,220,.22)}
+  .btn-ghost:active{transform:scale(.96)}
+  .btn-ghost.danger{color:#ffb7c8; border-color:rgba(255,143,200,.38)}
+  .btn-ghost.danger:hover{background:rgba(255,110,160,.14); border-color:rgba(255,143,208,.65)}
+  .btn-primary{position:relative; overflow:hidden; padding:12px 22px; font-size:13.5px; font-weight:800; color:#081026; border:0; border-radius:999px;
+    background:linear-gradient(120deg,#8ff3ff, #b5b8ff 45%, #ffb5e2); box-shadow:0 8px 26px rgba(140,170,255,.4), inset 0 1px 0 rgba(255,255,255,.7)}
+  .btn-primary::after{content:""; position:absolute; inset:-40%; background:linear-gradient(112deg,transparent 42%,rgba(255,255,255,.75) 50%,transparent 58%); transform:translateX(-80%) rotate(6deg); transition:transform .7s var(--ease)}
+  .btn-primary:hover{transform:translateY(-2px); box-shadow:0 12px 32px rgba(160,180,255,.55)}
+  .btn-primary:hover::after{transform:translateX(80%) rotate(6deg)}
+  .btn-primary:active{transform:scale(.96)}
+
+  /* ---------- 舞台与视图 ---------- */
+  .stage{position:relative; flex:1; min-height:0; margin-top:clamp(10px,2vh,20px); margin-bottom:clamp(10px,2.2vh,22px)}
+  .view{position:absolute; inset:0; opacity:0; transform:translateY(16px) scale(.986); pointer-events:none; transition:opacity .5s var(--ease), transform .65s var(--ease)}
+  .view.active{opacity:1; transform:none; pointer-events:auto}
+  .panel{
+    position:relative; border-radius:22px; border:1px solid transparent; backdrop-filter:blur(22px) saturate(1.35);
+    background:var(--glass) padding-box, linear-gradient(135deg, rgba(150,240,255,.5), rgba(255,255,255,.07) 36%, rgba(170,150,255,.45) 68%, rgba(255,160,215,.45)) border-box;
+    box-shadow:0 26px 60px rgba(0,4,18,.5), inset 0 1px 0 rgba(255,255,255,.16);
+  }
+  .panel::before{content:""; position:absolute; inset:0; border-radius:inherit; background:radial-gradient(ellipse at 20% 0%, rgba(255,255,255,.14), transparent 52%); pointer-events:none}
+  .eyebrow{font-size:10px; letter-spacing:.34em; color:rgba(170,230,255,.75)}
+
+  /* ---------- 房间列表页 ---------- */
+  .list-grid{height:100%; display:grid; grid-template-columns:minmax(250px,300px) minmax(0,1fr); gap:clamp(12px,1.8vw,22px)}
+  .profile-panel{padding:clamp(18px,2.8vh,28px); display:flex; flex-direction:column; gap:14px; overflow:hidden}
+  .profile-panel h2{font-family:var(--display); font-size:clamp(21px,2.9vh,27px); letter-spacing:.14em; color:var(--ink); font-weight:800}
+  .field{display:flex; flex-direction:column; gap:8px; position:relative; z-index:1}
+  .field>span{font-size:11px; letter-spacing:.06em; color:var(--soft)}
+  .field input{width:100%; height:42px; padding:0 14px; font:inherit; font-size:14px; color:var(--ink); background:rgba(255,255,255,.06); border:1px solid var(--line); border-radius:13px; outline:none; transition:.3s var(--ease); backdrop-filter:blur(8px)}
+  .field input:focus{border-color:rgba(150,230,255,.7); box-shadow:0 0 0 3px rgba(120,200,255,.16), 0 0 22px rgba(120,200,255,.18); background:rgba(255,255,255,.09)}
+  .gender{display:flex; gap:8px}
+  .gender button{flex:1; height:38px; border-radius:12px; font:inherit; font-size:12.5px; color:var(--soft); cursor:pointer; background:rgba(255,255,255,.05); border:1px solid var(--line); transition:.3s var(--ease)}
+  .gender button:hover{color:var(--ink); border-color:var(--line-hi)}
+  .gender button.active{color:#081026; font-weight:800; background:linear-gradient(120deg,#a8f6ff,#c9c2ff 55%,#ffc0e6); border-color:transparent; box-shadow:0 6px 18px rgba(160,190,255,.38)}
+  .create-card{margin-top:auto; padding:16px; border-radius:16px; border:1px solid rgba(180,210,255,.22); background:linear-gradient(160deg, rgba(130,190,255,.12), rgba(200,150,255,.06) 55%, rgba(255,255,255,.02)); display:flex; flex-direction:column; gap:10px; position:relative; overflow:hidden; z-index:1}
+  .create-card::after{content:""; position:absolute; width:160px; height:160px; right:-60px; bottom:-70px; border-radius:50%; background:radial-gradient(circle, rgba(180,150,255,.35), transparent 70%); filter:blur(8px); pointer-events:none}
+  .create-card h3{font-family:var(--display); font-size:17px; letter-spacing:.12em; color:var(--ink)}
+  .create-card p{font-size:11.5px; line-height:1.6; color:var(--faint)}
+  .create-card .btn-primary,.create-card .btn-ghost{width:100%}
+  .create-card .btn-primary{border-radius:13px; padding:11px 18px}
+  .create-card .btn-ghost{border-radius:13px; padding:9px 12px; font-size:12.5px}
+
+  .room-area{display:flex; flex-direction:column; min-width:0; min-height:0; gap:12px}
+  .room-head{display:flex; align-items:center; gap:14px; padding:0 4px; flex:none}
+  .room-head .titles{display:flex; align-items:baseline; gap:12px}
+  .room-head h2{font-family:var(--display); font-size:clamp(20px,2.8vh,26px); letter-spacing:.14em; color:var(--ink); font-weight:800}
+  .room-count{font-size:11.5px; letter-spacing:.06em; color:rgba(170,230,255,.8)}
+  .room-hint{font-size:11px; color:var(--faint); margin-left:auto; letter-spacing:.04em}
+  .pager{display:flex; align-items:center; gap:6px; margin-left:8px}
+  .pager button{width:28px; height:28px; border-radius:10px; background:rgba(255,255,255,.07); border:1px solid var(--line); color:var(--ink); cursor:pointer; font-size:15px; line-height:1; transition:.3s var(--ease)}
+  .pager button:hover:not(:disabled){background:rgba(255,255,255,.15); border-color:var(--line-hi)}
+  .pager button:disabled{opacity:.28; cursor:default}
+  .pager span{font-size:11.5px; color:var(--soft); min-width:30px; text-align:center; font-variant-numeric:tabular-nums}
+  .room-grid{flex:1; min-height:0; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:repeat(3,minmax(0,1fr)); gap:clamp(10px,1.4vh,15px); perspective:1200px}
+  .room-card{
+    position:relative; border-radius:16px; padding:clamp(11px,1.8vh,17px) clamp(13px,1.5vw,19px); cursor:pointer; overflow:hidden;
+    display:flex; flex-direction:column; justify-content:space-between; gap:6px; border:1px solid transparent;
+    background:linear-gradient(155deg, rgba(26,40,82,.66), rgba(8,14,38,.78)) padding-box, linear-gradient(140deg, rgba(160,235,255,.42), rgba(255,255,255,.06) 40%, rgba(180,150,255,.34) 75%, rgba(255,160,215,.33)) border-box;
+    backdrop-filter:blur(18px) saturate(1.3);
+    box-shadow:0 12px 30px rgba(0,4,18,.4), inset 0 1px 0 rgba(255,255,255,.14);
+    transition:transform .35s var(--ease), box-shadow .35s var(--ease), background .35s;
+    animation:cardIn .55s var(--ease) backwards; animation-delay:calc(var(--i)*60ms); transform-style:preserve-3d; will-change:transform;
+  }
+  @keyframes cardIn{from{opacity:0; transform:translateY(18px) scale(.97)}to{opacity:1; transform:none}}
+  .room-card::before{content:""; position:absolute; inset:0; background:linear-gradient(115deg, transparent 36%, rgba(190,235,255,.16) 50%, transparent 64%); transform:translateX(-120%); transition:transform .8s var(--ease); pointer-events:none}
+  .room-card:hover{box-shadow:0 18px 44px rgba(0,4,18,.5), 0 0 34px rgba(140,190,255,.24), inset 0 1px 0 rgba(255,255,255,.22)}
+  .room-card:hover::before{transform:translateX(120%)}
+  .room-card.disabled{cursor:default; opacity:.62; filter:saturate(.7)}
+  .room-card.disabled::before{display:none}
+  .room-card .wm{position:absolute; right:-2px; bottom:-18px; font-family:var(--display); font-size:clamp(58px,9vh,86px); font-weight:900; color:rgba(180,220,255,.065); transform:rotate(-8deg); pointer-events:none; transition:.5s var(--ease)}
+  .room-card:hover .wm{color:rgba(200,190,255,.14); transform:rotate(-3deg) scale(1.05)}
+  .card-top{display:flex; align-items:flex-start; gap:8px; position:relative; z-index:1}
+  .room-name{font-family:var(--display); font-size:clamp(15px,2.05vh,18px); font-weight:800; letter-spacing:.06em; color:var(--ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+  .badge{margin-left:auto; flex:none; font-size:10px; padding:3px 10px; border-radius:999px; border:1px solid var(--line); color:var(--soft); letter-spacing:.05em; background:rgba(255,255,255,.05)}
+  .badge.waiting{color:#8ff7ea; border-color:rgba(103,240,224,.45); background:rgba(60,190,180,.16); box-shadow:0 0 14px rgba(103,240,224,.12)}
+  .badge.playing{color:var(--gold); border-color:rgba(255,225,166,.42); background:rgba(255,210,130,.1)}
+  .badge.windswap{color:#ffb3d9; border-color:rgba(255,143,208,.45); background:rgba(255,120,190,.12)}
+  .badge.full,.badge.finished{color:var(--faint); border-color:rgba(255,255,255,.14); background:rgba(255,255,255,.04)}
+  .card-mid{display:flex; align-items:center; gap:10px; position:relative; z-index:1}
+  .room-code{font-family:"SF Mono",ui-monospace,Consolas,monospace; font-size:11.5px; letter-spacing:.16em; color:rgba(180,225,255,.78)}
+  .pips{display:flex; gap:4px; margin-left:auto}
+  .pip{width:15px; height:6px; border-radius:999px; background:rgba(255,255,255,.12)}
+  .pip.on{background:linear-gradient(90deg,var(--teal),var(--violet) 60%,var(--rose)); box-shadow:0 0 9px rgba(140,200,255,.55)}
+  .seat-count{font-size:11px; color:var(--soft); font-variant-numeric:tabular-nums}
+  .card-bottom{display:flex; align-items:center; justify-content:space-between; gap:10px; position:relative; z-index:1}
+  .join-btn{font:inherit; font-size:11.5px; font-weight:800; letter-spacing:.05em; padding:6px 15px; border-radius:999px; cursor:pointer; color:#081026; border:0;
+    background:linear-gradient(120deg,#9ff4ff,#bcbcff 55%,#ffb9e4); box-shadow:0 4px 14px rgba(140,170,255,.3); transition:.3s var(--ease)}
+  .room-card:hover .join-btn{transform:translateY(-1px); box-shadow:0 6px 18px rgba(160,180,255,.45)}
+  .join-btn:disabled{color:var(--faint); background:rgba(255,255,255,.08); box-shadow:none; cursor:default}
+  .card-tip{font-size:10.5px; color:var(--faint)}
+
+  /* ---------- 等待房间页 ---------- */
+  .wait-wrap{height:100%; display:flex; flex-direction:column; align-items:center; min-height:0; position:relative}
+  .wait-head{width:100%; display:flex; align-items:baseline; justify-content:center; gap:14px; flex:none; padding-top:2px}
+  .wait-head h2{font-family:var(--display); font-size:clamp(21px,3.1vh,29px); letter-spacing:.16em; color:var(--ink); font-weight:800; text-shadow:0 0 24px rgba(140,190,255,.35)}
+  .wait-head p{font-size:12px; letter-spacing:.06em; color:var(--faint)}
+  .table-scene{position:relative; flex:1; min-height:0; width:min(100%,1040px); margin:clamp(4px,1vh,10px) auto}
+  .table-aura{
+    position:absolute; left:50%; top:50%; width:min(58vh,540px); aspect-ratio:1; transform:translate(-50%,-50%); border-radius:50%; pointer-events:none;
+    background:conic-gradient(from 0deg, transparent 0%, rgba(103,240,224,.9) 12%, transparent 24%, rgba(155,140,255,.9) 40%, transparent 54%, rgba(255,143,208,.85) 70%, transparent 84%, rgba(103,240,224,.9) 100%);
+    -webkit-mask:radial-gradient(circle, transparent 68%, #000 68.4% 70%, transparent 70.4%); mask:radial-gradient(circle, transparent 68%, #000 68.4% 70%, transparent 70.4%);
+    filter:drop-shadow(0 0 10px rgba(140,200,255,.55)); animation:spinCentered 16s linear infinite;
+  }
+  .table-aura::after{content:""; position:absolute; inset:14%; border-radius:50%; border:1px dashed rgba(200,225,255,.28); animation:spin 30s linear infinite reverse}
+  .table-base{
+    position:absolute; left:50%; top:50%; width:min(44vh,420px); aspect-ratio:1; transform:translate(-50%,-50%); border-radius:50%; border:1px solid transparent;
+    background:radial-gradient(circle at 38% 30%, rgba(54,84,150,.62), rgba(9,16,42,.86) 62%, rgba(4,8,24,.92)) padding-box, linear-gradient(140deg, rgba(170,240,255,.85), rgba(255,255,255,.1) 35%, rgba(170,150,255,.75) 70%, rgba(255,160,215,.7)) border-box;
+    box-shadow:0 0 60px rgba(90,140,255,.25), 0 28px 60px rgba(0,3,16,.6), inset 0 1px 0 rgba(255,255,255,.25), inset 0 0 60px rgba(80,120,220,.2);
+    backdrop-filter:blur(18px); overflow:hidden; z-index:1;
+  }
+  .table-base::before{content:""; position:absolute; inset:14px; border-radius:50%; border:1px solid rgba(255,255,255,.1); pointer-events:none}
+  .table-base::after{content:""; position:absolute; inset:-40%; background:conic-gradient(from 0deg, transparent 0 55%, rgba(190,230,255,.1) 68%, transparent 78%); animation:spin 12s linear infinite; pointer-events:none}
+  .table-center{position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; z-index:2}
+  .emblem{width:clamp(40px,6.8vh,58px); aspect-ratio:1; border-radius:50%; display:grid; place-items:center; font-family:var(--display); font-weight:900; font-size:clamp(19px,3.3vh,28px); color:#081026;
+    background:radial-gradient(circle at 32% 28%, #fff, #b9f0ff 34%, #a9a2ff 70%, #ffa9db); box-shadow:0 0 26px rgba(150,200,255,.55), inset 0 1px 0 rgba(255,255,255,.8); position:relative}
+  .emblem::before{content:""; position:absolute; inset:-7px; border-radius:50%; border:1px solid rgba(190,230,255,.4); border-top-color:transparent; animation:spin 8s linear infinite}
+  .room-label{font-size:10px; letter-spacing:.36em; color:var(--faint); margin-top:6px}
+  .room-number{font-family:var(--display); font-size:clamp(36px,7.4vh,64px); font-weight:900; letter-spacing:.16em; line-height:1.05; margin-left:.16em;
+    background:linear-gradient(95deg,#fff, #a8f6ff 38%, #c8baff 68%, #ffb8e2); -webkit-background-clip:text; background-clip:text; color:transparent;
+    filter:drop-shadow(0 0 24px rgba(150,200,255,.5))}
+  .copy-btn{font:inherit; font-size:11.5px; letter-spacing:.06em; color:#bfe9ff; background:rgba(255,255,255,.08); border:1px solid var(--line); border-radius:999px; padding:4px 14px; cursor:pointer; transition:.3s var(--ease)}
+  .copy-btn:hover{background:rgba(255,255,255,.16); border-color:var(--line-hi); transform:translateY(-1px); box-shadow:0 4px 14px rgba(110,160,255,.25)}
+
+  .seat{
+    position:absolute; width:clamp(148px,16vw,196px); padding:clamp(9px,1.4vh,13px) clamp(11px,1.2vw,15px); border-radius:16px; z-index:3;
+    border:1px solid transparent; display:flex; align-items:center; gap:10px; backdrop-filter:blur(18px) saturate(1.3);
+    background:var(--glass) padding-box, linear-gradient(140deg, rgba(160,235,255,.55), rgba(255,255,255,.07) 40%, rgba(180,150,255,.45) 78%, rgba(255,160,215,.4)) border-box;
+    box-shadow:0 14px 32px rgba(0,4,18,.45), inset 0 1px 0 rgba(255,255,255,.2);
+    transition:transform .35s var(--ease), box-shadow .35s var(--ease);
+    animation:seatIn .55s var(--ease) backwards, seatFloat 5.5s ease-in-out infinite alternate;
+    animation-delay:calc(var(--d)*75ms), calc(var(--d)*-1.3s);
+  }
+  @keyframes seatIn{from{opacity:0; transform:translateY(14px) scale(.94)}to{opacity:1}}
+  @keyframes seatFloat{to{translate:0 -5px}}
+  .seat:hover{box-shadow:0 18px 38px rgba(0,4,18,.5), 0 0 26px rgba(140,190,255,.25), inset 0 1px 0 rgba(255,255,255,.28)}
+  .seat .wind{width:38px; height:38px; flex:none; border-radius:50%; display:grid; place-items:center; font-family:var(--display); font-weight:900; font-size:17px; color:var(--faint);
+    background:rgba(255,255,255,.07); border:1px solid var(--line)}
+  .seat.occupied .wind{color:#081026; background:radial-gradient(circle at 32% 28%, #fff, #b9f0ff 34%, #a9a2ff 70%, #ffa9db); border-color:transparent; box-shadow:0 0 18px rgba(150,200,255,.5)}
+  .seat .info{min-width:0; display:flex; flex-direction:column; gap:3px}
+  .seat .pos{font-size:9.5px; letter-spacing:.14em; color:var(--faint); display:flex; align-items:center; gap:5px}
+  .seat .dealer{font-size:9px; padding:1px 6px; border-radius:999px; color:#081026; background:linear-gradient(120deg,#ffe9bd,#ffd08a); font-weight:800; letter-spacing:0}
+  .seat .name{font-size:13.5px; font-weight:700; color:var(--ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; display:flex; align-items:center; gap:5px}
+  .seat .you{font-size:9px; padding:1px 6px; border-radius:999px; color:#081026; background:linear-gradient(120deg,#a8f6ff,#ffc0e6); font-weight:800}
+  .seat .state{font-size:10.5px; color:var(--faint); letter-spacing:.04em}
+  .seat.occupied .state.ready{color:var(--teal)}
+  .seat.empty{border-style:dashed; background:rgba(255,255,255,.035); box-shadow:none; opacity:.7}
+  .seat.empty .name{color:var(--faint); font-weight:500}
+  .seat-top{left:50%; top:0; transform:translateX(-50%)}
+  .seat-top:hover{transform:translateX(-50%) translateY(-3px)}
+  .seat-bottom{left:50%; bottom:0; transform:translateX(-50%)}
+  .seat-bottom:hover{transform:translateX(-50%) translateY(-3px)}
+  .seat-left{left:0; top:50%; transform:translateY(-50%)}
+  .seat-left:hover{transform:translateY(-50%) translateY(-3px)}
+  .seat-right{right:0; top:50%; transform:translateY(-50%)}
+  .seat-right:hover{transform:translateY(-50%) translateY(-3px)}
+
+  .wait-footer{flex:none; display:flex; flex-direction:column; align-items:center; gap:10px; width:100%}
+  .wait-hint{font-size:12px; color:var(--soft); text-align:center; letter-spacing:.04em}
+  .wait-actions{display:flex; align-items:center; gap:10px}
+  .wait-actions .btn-primary{padding:11px 28px}
+  .wait-actions .btn-ghost{padding:10px 20px}
+  .hidden{display:none !important}
+
+  /* ---------- 提示与开场 ---------- */
+  .toast{position:fixed; left:50%; top:clamp(72px,11vh,96px); transform:translate(-50%,-12px); z-index:70; opacity:0; pointer-events:none;
+    padding:9px 22px; border-radius:999px; font-size:12.5px; color:var(--ink);
+    background:rgba(16,26,58,.86); border:1px solid rgba(170,220,255,.4); box-shadow:0 12px 34px rgba(0,4,18,.45), 0 0 24px rgba(140,190,255,.2); backdrop-filter:blur(16px); transition:.35s var(--ease)}
+  .toast.show{opacity:1; transform:translate(-50%,0)}
+  .start-overlay{position:fixed; inset:0; z-index:65; display:grid; place-items:center; background:rgba(3,6,20,.62); backdrop-filter:blur(9px); opacity:0; pointer-events:none; transition:opacity .4s var(--ease)}
+  .start-overlay.show{opacity:1; pointer-events:auto}
+  .start-seal{width:min(52vmin,340px); aspect-ratio:1; border-radius:50%; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; position:relative;
+    background:radial-gradient(circle at 36% 28%, rgba(84,124,196,.7), rgba(10,18,46,.92) 65%); border:1px solid transparent;
+    background-clip:padding-box; box-shadow:0 0 0 1px rgba(180,220,255,.35), 0 0 80px rgba(120,170,255,.45), inset 0 1px 0 rgba(255,255,255,.3);
+    transform:scale(.65) rotate(-6deg); opacity:0; transition:transform .65s var(--ease), opacity .35s}
+  .start-overlay.show .start-seal{transform:scale(1) rotate(0); opacity:1}
+  .start-seal::before{content:""; position:absolute; inset:-24px; border-radius:50%; background:conic-gradient(from 0deg, transparent, rgba(103,240,224,.8), transparent 22%, rgba(155,140,255,.8), transparent 48%, rgba(255,143,208,.8), transparent 74%, rgba(103,240,224,.8)); -webkit-mask:radial-gradient(circle, transparent 96%, #000 97%); mask:radial-gradient(circle, transparent 96%, #000 97%); animation:spin 6s linear infinite}
+  .start-seal::after{content:""; position:absolute; inset:-48px; border-radius:50%; border:1px dashed rgba(190,225,255,.35); animation:spin 16s linear infinite reverse}
+  .start-seal b{font-family:var(--display); font-size:clamp(34px,8.6vmin,56px); letter-spacing:.14em; margin-left:.14em;
+    background:linear-gradient(95deg,#fff,#a8f6ff 40%,#d2c2ff 70%,#ffb8e2); -webkit-background-clip:text; background-clip:text; color:transparent; filter:drop-shadow(0 0 24px rgba(150,200,255,.5)); position:relative; z-index:1}
+  .start-seal span{font-size:11.5px; letter-spacing:.18em; color:var(--soft); position:relative; z-index:1}
+
+  .demo-tag{position:fixed; right:12px; bottom:9px; z-index:60; font-size:10px; letter-spacing:.2em; color:rgba(180,215,255,.4); pointer-events:none}
+
+  @media (max-width: 980px){ .list-grid{grid-template-columns:minmax(220px,250px) minmax(0,1fr)} .room-hint{display:none} }
+  @media (max-height: 620px){
+    .brand-sub,.eyebrow,.create-card p{display:none}
+    .field>span{font-size:10px}
+    .seat{width:clamp(130px,15vw,170px); padding:8px 10px}
+    .seat .wind{width:30px;height:30px;font-size:14px}
+    .table-base{width:min(42vh,340px)}
+    .table-aura{width:min(54vh,440px)}
+  }
+  @media (max-width: 760px){
+    .view-switch{display:none}
+    .profile-panel{gap:10px; padding:12px}
+    .create-card{padding:10px}
+    .room-card{padding:9px 11px}
+    .card-tip{display:none}
+  }
+  @media (prefers-reduced-motion: reduce){ *{animation-duration:.001ms !important; animation-iteration-count:1 !important; transition-duration:.001ms !important} }
+</style>
+</head>
+<body>
+<canvas id="fx"></canvas>
+<div class="bg"><div class="aurora a1"></div><div class="aurora a2"></div><div class="aurora a3"></div></div>
+
+<div class="app">
+  <header class="top">
+    <div class="brand">
+      <span class="brand-mark">麻</span>
+      <div>
+        <h1 class="brand-title">联机大厅</h1>
+        <p class="brand-sub">国标麻将 · 四人牌桌</p>
+      </div>
+    </div>
+    <span class="status"><i></i>已连接星网 · 延迟 18ms</span>
+    <div class="top-actions">
+      <div class="view-switch" id="viewSwitch">
+        <button data-view="list" class="active">房间列表</button>
+        <button data-view="wait">等待房间</button>
+      </div>
+      <button class="btn-ghost" id="backBtn">返回牌桌</button>
+    </div>
+  </header>
+
+  <main class="stage">
+    <section class="view view-list active" id="viewList">
+      <div class="list-grid">
+        <aside class="panel profile-panel">
+          <div class="eyebrow">PLAYER PROFILE</div>
+          <h2>你的身份</h2>
+          <label class="field">
+            <span>你的昵称（必填）</span>
+            <input id="nameInput" type="text" maxlength="24" value="星河旅人" placeholder="输入昵称" />
+          </label>
+          <div class="field">
+            <span>性别（必选，决定语音音色）</span>
+            <div class="gender" id="gender">
+              <button type="button" data-g="male" class="active">男生</button>
+              <button type="button" data-g="female">女生</button>
+            </div>
+          </div>
+          <div class="create-card">
+            <h3>开一桌新牌</h3>
+            <p>配置起胡番数与圈风，开桌后其他设备会在右侧列表看到。</p>
+            <button type="button" class="btn-primary" id="createBtn">创建房间</button>
+            <button type="button" class="btn-ghost" id="refreshBtn">刷新房间列表</button>
+          </div>
+        </aside>
+        <section class="room-area">
+          <div class="room-head">
+            <div class="titles"><h2>房间列表</h2><span class="room-count" id="roomCount">9 张牌桌</span></div>
+            <span class="room-hint">选一张空位牌桌加入</span>
+            <div class="pager">
+              <button type="button" id="prevPage">‹</button><span id="pageLabel">1/2</span><button type="button" id="nextPage">›</button>
+            </div>
+          </div>
+          <div class="room-grid" id="roomGrid"></div>
+        </section>
+      </div>
+    </section>
+
+    <section class="view view-wait" id="viewWait">
+      <div class="wait-wrap">
+        <div class="wait-head">
+          <h2 id="waitTitle">清风雅舍 · 东风圈</h2>
+          <p id="waitSub">等待其他真人玩家准备…</p>
+        </div>
+        <div class="table-scene">
+          <div class="table-aura"></div>
+          <div class="table-base">
+            <div class="table-center">
+              <div class="emblem">東</div>
+              <span class="room-label">房 间 号</span>
+              <strong class="room-number" id="waitCode">8821</strong>
+              <button type="button" class="copy-btn" id="copyBtn">复制房间号</button>
+            </div>
+          </div>
+          <div class="seat seat-top" data-seat="2"></div>
+          <div class="seat seat-right" data-seat="1"></div>
+          <div class="seat seat-bottom" data-seat="0"></div>
+          <div class="seat seat-left" data-seat="3"></div>
+        </div>
+        <div class="wait-footer">
+          <p class="wait-hint" id="waitHint">已入座 1/4；东风圈 · 点击「开始对局」由机器人（简单）补齐</p>
+          <div class="wait-actions">
+            <button type="button" class="btn-primary" id="startBtn">开始对局（补机器人）</button>
+            <button type="button" class="btn-ghost hidden" id="readyBtn">准备</button>
+            <button type="button" class="btn-ghost danger" id="leaveBtn">离开房间</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="toast" id="toast"></div>
+<div class="start-overlay" id="startOverlay">
+  <div class="start-seal"><b>对局开始</b><span id="startSub">机器人已就位 · 东风圈</span></div>
+</div>
+<div class="demo-tag">DEMO 04 · 琉璃星穹</div>
+
+<script>
+(() => {
+  /* ---------------- 星空粒子与流星 ---------------- */
+  const cv = document.getElementById('fx');
+  const ctx = cv.getContext('2d');
+  let W = 0, H = 0, DPR = Math.min(devicePixelRatio || 1, 2);
+  const stars = [], bursts = [], meteors = [];
+  function resize(){
+    W = innerWidth; H = innerHeight;
+    cv.width = W * DPR; cv.height = H * DPR;
+    cv.style.width = W + 'px'; cv.style.height = H + 'px';
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  addEventListener('resize', resize); resize();
+  for (let i = 0; i < 130; i++) stars.push({
+    x: Math.random()*W, y: Math.random()*H, r: Math.random()*1.5 + .3,
+    p: Math.random()*6.28, sp: .008 + Math.random()*.03, a: .2 + Math.random()*.7,
+    c: i % 6 === 0 ? [255,200,235] : i % 5 === 0 ? [150,220,255] : [240,246,255]
+  });
+  let meteorTimer = 0;
+  function spawnMeteor(){
+    const fromTop = Math.random() < .5;
+    meteors.push({
+      x: fromTop ? Math.random()*W*.7 : W + 40, y: fromTop ? -20 : Math.random()*H*.35,
+      vx: -(6 + Math.random()*5), vy: 3 + Math.random()*3, len: 90 + Math.random()*90, life: 1
+    });
+  }
+  spawnMeteor();
+  function burst(cx, cy, n){
+    for (let i = 0; i < n; i++){
+      const ang = Math.random()*Math.PI*2, sp = 1.2 + Math.random()*6.5;
+      const palette = [[150,240,255],[180,160,255],[255,150,215],[255,235,190]];
+      bursts.push({ x:cx, y:cy, vx:Math.cos(ang)*sp, vy:Math.sin(ang)*sp, r:Math.random()*2.2+.5, life:1, decay:.014+Math.random()*.016, c: palette[i % 4] });
+    }
+  }
+  let last = performance.now();
+  function tick(now){
+    const dt = Math.min(32, now - last) / 16.67; last = now;
+    ctx.clearRect(0,0,W,H);
+    for (const s of stars){
+      s.p += s.sp*dt;
+      const tw = .35 + .65*Math.abs(Math.sin(s.p));
+      ctx.fillStyle = `rgba(${s.c[0]},${s.c[1]},${s.c[2]},${s.a*tw})`;
+      ctx.shadowColor = `rgba(${s.c[0]},${s.c[1]},${s.c[2]},.9)`; ctx.shadowBlur = 6;
+      ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, 7); ctx.fill();
+    }
+    ctx.shadowBlur = 0;
+    meteorTimer += dt;
+    if (meteorTimer > 240){ meteorTimer = 0; spawnMeteor(); }
+    for (let i = meteors.length-1; i >= 0; i--){
+      const m = meteors[i]; m.x += m.vx*dt; m.y += m.vy*dt; m.life -= .012*dt;
+      if (m.life <= 0 || m.y > H + 100 || m.x < -200){ meteors.splice(i,1); continue; }
+      const nx = m.x - m.vx*14, ny = m.y - m.vy*14;
+      const g = ctx.createLinearGradient(m.x, m.y, nx, ny);
+      g.addColorStop(0, `rgba(200,240,255,${.85*m.life})`);
+      g.addColorStop(.4, `rgba(170,180,255,${.35*m.life})`);
+      g.addColorStop(1, 'rgba(170,180,255,0)');
+      ctx.strokeStyle = g; ctx.lineWidth = 1.6; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(m.x, m.y); ctx.lineTo(nx, ny); ctx.stroke();
+    }
+    for (let i = bursts.length-1; i >= 0; i--){
+      const b = bursts[i]; b.x += b.vx*dt; b.y += b.vy*dt; b.vx *= .985; b.vy *= .985; b.life -= b.decay*dt;
+      if (b.life <= 0){ bursts.splice(i,1); continue; }
+      ctx.fillStyle = `rgba(${b.c[0]},${b.c[1]},${b.c[2]},${b.life})`;
+      ctx.shadowColor = `rgba(${b.c[0]},${b.c[1]},${b.c[2]},1)`; ctx.shadowBlur = 10;
+      ctx.beginPath(); ctx.arc(b.x, b.y, b.r*b.life, 0, 7); ctx.fill();
+    }
+    ctx.shadowBlur = 0;
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+
+  const ROOMS = [
+    { name:'琉璃月台', code:'8821', players:1, status:'waiting', wm:'東' },
+    { name:'星穹回廊', code:'4066', players:2, status:'waiting', wm:'發' },
+    { name:'极光之约', code:'7315', players:0, status:'waiting', wm:'中' },
+    { name:'银河渡口', code:'5208', players:4, status:'full', wm:'南' },
+    { name:'星海夜航', code:'1940', players:3, status:'playing', wm:'西' },
+    { name:'云端棋局', code:'6572', players:1, status:'waiting', wm:'北' },
+    { name:'月影风荷', code:'3388', players:2, status:'windswap', wm:'東' },
+    { name:'微光庭院', code:'9017', players:0, status:'waiting', wm:'中' },
+    { name:'流萤之森', code:'7742', players:4, status:'finished', wm:'發' },
+  ];
+  const STATUS_TEXT = { waiting:'等待中', playing:'对局中', windswap:'换风确认', full:'已满员', finished:'已结束' };
+  const SEAT_POS = ['东风位','南风位','西风位','北风位'];
+  const SEAT_NAMES = ['星野','月见','云璃'];
+  const state = { page:0, perPage:6, list:ROOMS.slice(), room:ROOMS[0], created:false, ready:false, seats:[], occupied:1, joinedMulti:false };
+  const $ = (s) => document.querySelector(s);
+  const $$ = (s) => [...document.querySelectorAll(s)];
+  const grid = $('#roomGrid');
+
+  function toast(msg){
+    const t = $('#toast'); t.textContent = msg; t.classList.add('show');
+    clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), 1900);
+  }
+  function setView(view){
+    $('#viewList').classList.toggle('active', view === 'list');
+    $('#viewWait').classList.toggle('active', view === 'wait');
+    $$('#viewSwitch button').forEach(b => b.classList.toggle('active', b.dataset.view === view));
+    if (view === 'wait') renderSeats();
+  }
+  $('#viewSwitch').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.view === 'wait' && !state.seats.length) openRoom(ROOMS[0], false);
+    else setView(b.dataset.view);
+  });
+  $('#backBtn').addEventListener('click', () => {
+    if ($('#viewWait').classList.contains('active')) { setView('list'); toast('已返回联机大厅'); }
+    else toast('演示模式 · 点击牌桌可进入等待房间');
+  });
+
+  function pageCount(){ return Math.max(1, Math.ceil(state.list.length / state.perPage)); }
+  function renderRooms(){
+    const start = state.page * state.perPage;
+    const slice = state.list.slice(start, start + state.perPage);
+    grid.innerHTML = '';
+    slice.forEach((room, i) => {
+      const joinable = room.status === 'waiting' && room.players < 4;
+      const card = document.createElement('article');
+      card.className = 'room-card' + (joinable ? '' : ' disabled');
+      card.style.setProperty('--i', i);
+      const label = room.status === 'full' ? '已满员' : STATUS_TEXT[room.status];
+      const btnText = room.status === 'waiting' ? (room.players < 4 ? '加入牌桌' : '已满员') : label;
+      const tip = room.status === 'waiting' ? '点击加入牌桌' : room.status === 'playing' ? '对局进行中' : room.status === 'windswap' ? '等待换风确认' : room.status === 'finished' ? '本局已结束' : '牌桌已满';
+      card.innerHTML = `
+        <span class="wm">${room.wm}</span>
+        <div class="card-top"><span class="room-name">${room.name}</span><span class="badge ${room.status}">${label}</span></div>
+        <div class="card-mid">
+          <span class="room-code">房间号 ${room.code}</span>
+          <div class="pips">${[0,1,2,3].map(n => `<i class="pip${n < room.players ? ' on' : ''}"></i>`).join('')}</div>
+          <span class="seat-count">${room.players}/4 人</span>
+        </div>
+        <div class="card-bottom"><span class="card-tip">${tip}</span><button type="button" class="join-btn" ${joinable ? '' : 'disabled'}>${btnText}</button></div>`;
+      card.addEventListener('click', () => {
+        if (!joinable) { toast(room.status === 'waiting' ? '该牌桌已满员' : `该牌桌${label}，暂时无法加入`); return; }
+        openRoom(room, false);
+      });
+      bindTilt(card);
+      grid.appendChild(card);
+    });
+    $('#roomCount').textContent = `${state.list.length} 张牌桌`;
+    $('#pageLabel').textContent = `${state.page + 1}/${pageCount()}`;
+    $('#prevPage').disabled = state.page <= 0;
+    $('#nextPage').disabled = state.page >= pageCount() - 1;
+  }
+  function bindTilt(el){
+    el.addEventListener('pointermove', (e) => {
+      if (el.classList.contains('disabled')) return;
+      const r = el.getBoundingClientRect();
+      const px = (e.clientX - r.left) / r.width - .5, py = (e.clientY - r.top) / r.height - .5;
+      el.style.transform = `rotateX(${(-py*4).toFixed(2)}deg) rotateY(${(px*5).toFixed(2)}deg) translateY(-3px)`;
+    });
+    el.addEventListener('pointerleave', () => { el.style.transform = ''; });
+  }
+  $('#prevPage').addEventListener('click', () => { if (state.page > 0){ state.page--; renderRooms(); } });
+  $('#nextPage').addEventListener('click', () => { if (state.page < pageCount()-1){ state.page++; renderRooms(); } });
+  $('#refreshBtn').addEventListener('click', () => {
+    state.list = state.list.map(r => ({...r})).sort(() => Math.random() - .5);
+    state.page = 0; renderRooms(); toast('房间列表已刷新');
+  });
+  $('#gender').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    $$('#gender button').forEach(x => x.classList.toggle('active', x === b));
+  });
+  $('#createBtn').addEventListener('click', () => {
+    const name = $('#nameInput').value.trim();
+    if (!name) { toast('请输入昵称后再创建房间'); $('#nameInput').focus(); return; }
+    openRoom({ name:`${name}的星阁`, code:String(1000 + Math.floor(Math.random()*9000)), players:0, status:'waiting', wm:'發' }, true);
+  });
+
+  function syncWaitButtons(){
+    const occ = state.seats.filter(s => s.occupied).length;
+    const singleHost = state.seats[0]?.host && occ <= 1;
+    $('#startBtn').classList.toggle('hidden', !singleHost);
+    $('#readyBtn').classList.toggle('hidden', singleHost);
+  }
+  function openRoom(room, created, silent = false){
+    state.room = room; state.created = created; state.ready = false;
+    const players = created ? 0 : room.players;
+    const occupied = created ? 1 : Math.min(4, players + 1);
+    state.occupied = occupied;
+    state.joinedMulti = !created && occupied > 1;
+    const selfName = $('#nameInput').value.trim() || '星河旅人';
+    state.seats = Array.from({ length: 4 }, (_, i) => {
+      if (i === 0) return { name:selfName, ready:false, self:true, host:created, occupied:true, wind:['东','南','西','北'][0] };
+      const filled = i < occupied;
+      return filled
+        ? { name:SEAT_NAMES[i-1] || `旅人${i}`, ready:i % 2 === 1, self:false, host:!created && i === 1, occupied:true, wind:['东','南','西','北'][i] }
+        : { occupied:false, wind:['东','南','西','北'][i] };
+    });
+    $('#waitTitle').textContent = `${room.name} · 东风圈`;
+    $('#waitCode').textContent = room.code;
+    $('#waitSub').textContent = created ? '新牌桌已创建 · 等待其他玩家加入' : '等待其他真人玩家准备…';
+    $('#readyBtn').textContent = '准备';
+    syncWaitButtons();
+    if (!silent){ setView('wait'); burst(innerWidth/2, innerHeight/2, 32); }
+    updateWaitText();
+    renderSeats();
+  }
+  function renderSeats(){
+    if (!state.seats.length) return;
+    $$('.seat').forEach((el) => {
+      const i = Number(el.dataset.seat), s = state.seats[i];
+      el.classList.toggle('occupied', !!s.occupied);
+      el.classList.toggle('empty', !s.occupied);
+      el.style.setProperty('--d', i);
+      if (!s.occupied){
+        el.innerHTML = `<div class="wind">${s.wind}</div><div class="info"><span class="pos">${SEAT_POS[i]}</span><span class="name">等待入座</span><span class="state">空位</span></div>`;
+        return;
+      }
+      el.innerHTML = `
+        <div class="wind">${s.wind}</div>
+        <div class="info">
+          <span class="pos">${SEAT_POS[i]} ${s.host ? '<span class="dealer">房主</span>' : ''}</span>
+          <span class="name">${s.name}${s.self ? '<span class="you">你</span>' : ''}</span>
+          <span class="state${s.ready ? ' ready' : ''}">${s.self ? (state.ready ? '已准备' : (state.joinedMulti ? '未准备' : '房主')) : (s.ready ? '已准备' : '未准备')}</span>
+        </div>`;
+    });
+  }
+  function updateWaitText(){
+    const occ = state.seats.filter(s => s.occupied).length;
+    const selfHostSingle = state.seats[0]?.host && occ <= 1;
+    if (selfHostSingle) $('#waitHint').textContent = `已入座 ${occ}/4；东风圈 · 点击「开始对局」由机器人（简单）补齐`;
+    else if (state.ready) $('#waitHint').textContent = `已入座 ${occ}/4；东风圈 · 你已准备，等待其他真人玩家…`;
+    else $('#waitHint').textContent = `已入座 ${occ}/4；东风圈 · 全员真人准备后自动开局，空位由机器人自动补齐`;
+  }
+  $('#readyBtn').addEventListener('click', () => {
+    state.ready = !state.ready;
+    if (state.seats[0]) state.seats[0].ready = state.ready;
+    $('#readyBtn').textContent = state.ready ? '已准备' : '准备';
+    renderSeats(); updateWaitText();
+    toast(state.ready ? '已准备，等待其他玩家' : '已取消准备');
+  });
+  $('#copyBtn').addEventListener('click', () => {
+    const code = $('#waitCode').textContent.trim();
+    if (navigator.clipboard?.writeText) navigator.clipboard.writeText(code).catch(() => {});
+    toast(`已复制房间号 ${code}`);
+  });
+  $('#startBtn').addEventListener('click', () => {
+    const overlay = $('#startOverlay');
+    $('#startSub').textContent = `机器人已就位 · ${$('#waitTitle').textContent.split('·').pop().trim() || '东风圈'}`;
+    overlay.classList.add('show');
+    burst(innerWidth/2, innerHeight/2, 100);
+    spawnMeteor();
+    setTimeout(() => burst(innerWidth/2, innerHeight/2, 60), 340);
+    clearTimeout(overlay._t);
+    overlay._t = setTimeout(() => overlay.classList.remove('show'), 2100);
+  });
+  $('#leaveBtn').addEventListener('click', () => { setView('list'); toast('已离开房间'); });
+  renderRooms();
+  openRoom(ROOMS[0], false, true);
+  setView(location.hash === '#wait' ? 'wait' : 'list');
+})();
+</script>
+</body>
+</html>

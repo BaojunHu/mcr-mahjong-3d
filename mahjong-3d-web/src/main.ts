@@ -1,6 +1,7 @@
 import './styles.css';
 import './ui/redesign.css';
 import './ui/redesign-overlays.css';
+import './ui/ink-theme.css';
 import { AudioManager } from './audio/AudioManager';
 import { preloadVoiceClips } from './audio/voicePreloader';
 import { MahjongSession } from './game/MahjongSession';

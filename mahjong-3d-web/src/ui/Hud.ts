@@ -358,6 +358,9 @@ export class Hud {
   private readonly lobbyRoomCode: HTMLElement;
   private readonly lobbyCopyBtn: HTMLButtonElement;
   private readonly lobbyRoomName: HTMLElement;
+  private readonly lobbyCenterEmblem: HTMLElement;
+  private readonly lobbyWaitTitle: HTMLElement;
+  private readonly lobbyWaitSub: HTMLElement;
   private readonly lobbySeats: HTMLElement[] = [];
   private readonly lobbyRoomHint: HTMLElement;
   private readonly lobbyReadyBtn: HTMLButtonElement;
@@ -412,6 +415,104 @@ export class Hud {
   private readonly viewDebugRevealValue: HTMLElement;
   private menuOpen = false;
   private currentRoute: AppRoute | null = null;
+
+  /** 联机大厅水墨主题动态背景：飘落墨点红瓣、山水视差与点击墨晕 */
+  private startLobbyInkFx(host: HTMLElement): void {
+    const bg = el('div', 'ink-lobby-bg');
+    bg.setAttribute('aria-hidden', 'true');
+    bg.innerHTML = `
+      <i class="ink-wash w1"></i><i class="ink-wash w2"></i><i class="ink-wash w3"></i><i class="ink-wash w4"></i>
+      <span class="ink-mist"></span>
+      <svg class="ink-mountains" viewBox="0 0 1440 420" preserveAspectRatio="none">
+        <g data-depth="0.4"><path d="M0 330 L120 240 L210 290 L330 180 L460 300 L580 230 L700 320 L840 190 L960 290 L1080 210 L1210 310 L1320 250 L1440 320 L1440 420 L0 420 Z" fill="rgba(64,86,78,.18)"/></g>
+        <g data-depth="0.8"><path d="M0 380 L140 320 L260 356 L400 280 L540 366 L690 310 L820 372 L980 296 L1120 360 L1260 314 L1440 372 L1440 420 L0 420 Z" fill="rgba(42,52,46,.22)"/></g>
+        <g data-depth="1.2"><path d="M0 420 L180 372 L340 398 L520 350 L700 402 L900 360 L1080 398 L1260 362 L1440 404 L1440 420 Z" fill="rgba(30,36,32,.3)"/></g>
+      </svg>`;
+    const canvas = document.createElement('canvas');
+    canvas.className = 'ink-lobby-fx';
+    bg.append(canvas);
+    host.prepend(bg);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const DPR = Math.min(window.devicePixelRatio || 1, 2);
+    let width = 0;
+    let height = 0;
+    const petals = Array.from({ length: 34 }, (_, i) => {
+      const red = i % 5 === 0;
+      return {
+        fx: Math.random(),
+        fy: Math.random(),
+        r: 2 + Math.random() * 4,
+        rot: Math.random() * Math.PI * 2,
+        vr: (Math.random() - 0.5) * 0.02,
+        vy: 0.12 + Math.random() * 0.32,
+        vx: (Math.random() - 0.5) * 0.25,
+        sway: Math.random() * Math.PI * 2,
+        ss: 0.01 + Math.random() * 0.02,
+        color: red ? [180, 59, 44] : [48, 44, 38],
+        alpha: 0.18 + Math.random() * 0.28,
+      };
+    });
+    let last = performance.now();
+    const tick = (now: number): void => {
+      window.requestAnimationFrame(tick);
+      if (host.classList.contains('hidden')) return;
+      const w = host.clientWidth;
+      const h = host.clientHeight;
+      if (w <= 0 || h <= 0) return;
+      if (w !== width || h !== height) {
+        width = w;
+        height = h;
+        canvas.width = Math.round(width * DPR);
+        canvas.height = Math.round(height * DPR);
+        ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+      }
+      const dt = Math.min(32, now - last) / 16.67;
+      last = now;
+      ctx.clearRect(0, 0, width, height);
+      for (const p of petals) {
+        p.sway += p.ss * dt;
+        p.fx += ((p.vx + Math.sin(p.sway) * 0.35) * dt) / width;
+        p.fy += (p.vy * dt) / height;
+        p.rot += p.vr * dt;
+        if (p.fy > 1.02) {
+          p.fy = -0.02;
+          p.fx = Math.random();
+        }
+        if (p.fx < -0.02) p.fx = 1.02;
+        if (p.fx > 1.02) p.fx = -0.02;
+        ctx.save();
+        ctx.translate(p.fx * width, p.fy * height);
+        ctx.rotate(p.rot);
+        ctx.fillStyle = `rgba(${p.color[0]},${p.color[1]},${p.color[2]},${p.alpha})`;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, p.r, p.r * 0.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    };
+    window.requestAnimationFrame(tick);
+
+    const groups = Array.from(bg.querySelectorAll<SVGGElement>('.ink-mountains g'));
+    host.addEventListener('pointermove', (ev) => {
+      const rect = host.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const nx = (ev.clientX - rect.left) / rect.width - 0.5;
+      const ny = (ev.clientY - rect.top) / rect.height - 0.5;
+      for (const g of groups) {
+        const depth = Number(g.dataset.depth ?? 1);
+        g.style.transform = `translate(${(-nx * 18 * depth).toFixed(1)}px, ${(-ny * 6 * depth).toFixed(1)}px)`;
+      }
+    });
+    host.addEventListener('pointerdown', (ev) => {
+      const rect = host.getBoundingClientRect();
+      const ripple = el('span', 'ink-ripple');
+      ripple.style.left = `${ev.clientX - rect.left}px`;
+      ripple.style.top = `${ev.clientY - rect.top}px`;
+      host.append(ripple);
+      window.setTimeout(() => ripple.remove(), 820);
+    });
+  }
 
   constructor(root: HTMLElement, callbacks: HudCallbacks) {
     this.root = root;
@@ -1153,6 +1254,7 @@ export class Hud {
 
     // 联机大厅 / 等待房间（全屏页面）
     this.lobbyModal = el('div', 'lobby-page hidden');
+    this.startLobbyInkFx(this.lobbyModal);
     const lobbyShell = el('div', 'lobby-shell');
     const lobbyTop = el('header', 'lobby-top');
     const lobbyBrand = el('div', 'lobby-brand');
@@ -1172,6 +1274,11 @@ export class Hud {
     // 列表视图：左侧开桌与身份，右侧开放牌桌
     const listView = el('div', 'lobby-grid');
     const side = el('aside', 'lobby-side');
+    const sideHead = el('div', 'lobby-side-head');
+    sideHead.append(
+      el('div', 'lobby-side-eyebrow', 'PLAYER PROFILE'),
+      el('h2', 'lobby-side-heading', '你的身份'),
+    );
     const nameWrap = el('label', 'lobby-name-field');
     nameWrap.append(el('span', 'lobby-field-label', '你的昵称（必填）'));
     this.lobbyNameInput = el('input', 'lobby-name-input');
@@ -1209,7 +1316,7 @@ export class Hud {
     lobbyRefresh.type = 'button';
     lobbyRefresh.addEventListener('click', () => this.callbacks.onRefreshRooms());
     createCard.append(lobbyCreate, lobbyRefresh);
-    side.append(nameWrap, this.buildGenderField(), createCard);
+    side.append(sideHead, nameWrap, this.buildGenderField(), createCard);
 
     const main = el('section', 'lobby-main');
     const listHead = el('div', 'lobby-list-head');
@@ -1234,21 +1341,36 @@ export class Hud {
 
     // 等待视图：一张四人牌桌，四个座位围绕房间号
     const roomView = el('div', 'lobby-wait-view hidden');
+    const waitHead = el('div', 'lobby-wait-head');
+    this.lobbyWaitTitle = el('h2', 'lobby-wait-title', '');
+    this.lobbyWaitSub = el('p', 'lobby-wait-sub', '');
+    waitHead.append(this.lobbyWaitTitle, this.lobbyWaitSub);
     const waitCard = el('section', 'lobby-wait-card');
-    const table = el('div', 'lobby-table');
+    const arena = el('div', 'lobby-arena');
+    const leftCol = el('div', 'lobby-side-col left');
+    const rightCol = el('div', 'lobby-side-col right');
+    const compass = el('div', 'lobby-compass');
+    const tableDecor = el('div', 'lobby-table-decor');
+    tableDecor.setAttribute('aria-hidden', 'true');
+    tableDecor.innerHTML =
+      '<i class="lobby-table-ticks"></i><i class="lobby-table-aura"></i><i class="lobby-table-disc"></i>';
     for (let seat = 0; seat < 4; seat += 1) {
       const seatEl = el('div', `lobby-seat seat-${seat}`);
       this.lobbySeats.push(seatEl);
     }
     const center = el('div', 'lobby-table-center');
-    center.append(el('span', 'lobby-code-label', '房间号'));
+    this.lobbyCenterEmblem = el('span', 'lobby-center-emblem', '東');
+    center.append(this.lobbyCenterEmblem, el('span', 'lobby-code-label', '房间号'));
     this.lobbyRoomCode = el('strong', 'lobby-table-code', '----');
     this.lobbyCopyBtn = el('button', 'lobby-copy-btn', '复制房间号');
     this.lobbyCopyBtn.type = 'button';
     this.lobbyCopyBtn.addEventListener('click', () => this.copyRoomCode());
     this.lobbyRoomName = el('span', 'lobby-table-room-name', '');
     center.append(this.lobbyRoomCode, this.lobbyCopyBtn, this.lobbyRoomName);
-    table.append(this.lobbySeats[2], this.lobbySeats[1], center, this.lobbySeats[0], this.lobbySeats[3]);
+    compass.append(tableDecor, center);
+    leftCol.append(this.lobbySeats[2], this.lobbySeats[3]);
+    rightCol.append(this.lobbySeats[1], this.lobbySeats[0]);
+    arena.append(leftCol, compass, rightCol);
 
     const waitFooter = el('div', 'lobby-wait-footer');
     this.lobbyRoomHint = el('p', 'lobby-room-hint', '');
@@ -1265,8 +1387,8 @@ export class Hud {
     leaveBtn.addEventListener('click', () => this.callbacks.onLeaveRoom());
     waitActions.append(this.lobbyStartBtn, this.lobbyReadyBtn, leaveBtn);
     waitFooter.append(this.lobbyRoomHint, waitActions);
-    waitCard.append(table, waitFooter);
-    roomView.append(waitCard);
+    waitCard.append(arena, waitFooter);
+    roomView.append(waitHead, waitCard);
     this.lobbyRoomView = roomView;
 
     lobbyShell.append(lobbyTop, this.lobbyListView, this.lobbyRoomView);
@@ -1764,8 +1886,15 @@ export class Hud {
     this.lobbyPagerPrev.disabled = this.lobbyPageIndex <= 0;
     this.lobbyPagerNext.disabled = this.lobbyPageIndex >= pageCount - 1;
     const pageRooms = rooms.slice(this.lobbyPageIndex * pageSize, (this.lobbyPageIndex + 1) * pageSize);
-    for (const room of pageRooms) {
+    const watermarkChars = ['東', '發', '中', '南', '西', '北'];
+    pageRooms.forEach((room, roomIndex) => {
       const card = el('article', 'lobby-room-card');
+      const watermark = el(
+        'span',
+        'lobby-room-wm',
+        watermarkChars[(this.lobbyPageIndex * pageSize + roomIndex) % watermarkChars.length],
+      );
+      watermark.setAttribute('aria-hidden', 'true');
       const head = el('div', 'lobby-room-card-head');
       head.append(el('h4', 'lobby-room-name', room.name));
       const statusText =
@@ -1805,9 +1934,9 @@ export class Hud {
               : '加入牌桌';
       joinBtn.addEventListener('click', () => this.callbacks.onJoinRoom(room.id));
 
-      card.append(head, codeRow, occupancy, joinBtn);
+      card.append(watermark, head, codeRow, occupancy, joinBtn);
       this.lobbyRoomList.append(card);
-    }
+    });
   }
 
   private copyRoomCode(): void {
@@ -1862,6 +1991,8 @@ export class Hud {
     this.lobbyRoomName.textContent = state.matchEnded
       ? `${state.name} · 整盘结束`
       : `${state.name} · ${roundWindChar}风圈`;
+    this.lobbyWaitTitle.textContent = this.lobbyRoomName.textContent;
+    this.lobbyCenterEmblem.textContent = roundWindChar === '东' ? '東' : roundWindChar;
 
     const positionLabels = ['东风位', '南风位', '西风位', '北风位'];
     for (let seat = 0; seat < 4; seat += 1) {
@@ -1869,11 +2000,11 @@ export class Hud {
       const occupantId = windOrder[seat];
       const player = state.players.find((item) => item.id === occupantId);
       const isDealer = Boolean(player && state.dealerId === player.id);
-      seatEl.className = `lobby-seat seat-${seat}${player ? ' filled' : ''}${player && !player.connected ? ' offline' : ''}${isDealer ? ' dealer' : ''}`;
+      seatEl.className = `lobby-seat seat-${seat}${player ? ' filled' : ''}${player && !player.connected ? ' offline' : ''}${isDealer ? ' dealer' : ''}${player && player.id === selfId ? ' self' : ''}`;
       seatEl.innerHTML = '';
       const posEl = el('span', 'lobby-seat-position', positionLabels[seat]);
       if (isDealer) posEl.append(el('span', 'lobby-dealer-tag', '庄'));
-      seatEl.append(posEl);
+      seatEl.append(el('span', 'lobby-seat-wind', positionLabels[seat].charAt(0)), posEl);
       if (player) {
         const playerWrap = el('div', 'lobby-seat-player');
         const name = `${player.name}${player.id === state.hostPlayerId ? ' · 房主' : ''}`;
@@ -1944,6 +2075,20 @@ export class Hud {
         this.lobbyRoomHint.textContent = `已入座 ${humanCount}/4；${windText} · 全员真人准备后自动开局，空位由机器人（${botLabel}）自动补齐`;
       }
     }
+    this.lobbyWaitSub.textContent =
+      state.status === RoomStatus.Playing
+        ? '对局进行中 · 点击「返回牌桌」查看牌局'
+        : state.status === RoomStatus.WindSwap
+          ? '换风调座 · 等待所有真人确认'
+          : state.status === RoomStatus.Finished
+            ? state.matchEnded
+              ? '整盘结束 · 等待开启新一盘'
+              : '本局结束 · 等待开启下一局'
+            : self
+              ? self.ready
+                ? '已准备 · 等待其他真人玩家'
+                : '等待其他真人玩家准备…'
+              : '正在确认你的座位…';
   }
 
   hideLobby(): void {
