@@ -295,6 +295,8 @@ export function buildRenderModel(snapshot: GameSnapshot, selectedTileId: string 
   const order = view.playerOrder;
   const riverLayout = currentRiverLayout();
   const riverCapacity = riverLayout.cols * riverLayout.rows;
+  /** 终局公开：本局结束后翻开剩余牌墙、全部手牌与暗杠 */
+  const revealMode = snapshot.remainingWall !== undefined || snapshot.revealedHands !== undefined;
 
   for (const playerId of order) {
     const yaw = playerYaw(snapshot, playerId);
@@ -305,7 +307,7 @@ export function buildRenderModel(snapshot: GameSnapshot, selectedTileId: string 
     const meldGroups: Array<Array<{ id: string; faceKey: string; faceUp: boolean }>> = [];
     meldList.forEach((meld, mi) => {
       if ('tiles' in meld) {
-        const hide = meld.exposure === MeldExposure.Concealed && !isViewer;
+        const hide = !revealMode && meld.exposure === MeldExposure.Concealed && !isViewer;
         const tilesForDisplay = meld.kind === MeldKind.Chow ? sortTiles(meld.tiles) : meld.tiles;
         meldGroups.push(
           tilesForDisplay.map((tile) => ({
@@ -333,6 +335,7 @@ export function buildRenderModel(snapshot: GameSnapshot, selectedTileId: string 
     let hasDrawnAtEnd = false;
     let handBlockWidth = 0;
     let otherHandCount = 0;
+    let otherHandFaces: string[] = [];
     const otherTileWidth = TILE.w * OTHER_HAND_SCALE;
     const otherSpacing = otherTileWidth + OTHER_HAND_GAP;
     if (isViewer) {
@@ -353,7 +356,13 @@ export function buildRenderModel(snapshot: GameSnapshot, selectedTileId: string 
           ? TILE.w * HAND_SCALE + (viewerHand.length - 1) * HAND_SPACING + viewerDrawnGap
           : 0;
     } else {
-      otherHandCount = view.otherHandCounts[playerId] ?? 0;
+      const revealed = revealMode ? snapshot.revealedHands?.[playerId] : undefined;
+      if (revealed && revealed.length > 0) {
+        otherHandFaces = sortTiles(revealed).map((tile) => tile.face);
+        otherHandCount = otherHandFaces.length;
+      } else {
+        otherHandCount = view.otherHandCounts[playerId] ?? 0;
+      }
       handBlockWidth =
         otherHandCount > 0 ? otherTileWidth + (otherHandCount - 1) * otherSpacing : 0;
     }
@@ -389,11 +398,13 @@ export function buildRenderModel(snapshot: GameSnapshot, selectedTileId: string 
       const startX = rowLeft + (otherHandCount > 0 ? otherTileWidth / 2 : 0);
       const y = flatFaceUpY(OTHER_HAND_SCALE);
       for (let i = 0; i < otherHandCount; i++) {
+        const revealedFace = otherHandFaces[i];
+        const faceUp = Boolean(revealedFace);
         placements.push(
           placement(
             `other:${playerId}:${i}`,
-            TileSpecialFace.Back,
-            false,
+            revealedFace ?? TileSpecialFace.Back,
+            faceUp,
             TileZone.OtherHand,
             playerId,
             yaw,
@@ -401,7 +412,7 @@ export function buildRenderModel(snapshot: GameSnapshot, selectedTileId: string 
             y,
             OTHER_HAND_Z,
             OTHER_HAND_SCALE,
-            Math.PI / 2,
+            faceUp ? -Math.PI / 2 : Math.PI / 2,
           ),
         );
       }

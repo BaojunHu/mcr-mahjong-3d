@@ -89,6 +89,8 @@ export interface PlayerViewPayload {
   winningHand?: WinningHandInfo | null;
   /** 仅结算时提供：牌墙上尚未被取走的剩余牌（供终局亮牌展示）。 */
   remainingWall?: McrPhysicalTile[];
+  /** 仅结算时提供：所有玩家的手牌（供终局翻开全部手牌）。 */
+  revealedHands?: Record<string, McrPhysicalTile[]>;
   /** 本局已宣言听牌的玩家（听牌后动作受限且和牌 +1 番） */
   declaredTing: string[];
   /** 本局开局时执行了换风调座，前端需播放换风动画 */

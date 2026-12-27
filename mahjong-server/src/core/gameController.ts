@@ -126,7 +126,26 @@ export class GameController {
     meta: ViewMeta,
   ): PlayerViewPayload {
     applyFanGate(settings.requireEightFan);
-    const view = applyTingToView(createMcrRoundPlayerView(state, viewerId), meta.tingPlayers);
+    const finished = Boolean(state.winResult || state.drawResult);
+    const baseView = applyTingToView(createMcrRoundPlayerView(state, viewerId), meta.tingPlayers);
+    // 本局结束后公开所有副露（含暗杠牌面），供前端终局翻开全部手牌
+    const view = finished
+      ? {
+          ...baseView,
+          melds: Object.fromEntries(
+            state.playerOrder.map((id) => [
+              id,
+              (state.melds[id] ?? []).map((meld) => ({
+                kind: meld.kind,
+                exposure: meld.exposure,
+                tiles: meld.tiles.map((tile) => ({ ...tile })),
+                claimedTileId: meld.claimedTileId,
+                fromPlayerId: meld.fromPlayerId,
+              })),
+            ]),
+          ),
+        }
+      : baseView;
     // rulesetId 在两个包里都是 'mcr-single-hand-v1'，这里直接沿用视图字段。
     const rulesetId = String(view.rulesetId);
     return {
@@ -153,8 +172,11 @@ export class GameController {
       scoreboard: meta.scoreboard,
       declaredTing: [...(meta.tingPlayers ?? [])],
       winningHand: buildWinningHand(state),
-      ...(state.winResult || state.drawResult
-        ? { remainingWall: state.wall.map((tile) => ({ ...tile })) }
+      ...(finished
+        ? {
+            remainingWall: state.wall.map((tile) => ({ ...tile })),
+            revealedHands: buildRevealedHands(state),
+          }
         : {}),
       ...(meta.windSwap ? { windSwap: true } : {}),
       ...(meta.matchEnded ? { matchEnded: true } : {}),
@@ -178,6 +200,15 @@ export function buildWinningHand(state: McrRoundState): WinningHandInfo | null {
     })),
     flowers: (state.flowers[win.winnerId] ?? []).map((tile) => ({ ...tile })),
   };
+}
+
+/** 终局公开：所有玩家手牌的完整牌面，供前端翻开全部手牌。 */
+export function buildRevealedHands(state: McrRoundState): Record<string, McrPhysicalTile[]> {
+  const hands: Record<string, McrPhysicalTile[]> = {};
+  for (const playerId of state.playerOrder) {
+    hands[playerId] = (state.hands[playerId] ?? []).map((tile) => ({ ...tile }));
+  }
+  return hands;
 }
 
 export function deriveFlowers(state: McrRoundState): Record<string, McrPhysicalTile[]> {

@@ -199,6 +199,15 @@ describe('人数不足补机器人', () => {
         (winningHand?.melds.reduce((sum, meld) => sum + meld.tiles.length, 0) ?? 0);
       expect(totalTiles).toBeGreaterThanOrEqual(14);
     }
+    // 本局结束后公开所有玩家的手牌，供前端翻开全部手牌
+    expect(finalView.revealedHands).toBeTruthy();
+    for (const id of ['p0', 'p1', 'p2', 'p3']) {
+      const expectedCount =
+        id === finalView.viewerId
+          ? finalView.view.ownHand.length
+          : finalView.view.otherHandCounts[id];
+      expect(finalView.revealedHands?.[id]).toHaveLength(expectedCount);
+    }
     expect(payloadOf(host, 'room_state').state.status).toBe('finished');
   });
 });

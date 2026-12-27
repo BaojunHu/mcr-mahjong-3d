@@ -434,7 +434,10 @@ export class LocalGateway implements GameGateway {
 
   private buildSnapshot(): GameSnapshot {
     const declaredTing = [...this.tingPlayers];
-    const view = applyTingToView(createMcrRoundPlayerView(this.state, this.viewerId), declaredTing);
+    const finished = Boolean(this.state.winResult || this.state.drawResult);
+    const baseView = applyTingToView(createMcrRoundPlayerView(this.state, this.viewerId), declaredTing);
+    // 本局结束后公开所有副露（含暗杠牌面），供前端终局翻开全部手牌
+    const view = finished ? { ...baseView, melds: this.buildRevealedMelds() } : baseView;
     return {
       roomId: this.roomId,
       roundId: this.roundId,
@@ -458,13 +461,39 @@ export class LocalGateway implements GameGateway {
       },
       declaredTing,
       winningHand: this.buildWinningHand(),
-      ...(this.state.winResult || this.state.drawResult
-        ? { remainingWall: this.state.wall.map((tile) => ({ ...tile })) }
+      ...(finished
+        ? {
+            remainingWall: this.state.wall.map((tile) => ({ ...tile })),
+            revealedHands: this.buildRevealedHands(),
+          }
         : {}),
       windSwap: this.windSwap,
       matchEnded: this.matchEnded,
       ...(this.testWinKind ? { testWinKind: this.testWinKind } : {}),
     };
+  }
+
+  private buildRevealedHands(): Record<string, McrPhysicalTile[]> {
+    const hands: Record<string, McrPhysicalTile[]> = {};
+    for (const playerId of this.state.playerOrder) {
+      hands[playerId] = (this.state.hands[playerId] ?? []).map((tile) => ({ ...tile }));
+    }
+    return hands;
+  }
+
+  private buildRevealedMelds(): McrRoundPlayerView['melds'] {
+    return Object.fromEntries(
+      this.state.playerOrder.map((id) => [
+        id,
+        (this.state.melds[id] ?? []).map((meld) => ({
+          kind: meld.kind,
+          exposure: meld.exposure,
+          tiles: meld.tiles.map((tile) => ({ ...tile })),
+          claimedTileId: meld.claimedTileId,
+          fromPlayerId: meld.fromPlayerId,
+        })),
+      ]),
+    );
   }
 
   private buildWinningHand(): GameSnapshot['winningHand'] {

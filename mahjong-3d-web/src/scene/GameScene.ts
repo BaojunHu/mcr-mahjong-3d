@@ -907,7 +907,7 @@ export class GameScene {
 
     const model = buildRenderModel(snapshot, interaction.selectedId);
     const nextIds = new Set<string>();
-    const revealMode = snapshot.remainingWall !== undefined;
+    const revealMode = snapshot.remainingWall !== undefined || snapshot.revealedHands !== undefined;
     if (this.centerPlateBody) this.centerPlateBody.visible = !revealMode;
     if (this.centerPlateSurface) this.centerPlateSurface.visible = !revealMode;
     const revealMaxRadius = model.reduce((max, p) => {
@@ -918,6 +918,7 @@ export class GameScene {
 
     for (const p of model) {
       nextIds.add(p.id);
+      const prevPlacement = this.placements.get(p.id);
       this.placements.set(p.id, p);
       let view = this.views.get(p.id);
       const target: TileTransform = {
@@ -955,7 +956,9 @@ export class GameScene {
         this.views.set(p.id, view);
         this.tilesGroup.add(view.root);
         const origin = this.originFor(p);
-        if (animate && p.zone !== TileZone.Wall) {
+        // 终局翻开的对手手牌直接竖起到位，不放从牌墙飞入的入场动画
+        const revealInPlace = revealMode && p.zone === TileZone.OtherHand;
+        if (animate && p.zone !== TileZone.Wall && !revealInPlace) {
           view.root.position.copy(origin);
           view.root.quaternion.copy(p.quaternion);
           view.root.scale.setScalar(p.scale * 0.74);
@@ -969,22 +972,33 @@ export class GameScene {
           view.snap(target);
         }
       } else {
-        view.setFace(p.faceKey, p.faceUp);
-        const prev = this.targets.get(p.id);
-        const changed =
-          !prev ||
-          prev.position.distanceToSquared(target.position) > 1e-6 ||
-          prev.quaternion.angleTo(target.quaternion) > 0.002 ||
-          Math.abs(prev.scale - target.scale) > 0.002;
-        if (changed) {
+        const flippingUp = Boolean(prevPlacement && !prevPlacement.faceUp && p.faceUp);
+        if (flippingUp) {
+          // 对局结束翻开手牌：沿用原有牌位，从背面翻到正面
           if (animate) {
-            const dist = view.root.position.distanceTo(target.position);
-            view.animateTo(target, {
-              duration: p.zone === TileZone.Hand ? 0.26 : 0.34,
-              arc: THREE.MathUtils.clamp(dist * 0.1, 0.08, 0.4),
-            });
+            view.revealTo(p.faceKey, target, { duration: 0.42, arc: 0.16 });
           } else {
+            view.setFace(p.faceKey, true);
             view.snap(target);
+          }
+        } else {
+          view.setFace(p.faceKey, p.faceUp);
+          const prev = this.targets.get(p.id);
+          const changed =
+            !prev ||
+            prev.position.distanceToSquared(target.position) > 1e-6 ||
+            prev.quaternion.angleTo(target.quaternion) > 0.002 ||
+            Math.abs(prev.scale - target.scale) > 0.002;
+          if (changed) {
+            if (animate) {
+              const dist = view.root.position.distanceTo(target.position);
+              view.animateTo(target, {
+                duration: p.zone === TileZone.Hand ? 0.26 : 0.34,
+                arc: THREE.MathUtils.clamp(dist * 0.1, 0.08, 0.4),
+              });
+            } else {
+              view.snap(target);
+            }
           }
         }
       }
