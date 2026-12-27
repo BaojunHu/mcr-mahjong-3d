@@ -1288,25 +1288,6 @@ html.compact-ui #ui .view-debug-panel {
   object-fit: contain;
 }
 
-#ui .remaining-tile-index {
-  position: absolute;
-  top: -3px;
-  left: -3px;
-  min-width: 17px;
-  height: 15px;
-  padding: 0 4px;
-  box-sizing: border-box;
-  border-radius: 999px;
-  background: var(--g-gold);
-  color: var(--g-gold-ink);
-  font-size: 10px;
-  font-weight: 800;
-  line-height: 15px;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
-}
-
 #ui .remaining-empty {
   padding: 26px 12px;
   text-align: center;
@@ -1336,6 +1317,82 @@ html.compact-ui #ui .view-debug-panel {
 #ui .remaining-close {
   flex: none;
   min-width: 88px;
+  padding: 8px 18px;
+  border-radius: var(--g-r-full);
+}
+
+/* 分享房间二维码弹窗 */
+#ui .share-card {
+  width: min(360px, 100%);
+  max-height: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 18px 22px 16px;
+  overflow: hidden;
+  border-radius: var(--g-r-lg);
+  background: var(--g-surface-solid);
+  border: 1px solid var(--g-line);
+  box-shadow: var(--g-shadow);
+  color: var(--g-text);
+  text-align: center;
+  transform: scale(var(--fit-scale, 1));
+  transform-origin: center center;
+  animation: gSheetIn 0.4s var(--g-ease) both;
+}
+
+#ui .share-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+#ui .share-head .room-title,
+#ui .share-head .room-subtitle {
+  margin: 0;
+}
+
+#ui .share-head .room-subtitle {
+  margin-top: 4px;
+}
+
+#ui .share-qr {
+  padding: 10px;
+  border-radius: 10px;
+  background: #fffdf8;
+  border: 1px solid var(--g-line-strong);
+  box-shadow: 0 8px 20px rgba(20, 14, 7, 0.14);
+}
+
+#ui .share-qr-img {
+  display: block;
+  width: 200px;
+  height: 200px;
+  image-rendering: pixelated;
+}
+
+#ui .share-link {
+  margin: 0;
+  max-width: 100%;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--g-text-faint);
+  word-break: break-all;
+}
+
+#ui .share-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+}
+
+#ui .share-copy,
+#ui .share-close {
+  flex: none;
+  min-width: 92px;
   padding: 8px 18px;
   border-radius: var(--g-r-full);
 }
@@ -1389,16 +1446,6 @@ html.compact-ui #ui .view-debug-panel {
 
   #ui .remaining-tile {
     max-width: 33px;
-  }
-
-  #ui .remaining-tile-index {
-    top: -2px;
-    left: -2px;
-    min-width: 14px;
-    height: 13px;
-    padding: 0 3px;
-    font-size: 9px;
-    line-height: 13px;
   }
 
   #ui .remaining-note {

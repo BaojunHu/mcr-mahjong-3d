@@ -5,6 +5,7 @@ import {
   WIND_CHARS,
 } from '../config';
 import { MOCK_SCENARIOS } from '../debug/mockScenarios';
+import qrcode from 'qrcode-generator';
 import type { GameSnapshot, HandRecord, LobbyState, RoomSummary, ScoreboardState } from '../net/protocol';
 import {
   ActionSprite,
@@ -344,7 +345,12 @@ export class Hud {
   private personalFeltTheme: FeltTheme = DEFAULT_FELT_THEME;
   private readonly lobbyModal: HTMLElement;
   private readonly lobbyClose: HTMLButtonElement;
+  private readonly lobbyShare: HTMLButtonElement;
   private readonly lobbyStatus: HTMLElement;
+  private readonly shareModal: HTMLElement;
+  private readonly shareSub: HTMLElement;
+  private readonly shareQrImg: HTMLImageElement;
+  private readonly shareLink: HTMLElement;
   private readonly lobbyNameInput: HTMLInputElement;
   private readonly lobbyListView: HTMLElement;
   private readonly lobbyRoomView: HTMLElement;
@@ -1269,10 +1275,14 @@ export class Hud {
     );
     lobbyBrand.append(lobbyBrandText);
     this.lobbyStatus = el('div', 'lobby-status', '正在连接服务端…');
+    this.lobbyShare = el('button', 'btn ghost small lobby-share hidden', '分享');
+    this.lobbyShare.type = 'button';
+    this.lobbyShare.title = '复制当前页面链接并显示二维码';
+    this.lobbyShare.addEventListener('click', () => this.shareCurrentPage());
     this.lobbyClose = el('button', 'btn ghost small lobby-close', '返回牌桌');
     this.lobbyClose.type = 'button';
     this.lobbyClose.addEventListener('click', () => this.callbacks.onCloseLobby());
-    lobbyTop.append(lobbyBrand, this.lobbyStatus, this.lobbyClose);
+    lobbyTop.append(lobbyBrand, this.lobbyShare, this.lobbyClose);
 
     // 列表视图：左侧开桌与身份，右侧开放牌桌
     const listView = el('div', 'lobby-grid');
@@ -1384,7 +1394,8 @@ export class Hud {
     this.lobbyRoomView = roomView;
 
     lobbyShell.append(lobbyTop, this.lobbyListView, this.lobbyRoomView);
-    this.lobbyModal.append(lobbyShell);
+    // 连接状态胶囊放在大厅/等待房间页右下角
+    this.lobbyModal.append(lobbyShell, this.lobbyStatus);
     this.root.append(this.lobbyModal);
 
     // 累计记分板弹窗
@@ -1453,7 +1464,7 @@ export class Hud {
     this.mockModal.append(mockCard);
     this.root.append(this.mockModal);
 
-    // 剩余牌弹窗：按牌墙原始顺序展示全部未翻开的剩余牌（带序号与剩余数量）
+    // 剩余牌弹窗：按牌墙原始顺序展示全部未翻开的剩余牌
     this.remainingModal = el('div', 'modal-backdrop remaining-modal hidden');
     const remainingCard = el('div', 'remaining-card panel');
     const remainingHead = el('div', 'remaining-head');
@@ -1466,7 +1477,7 @@ export class Hud {
     this.remainingGrid = el('div', 'remaining-grid');
     this.remainingEmpty = el('div', 'remaining-empty hidden', '牌墙已摸完，无剩余牌');
     const remainingFoot = el('div', 'remaining-foot');
-    remainingFoot.append(el('span', 'remaining-note', '序号 1 为牌墙下一张，按实际摸牌顺序排列'));
+    remainingFoot.append(el('span', 'remaining-note', '按实际摸牌顺序排列'));
     const remainingClose = el('button', 'btn primary remaining-close', '关闭');
     remainingClose.type = 'button';
     remainingClose.addEventListener('click', () => this.hideRemainingModal());
@@ -1474,6 +1485,35 @@ export class Hud {
     remainingCard.append(remainingHead, this.remainingGrid, this.remainingEmpty, remainingFoot);
     this.remainingModal.append(remainingCard);
     this.root.append(this.remainingModal);
+
+    // 分享房间弹窗：当前页面链接的二维码
+    this.shareModal = el('div', 'modal-backdrop hidden share-modal');
+    const shareCard = el('div', 'share-card panel');
+    const shareHead = el('div', 'share-head');
+    this.shareSub = el('p', 'room-subtitle', '');
+    shareHead.append(
+      el('div', 'result-kicker', 'SHARE ROOM'),
+      el('h2', 'room-title', '分享房间'),
+      this.shareSub,
+    );
+    const shareQrWrap = el('div', 'share-qr');
+    this.shareQrImg = new Image();
+    this.shareQrImg.className = 'share-qr-img';
+    this.shareQrImg.alt = '当前页面二维码';
+    this.shareQrImg.draggable = false;
+    shareQrWrap.append(this.shareQrImg);
+    this.shareLink = el('p', 'share-link', '');
+    const shareActions = el('div', 'share-actions');
+    const shareCopy = el('button', 'btn ghost share-copy', '复制链接');
+    shareCopy.type = 'button';
+    shareCopy.addEventListener('click', () => void this.copyCurrentUrl());
+    const shareClose = el('button', 'btn primary share-close', '关闭');
+    shareClose.type = 'button';
+    shareClose.addEventListener('click', () => this.hideShareModal());
+    shareActions.append(shareCopy, shareClose);
+    shareCard.append(shareHead, shareQrWrap, this.shareLink, shareActions);
+    this.shareModal.append(shareCard);
+    this.root.append(this.shareModal);
 
     this.pauseChip = el('button', 'pause-chip hidden', '已暂停自动动作 · 点击继续');
     this.pauseChip.type = 'button';
@@ -1960,6 +2000,7 @@ export class Hud {
 
   openLobby(): void {
     this.lobbyClose.classList.remove('hidden');
+    this.lobbyShare.classList.add('hidden');
     if (this.lobbyPageIndex !== 0) {
       this.lobbyPageIndex = 0;
       if (this.lobbyRooms.length > 0) this.renderLobbyRooms();
@@ -1972,6 +2013,7 @@ export class Hud {
 
   showLobbyRoom(state: LobbyState, selfId: string | null): void {
     this.lobbyClose.classList.remove('hidden');
+    this.lobbyShare.classList.remove('hidden');
     this.lobbyModal.classList.remove('hidden');
     this.lobbyListView.classList.add('hidden');
     this.lobbyRoomView.classList.remove('hidden');
@@ -3057,6 +3099,68 @@ export class Hud {
     return !this.remainingModal.classList.contains('hidden');
   }
 
+  /** 分享当前页面：复制链接到剪贴板并弹出当前页面二维码 */
+  private shareCurrentPage(): void {
+    this.shareSub.textContent = '正在复制链接…';
+    this.renderShareQr();
+    this.shareModal.classList.remove('hidden');
+    this.fitModalCard(this.shareModal.querySelector<HTMLElement>('.share-card'));
+    this.callbacks.onUiSound(SystemSound.UiButton);
+    void this.copyCurrentUrl();
+  }
+
+  hideShareModal(): void {
+    this.shareModal.classList.add('hidden');
+  }
+
+  /** 复制当前页面链接到剪贴板（非安全上下文自动降级 execCommand），结果写入弹窗副标题 */
+  private async copyCurrentUrl(): Promise<boolean> {
+    const url = window.location.href;
+    let copied = false;
+    if (navigator.clipboard && window.isSecureContext) {
+      try {
+        await navigator.clipboard.writeText(url);
+        copied = true;
+      } catch {
+        copied = false;
+      }
+    }
+    if (!copied) {
+      try {
+        const area = document.createElement('textarea');
+        area.value = url;
+        area.setAttribute('readonly', '');
+        area.style.position = 'fixed';
+        area.style.top = '-1000px';
+        area.style.opacity = '0';
+        document.body.append(area);
+        area.select();
+        copied = document.execCommand('copy');
+        area.remove();
+      } catch {
+        copied = false;
+      }
+    }
+    this.shareSub.textContent = copied
+      ? '链接已复制到剪贴板，扫码即可打开当前页面'
+      : '请使用手机扫描二维码，或点击下方「复制链接」';
+    return copied;
+  }
+
+  /** 生成当前页面链接的二维码 */
+  private renderShareQr(): void {
+    const url = window.location.href;
+    this.shareLink.textContent = url;
+    try {
+      const qr = qrcode(0, 'M');
+      qr.addData(url);
+      qr.make();
+      this.shareQrImg.src = qr.createDataURL(8, 2);
+    } catch {
+      this.shareQrImg.removeAttribute('src');
+    }
+  }
+
   private renderRemainingModal(): void {
     const total = this.remainingTiles.length;
     this.remainingSub.textContent = `牌墙剩余 ${total} 张 · 按原始顺序展示全部未翻开的牌`;
@@ -3066,15 +3170,15 @@ export class Hud {
     if (total === 0) return;
     const cols = Math.min(total, 20, Math.max(1, Math.ceil(Math.sqrt(total * 4.2))));
     this.remainingGrid.style.setProperty('--cols', String(cols));
-    this.remainingTiles.forEach((tile, index) => {
+    this.remainingTiles.forEach((tile) => {
       const cell = el('div', 'remaining-tile');
       const img = new Image();
       img.src = tile.src;
       img.alt = tile.alt;
       img.className = 'remaining-tile-img';
       img.draggable = false;
-      cell.append(img, el('span', 'remaining-tile-index', String(index + 1)));
-      cell.title = `第 ${index + 1} 张 · ${tile.alt}`;
+      cell.append(img);
+      cell.title = tile.alt;
       this.remainingGrid.append(cell);
     });
   }

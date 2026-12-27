@@ -15,6 +15,7 @@
   "dependencies": {
     "miaoda-game-mcr-mahjong-analysis-core": "0.3.1",
     "miaoda-game-mcr-mahjong-rules": "0.3.1",
+    "qrcode-generator": "^2.0.4",
     "three": "^0.180.0"
   },
   "devDependencies": {
