@@ -412,8 +412,6 @@ html.force-landscape #app {
   color: var(--ink);
   line-height: 1.1;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .player-meta {

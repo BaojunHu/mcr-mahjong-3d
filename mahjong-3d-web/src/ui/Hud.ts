@@ -278,8 +278,6 @@ export class Hud {
 
   private readonly pillRound: HTMLElement;
   private readonly pillWall: HTMLElement;
-  private readonly pillRule: HTMLElement;
-  private readonly pillTurn: HTMLElement;
   private readonly btnMute: HTMLButtonElement;
   private readonly btnPort: HTMLButtonElement;
   private readonly playerList: HTMLElement;
@@ -296,8 +294,6 @@ export class Hud {
   private readonly portPanel: HTMLElement;
   private readonly portStatus: HTMLElement;
   private readonly portLog: HTMLElement;
-  private readonly hintText: HTMLElement;
-  private readonly hintRow: HTMLElement;
   private readonly turnCue: HTMLElement;
   private turnCueTimer: number | null = null;
   private readonly actionDock: HTMLElement;
@@ -446,9 +442,16 @@ export class Hud {
     const status = el('div', 'top-status');
     this.pillRound = el('span', 'pill', '圈风 东');
     this.pillWall = el('span', 'pill', '牌墙 89');
-    this.pillRule = el('span', 'pill rule relaxed', '不足8番可胡');
-    this.pillTurn = el('span', 'pill accent', '准备中');
-    status.append(this.pillRound, this.pillWall, this.pillRule, this.pillTurn);
+    status.append(this.pillRound, this.pillWall);
+
+    // 左上角返回按钮：离开牌桌
+    const backBtn = el('button', 'hud-fab back-fab', '');
+    backBtn.type = 'button';
+    backBtn.title = '离开牌桌';
+    backBtn.setAttribute('aria-label', '离开牌桌');
+    backBtn.innerHTML =
+      '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    backBtn.addEventListener('click', () => this.callbacks.onLeaveRoom());
 
     // 抽屉式主菜单：低频入口全部收进抽屉，顶栏只保留菜单按钮、状态与记分入口
     const lobbyBtn = el('button', 'menu-item', '联机大厅');
@@ -517,8 +520,11 @@ export class Hud {
     this.menuBtn.innerHTML =
       '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
     this.menuBtn.addEventListener('click', () => this.toggleMenu());
-    topbar.append(this.menuBtn, brand, status);
+    topbar.append(backBtn, brand, status);
     this.root.append(topbar);
+    const topRight = el('div', 'hud-top-right');
+    topRight.append(this.menuBtn);
+    this.root.append(topRight);
 
     this.menuScrim = el('div', 'menu-scrim hidden');
     this.menuScrim.addEventListener('click', () => this.closeMenu());
@@ -741,14 +747,6 @@ export class Hud {
     const portHint = el('div', 'port-hint', '挂钩 window.mahjongPort.onSend(cb) 即可接管上送');
     this.portPanel.append(portHead, this.portStatus, this.portLog, portHint);
     this.root.append(this.portPanel);
-
-    // 底部提示
-    const bottom = el('footer', 'bottom-bar');
-    this.hintRow = el('div', 'hint-row');
-    this.hintText = el('span', 'hint-text', '');
-    this.hintRow.append(this.hintText);
-    bottom.append(this.hintRow);
-    this.root.append(bottom);
 
     // 轮到自己出牌时的醒目动画提示（从底部弹出、漂浮在自己手牌下方，纯视觉不拦截点击）
     this.turnCue = el('div', 'turn-cue hidden');
@@ -1376,7 +1374,7 @@ export class Hud {
     scoreFab.innerHTML =
       '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M5 20V10M12 20V4M19 20v-7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg><span>记分</span>';
     scoreFab.addEventListener('click', () => this.openScoreboard());
-    this.root.append(scoreFab);
+    topRight.append(scoreFab);
 
     this.applyPortVisibility();
   }
@@ -2105,18 +2103,10 @@ export class Hud {
     const view = snap.view;
     this.pillRound.textContent = `${WIND_CHARS[view.roundWind] ?? '东'}风圈`;
     this.pillWall.textContent = `牌墙 ${view.wallCount}`;
-    const requireEight = Boolean(snap.roomSettings?.requireEightFan);
-    this.pillRule.textContent = requireEight ? '8 番起胡' : '不足8番可胡';
-    this.pillRule.classList.toggle('relaxed', !requireEight);
-    this.pillTurn.textContent = update.turnText;
-    this.pillTurn.classList.toggle('thinking', update.pending);
-    this.pillTurn.classList.toggle('my-turn', update.myTurn);
-    this.hintRow.classList.toggle('my-turn', update.myTurn);
     if (this.portStatus.dataset.mode !== update.modeText) {
       this.portStatus.dataset.mode = update.modeText;
       this.portStatus.textContent = update.modeText;
     }
-    this.hintText.textContent = update.hint;
 
     this.setActionAnchor(update.anchor.x, update.anchor.y, update.handRightX, update.handLeftX, update.handTopY);
     this.setTileDockAnchor(update.anchor.x, update.anchor.y);
@@ -2227,7 +2217,6 @@ export class Hud {
   private renderPlayers(snap: GameSnapshot): void {
     const view = snap.view;
     const order = view.playerOrder;
-    const viewerIdx = Math.max(0, order.indexOf(view.viewerId));
     const winds = [Wind.East, Wind.South, Wind.West, Wind.North];
     const orderKey = order.join(',');
     if (this.playerRowsOrder !== orderKey) {
@@ -2242,8 +2231,7 @@ export class Hud {
         const name = el('span', 'player-name');
         const dealerTag = el('span', 'dealer-badge hidden', '庄');
         nameWrap.append(name, dealerTag);
-        const meta = el('span', 'player-meta');
-        info.append(nameWrap, meta);
+        info.append(nameWrap);
         const score = el('span', 'player-score');
         row.append(badge, info, score);
         this.playerList.append(row);
@@ -2255,22 +2243,14 @@ export class Hud {
       if (!row) return;
       const badge = row.querySelector('.wind-badge') as HTMLElement;
       const name = row.querySelector('.player-name') as HTMLElement;
-      const meta = row.querySelector('.player-meta') as HTMLElement;
       const dealerTag = row.querySelector('.dealer-badge') as HTMLElement;
       badge.textContent = WIND_CHARS[winds[i]] ?? '东';
       dealerTag.classList.toggle('hidden', pid !== view.dealerId);
-      const rel = (i - viewerIdx + 4) % 4;
-      const role = pid === view.viewerId ? '你' : ROLE_BY_INDEX[rel] ?? `玩家${rel + 1}`;
-      const playerName = snap.scoreboard?.names[pid]?.trim();
-      name.textContent = playerName && playerName !== role ? `${playerName}（${role}）` : role;
-      name.title = name.textContent;
+      const playerName = snap.scoreboard?.names[pid]?.trim() ?? '';
+      name.textContent = playerName;
+      name.title = playerName;
+      name.hidden = playerName.length === 0;
       const isViewer = pid === view.viewerId;
-      const handCount = isViewer ? view.ownHand.length : (view.otherHandCounts[pid] ?? 0);
-      const meldCount = (view.melds[pid] ?? []).length;
-      const flowerCount = isViewer ? view.ownFlowers.length : (view.otherFlowerCounts[pid] ?? 0);
-      const pieces = [`手牌 ${handCount}`, `副露 ${meldCount}`];
-      if (flowerCount > 0) pieces.push(`花 ${flowerCount}`);
-      meta.textContent = pieces.join(' · ');
       const active = pid === view.activePlayerId && view.phase !== RoundPhase.Finished;
       row.classList.toggle('active', active);
       badge.classList.toggle('viewer', isViewer);
@@ -2522,7 +2502,7 @@ export class Hud {
     }, 2600);
   }
 
-  /** 座位称呼：联机有昵称时输出「昵称（下家）」这种格式，本地模式退回「下家 / 你」。 */
+  /** 座位称呼：有昵称时只显示昵称，本地模式无昵称时退回座位称呼。 */
   private seatName(snap: GameSnapshot, pid: string): string {
     const view = snap.view;
     const order = view.playerOrder;
@@ -2531,8 +2511,7 @@ export class Hud {
     const rel = ((idx >= 0 ? idx : 0) - (viewerIdx >= 0 ? viewerIdx : 0) + 4) % 4;
     const role = pid === view.viewerId ? '你' : ROLE_BY_INDEX[rel] ?? `玩家${rel}`;
     const nickname = snap.scoreboard?.names[pid]?.trim();
-    if (!nickname || nickname === role) return role;
-    return `${nickname}（${role}）`;
+    return nickname || role;
   }
 
   showResult(

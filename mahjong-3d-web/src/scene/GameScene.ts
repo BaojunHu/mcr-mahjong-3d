@@ -782,14 +782,12 @@ export class GameScene {
     const view = snapshot.view;
     const order = view.playerOrder;
     const viewerIdx = Math.max(0, order.indexOf(view.viewerId));
-    const roleByRel = ['你', '下家', '对家', '上家'];
     const labels: Array<string | null> = [null, null, null, null];
     for (let i = 0; i < Math.min(order.length, 4); i += 1) {
       const pid = order[i];
       const rel = (i - viewerIdx + 4) % 4;
-      const role = pid === view.viewerId ? '你' : roleByRel[rel] ?? `玩家${i + 1}`;
       const playerName = snapshot.scoreboard?.names[pid]?.trim();
-      labels[rel] = playerName || role;
+      labels[rel] = playerName || null;
     }
     const theme = this.feltThemeOverride ?? snapshot.roomSettings?.feltTheme ?? this.feltTheme;
     const themeChanged = theme !== this.feltTheme;
