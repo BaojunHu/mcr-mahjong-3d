@@ -65,7 +65,6 @@ import { describeClaimOption, faceLabel, isFlowerFace, parseTileId, sortTiles } 
 import { applyFanGate } from '../rules/ruleGate';
 import { isTingPhaseAllowed, TING_BONUS_FAN, toDeclaredMelds } from '../rules/ting';
 import { GameScene } from '../scene/GameScene';
-import { debugLog } from '../debug/debugLog';
 import { MockScenarioId, buildMockScenario, findMockScenario } from '../debug/mockScenarios';
 import {
   Hud,
@@ -298,7 +297,6 @@ export class MahjongSession {
       onLeaveRoom: () => this.requestLeaveRoom(),
       onPlayerNameChange: (name) => this.onPlayerNameChange(name),
       onPlayerGenderChange: (gender) => this.onPlayerGenderChange(gender),
-      onDeclareTing: () => this.declareTing(),
       onCameraElevationChange: (deg) => this.scene.setCameraElevationDeg(deg),
       getCameraElevationDeg: () => this.scene.getCameraElevationDeg(),
       onHandTiltChange: (deg) => this.scene.setHandTiltDeg(deg),
@@ -349,7 +347,6 @@ export class MahjongSession {
   };
 
   private goRoute(route: AppRoute, replace = false): void {
-    debugLog('路由跳转', { from: this.currentRoute, to: route, replace });
     const target = routeHash(route);
     if (window.location.hash !== target) {
       if (replace) window.history.replaceState(null, '', target);
@@ -503,12 +500,6 @@ export class MahjongSession {
   private onRemoteRoomState(state: LobbyState | null): void {
     const prevPlayers = this.lobbyState?.players ?? null;
     this.lobbyState = state;
-    debugLog('房间状态', {
-      status: state?.status ?? null,
-      players: state?.players.map((player) => player.id) ?? [],
-      route: this.currentRoute,
-      roundId: this.snapshot?.roundId ?? null,
-    });
     if (!state || this.mode !== AppMode.Remote) return;
     this.applyRemoteRoomDefaults(state);
     if (this.snapshot) this.hud.setPlayerPresence(this.buildPlayerPresence());
@@ -614,7 +605,6 @@ export class MahjongSession {
   }
 
   private onRemoteRoomLeft(): void {
-    debugLog('离开房间回执', { route: this.currentRoute });
     this.lobbyState = null;
     this.snapshot = null;
     this.roundAborted = false;
@@ -977,12 +967,6 @@ export class MahjongSession {
       this.roundToken += 1;
       this.pending = false;
       const snap = this.snapshot;
-      debugLog('结算确认', {
-        route: this.currentRoute,
-        lobbyStatus: this.lobbyState?.status ?? null,
-        lobbyPlayers: this.lobbyState?.players.map((player) => player.id) ?? null,
-        roundId: snap?.roundId ?? null,
-      });
       if (snap) this.tableResultConfirmedRoundId = snap.roundId;
       this.syncTableNextAction();
       return;
@@ -999,7 +983,6 @@ export class MahjongSession {
     this.selectedTileId = null;
     this.tingCacheKey = '';
     this.tingCache = [];
-    debugLog('本局中止', { route: this.currentRoute, roundId: this.snapshot?.roundId ?? null });
     const who = leftNames.length > 0 ? `${leftNames.join('、')}离开了` : '有玩家离开';
     this.hud.showToast(`${who}，本局已中止`, ToastTone.Alert);
     this.syncScene(false);
@@ -1298,7 +1281,6 @@ export class MahjongSession {
       this.hud.hideWindSwapConfirm();
     }
     if (roundChanged && this.mode === AppMode.Remote) {
-      debugLog('新牌局快照', { roundId: snap.roundId, phase: snap.view.phase });
       this.logRoundInit();
       this.goRoute(AppRoute.Game);
       // 换风调座阶段重连：恢复终局牌桌的同时补弹换风确认
@@ -2148,6 +2130,26 @@ export class MahjongSession {
       !selfDeclared &&
       view.phase === RoundPhase.Discard &&
       view.activePlayerId === selfId;
+    const waitingTing = isTingPhaseAllowed(view) && tingHints.length > 0;
+    const actionVisible = buttons.length > 0 || tileButtons.length > 0 || this.pending || Boolean(notice);
+    const showTingDeclare =
+      !finished &&
+      !selfDeclared &&
+      !actionVisible &&
+      !this.tingSubmitPending &&
+      waitingTing &&
+      tingHints.some((hint) => hint.qualified);
+    if (showTingDeclare) {
+      // 「听」与吃 / 碰 / 杠 / 胡 共用操作按钮区，位置保持一致
+      buttons.push({
+        key: 'declare-ting',
+        label: '听',
+        sprite: ActionSprite.Ting,
+        tone: ActionTone.Primary,
+        title: '宣言听牌，和牌 +1 番',
+        onClick: () => this.declareTing(),
+      });
+    }
     const update: HudUpdate = {
       snapshot: snap,
       selectedTileId: this.selectedTileId,
@@ -2170,16 +2172,6 @@ export class MahjongSession {
     };
     this.hud.setPlayerPresence(this.buildPlayerPresence());
     this.hud.update(update);
-    const waitingTing = isTingPhaseAllowed(view) && tingHints.length > 0;
-    const actionVisible = buttons.length > 0 || tileButtons.length > 0 || this.pending || Boolean(notice);
-    const showTingDeclare =
-      !finished &&
-      !selfDeclared &&
-      !actionVisible &&
-      !this.tingSubmitPending &&
-      waitingTing &&
-      tingHints.some((hint) => hint.qualified);
-    this.hud.setTingDeclare(showTingDeclare, false, this.pending);
     this.syncTurnWatch(`${snap.roundId}:${snap.lastEventSeq}`, myDiscardTurn);
   }
 

@@ -41,7 +41,6 @@ import { parseTileId } from '../rules/faces';
 import { applyFanGate, RELAXED_MIN_FAN, STANDARD_MIN_FAN } from '../rules/ruleGate';
 import { applyTingToView, canDeclareTing } from '../rules/ting';
 import { calcDealerTransition, planHandStart } from '../rules/windRound';
-import { debugLog } from '../debug/debugLog';
 
 export interface LocalGatewayOptions {
   seed?: number;
@@ -370,20 +369,6 @@ export class LocalGateway implements GameGateway {
     this.pendingDealerId = next.pendingDealerId;
     this.pendingRoundWind = next.pendingRoundWind;
     this.matchEnded = next.matchEnded;
-    debugLog('结算换庄', {
-      roundId: this.roundId,
-      winnerId,
-      draw: winnerId === null,
-      winnerIsDealer: winnerId !== null && winnerId === this.dealerId,
-      dealerBefore: this.dealerId,
-      dealerAfter: next.pendingDealerId,
-      roundWindBefore: this.roundWind,
-      roundWindAfter: next.pendingRoundWind,
-      matchEnded: next.matchEnded,
-      totalFan: win?.settlement.totalFan ?? null,
-      winMethod: win?.winMethod ?? null,
-      windOrder: [...this.windOrder],
-    });
   }
 
   /** 快捷测试：随机天胡/地胡立即走真实规则动作完成本局。 */

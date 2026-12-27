@@ -868,7 +868,7 @@
 #ui .toast.alert {
   bottom: auto;
   top: 46%;
-  z-index: 70;
+  z-index: 95;
   padding: 22px 56px;
   border-radius: 18px;
   font-family: "PingFang SC", "Microsoft YaHei", var(--k-ui), sans-serif;

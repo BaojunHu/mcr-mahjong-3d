@@ -184,7 +184,6 @@ export interface HudCallbacks {
   onLeaveRoom: () => void;
   onPlayerNameChange: (name: string) => void;
   onPlayerGenderChange: (gender: PlayerGender) => void;
-  onDeclareTing: () => void;
   /** 调试：调整镜头视线与桌面的倾角（度）；传 null 恢复默认 */
   onCameraElevationChange: (deg: number | null) => void;
   /** 当前生效的视线与桌面倾角（度） */
@@ -288,7 +287,6 @@ export class Hud {
   private readonly tingDock: HTMLElement;
   private readonly tingFab: HTMLButtonElement;
   private readonly tingFabCount: HTMLElement;
-  private readonly tingDeclareBtn: HTMLButtonElement;
   private tingOpen = false;
   private tingHasHints = false;
   private tingHideTimer: number | null = null;
@@ -762,7 +760,7 @@ export class Hud {
     );
     this.root.append(this.viewDebugPanel);
 
-    // 听牌 / 可和牌提示（右侧牌桌旁垂直控制区：灯泡在上，听牌按钮在下）
+    // 听牌 / 可和牌提示（牌桌右侧灯泡提示）
     this.tingDock = el('div', 'ting-dock');
     this.root.append(this.tingDock);
     this.tingHint = el('div', 'ting-hint panel hidden');
@@ -807,29 +805,6 @@ export class Hud {
     });
     this.tingDock.append(this.tingFab);
 
-    this.tingDeclareBtn = el('button', 'ting-declare-btn hidden', '');
-    this.tingDeclareBtn.type = 'button';
-    this.tingDeclareBtn.title = '宣言听牌，和牌 +1 番';
-    this.tingDeclareBtn.setAttribute('aria-label', '宣言听牌');
-    this.tingDeclareBtn.append(
-      spriteImage(ActionSprite.Ting, 'ting-sprite'),
-      el('span', 'ting-declared-label', '已听'),
-    );
-    this.tingDeclareBtn.addEventListener('pointerdown', () => {
-      if (this.tingDeclareBtn.disabled) return;
-      this.tingDeclareBtn.classList.remove('hit');
-      void this.tingDeclareBtn.offsetWidth;
-      this.tingDeclareBtn.classList.add('hit');
-    });
-    this.tingDeclareBtn.addEventListener('animationend', (ev) => {
-      if (ev.animationName === 'spriteHit') this.tingDeclareBtn.classList.remove('hit');
-    });
-    this.tingDeclareBtn.addEventListener('click', () => {
-      if (this.tingDeclareBtn.disabled) return;
-      this.callbacks.onDeclareTing();
-    });
-    this.tingDock.append(this.tingDeclareBtn);
-
     // 左侧座位面板
     const players = el('aside', 'players panel');
     const playersHead = el('div', 'panel-title players-head');
@@ -849,10 +824,16 @@ export class Hud {
     const portHead = el('div', 'panel-head');
     const portTitleWrap = el('div');
     portTitleWrap.append(el('h2', 'panel-h2', '数据端口'), el('p', 'panel-sub', '前端动作上送（无服务端）'));
+    const portActions = el('div', 'panel-head-actions');
     const btnClearPort = el('button', 'btn ghost tiny', '清空');
     btnClearPort.type = 'button';
     btnClearPort.addEventListener('click', () => this.callbacks.onClearPort());
-    portHead.append(portTitleWrap, btnClearPort);
+    const btnClosePort = el('button', 'btn ghost tiny', '关闭');
+    btnClosePort.type = 'button';
+    btnClosePort.title = '关闭数据端口';
+    btnClosePort.addEventListener('click', () => this.setPortOpen(false));
+    portActions.append(btnClearPort, btnClosePort);
+    portHead.append(portTitleWrap, portActions);
     this.portStatus = el('div', 'port-status', '本地规则引擎 · 已连接');
     this.portLog = el('div', 'port-log');
     const portHint = el('div', 'port-hint', '挂钩 window.mahjongPort.onSend(cb) 即可接管上送');
@@ -2648,7 +2629,8 @@ export class Hud {
       active.add(mark.playerId);
       let tag = this.seatTingMarks.get(mark.playerId);
       if (!tag) {
-        tag = el('span', 'seat-ting-mark', '听');
+        tag = el('span', 'seat-ting-mark');
+        tag.append(spriteImage(ActionSprite.Ting, 'seat-ting-mark-img'));
         tag.setAttribute('aria-label', '已听牌');
         this.root.append(tag);
         this.seatTingMarks.set(mark.playerId, tag);
@@ -2677,15 +2659,6 @@ export class Hud {
     burst.append(spriteImage(sprite, 'action-burst-img'));
     this.root.append(burst);
     window.setTimeout(() => burst.remove(), sprite === ActionSprite.Win ? 1500 : 1300);
-  }
-
-  /** 右侧「听」入口：出牌后手牌听牌时显示，自己摸牌/获得牌后隐藏 */
-  setTingDeclare(visible: boolean, declared: boolean, pending: boolean): void {
-    this.tingDeclareBtn.classList.toggle('hidden', !visible);
-    this.tingDeclareBtn.classList.toggle('declared', declared);
-    this.tingDeclareBtn.disabled = pending || declared;
-    this.tingDeclareBtn.title = declared ? '已宣言听牌，和牌 +1 番' : '宣言听牌，和牌 +1 番';
-    this.tingDeclareBtn.setAttribute('aria-label', declared ? '已听牌' : '宣言听牌');
   }
 
   appendPortEntry(entry: PortEntry): void {
@@ -3157,6 +3130,10 @@ export class Hud {
     this.shareSub.textContent = copied
       ? '链接已复制到剪贴板，扫码即可打开当前页面'
       : '请使用手机扫描二维码，或点击下方「复制链接」';
+    this.showToast(
+      copied ? '链接已复制到剪贴板' : '复制失败，请手动复制链接',
+      copied ? ToastTone.Info : ToastTone.Error,
+    );
     return copied;
   }
 
