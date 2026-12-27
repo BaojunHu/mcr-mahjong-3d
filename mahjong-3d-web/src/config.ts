@@ -1,8 +1,8 @@
 import { FeltTheme, Wind } from './net/enums';
 
 export const COLORS = {
-  horizon: '#e9f6f0',
-  zenith: '#74bfe8',
+  horizon: '#f6ecdb',
+  zenith: '#6fbade',
   felt: '#a9d3c2',
   feltDark: '#7fae9c',
   wood: '#c98f5a',

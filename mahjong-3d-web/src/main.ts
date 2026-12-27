@@ -19,7 +19,7 @@ import type { Transport } from './net/Transport';
 import { GameScene } from './scene/GameScene';
 import { LoadingOverlay } from './ui/LoadingOverlay';
 import type { Hud } from './ui/Hud';
-import { initDisableZoom, initMobileLandscape } from './ui/screenOrientation';
+import { initDisableZoom, initMobileLandscape, initUiScale } from './ui/screenOrientation';
 
 interface MahjongPortApi {
   protocolVersion: number;
@@ -82,6 +82,7 @@ function showFatal(message: string): void {
 }
 
 initMobileLandscape();
+initUiScale();
 initDisableZoom();
 
 const canvas = document.getElementById('scene') as HTMLCanvasElement | null;

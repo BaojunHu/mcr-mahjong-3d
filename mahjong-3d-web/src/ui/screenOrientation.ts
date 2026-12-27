@@ -3,8 +3,14 @@ const FORCE_LANDSCAPE_CLASS = 'force-landscape';
 const COMPACT_UI_CLASS = 'compact-ui';
 /** 触发紧凑 UI 的短边阈值（px）：覆盖 360~430 高的主流手机横屏，不影响平板/桌面 */
 const COMPACT_SHORT_SIDE_LIMIT = 480;
+/** 桌面端 UI 设计基准分辨率：高分屏 / 2K / 4K 按比例整体放大界面，避免文字越来越小 */
+const DESIGN_VIEW_WIDTH = 1440;
+const DESIGN_VIEW_HEIGHT = 810;
+const UI_SCALE_MAX = 4;
 
 let initialized = false;
+let uiScaleInitialized = false;
+let uiScale = 1;
 let cssFallbackEnabled = false;
 let nativeLocked = false;
 let gestureBound = false;
@@ -70,13 +76,49 @@ export function isCompactUi(): boolean {
   return document.documentElement.classList.contains(COMPACT_UI_CLASS);
 }
 
+/** 当前 UI 整体缩放系数（高分屏按基准分辨率等比放大，低分/手机屏保持 1）。 */
+export function getUiScale(): number {
+  return uiScale;
+}
+
+function computeUiScale(): number {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  if (!w || !h) return 1;
+  return Math.min(UI_SCALE_MAX, Math.max(1, Math.min(w / DESIGN_VIEW_WIDTH, h / DESIGN_VIEW_HEIGHT)));
+}
+
+/** 同步 UI 缩放：以 1440×810 为基准，分辨率越高界面与字号整体等比放大。 */
+function syncUiScale(dispatchOnChange = true): void {
+  const next = computeUiScale();
+  const root = document.documentElement;
+  const wasScaled = root.classList.contains('ui-scaled');
+  const changed = Math.abs(next - uiScale) > 0.001 || wasScaled !== next > 1.001;
+  uiScale = next;
+  root.style.setProperty('--ui-scale', next.toFixed(4));
+  root.classList.toggle('ui-scaled', next > 1.001);
+  if (changed && dispatchOnChange) {
+    window.requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+  }
+}
+
+export function initUiScale(): void {
+  if (uiScaleInitialized) return;
+  uiScaleInitialized = true;
+  syncUiScale();
+  window.addEventListener('resize', () => syncUiScale());
+  window.addEventListener('orientationchange', () => syncUiScale());
+}
+
 /** 同步移动端紧凑 UI 标记：手机竖屏（CSS 旋转兜底）与手机横屏都按短边判定。 */
 function syncCompactUi(): void {
   const shortSide = Math.min(window.innerWidth, window.innerHeight);
   const compact = isMobileDevice() && shortSide <= COMPACT_SHORT_SIDE_LIMIT;
   const root = document.documentElement;
-  if (root.classList.contains(COMPACT_UI_CLASS) === compact) return;
-  root.classList.toggle(COMPACT_UI_CLASS, compact);
+  const changed = root.classList.contains(COMPACT_UI_CLASS) !== compact;
+  if (changed) root.classList.toggle(COMPACT_UI_CLASS, compact);
+  syncUiScale(changed);
+  if (!changed) return;
   // 紧凑样式会改变 HUD 高度，取景与 3D 点击区域需要重新计算
   window.requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
 }

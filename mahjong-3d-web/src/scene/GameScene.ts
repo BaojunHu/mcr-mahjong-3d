@@ -33,6 +33,7 @@ import {
   createDropZoneTexture,
   createFeltTexture,
   createGlowTexture,
+  createMoteTexture,
   createShadowTexture,
   createTileAtlas,
   createWoodTexture,
@@ -53,6 +54,48 @@ export interface SceneCallbacks {
 const SEAT_WINDS: readonly Wind[] = [Wind.East, Wind.South, Wind.West, Wind.North];
 const DEFAULT_CAMERA_ELEVATION_DEG = 40;
 const DEFAULT_CAMERA_ELEVATION = THREE.MathUtils.degToRad(DEFAULT_CAMERA_ELEVATION_DEG);
+
+/** 天幕配色：暖雾地平线 + 清透天青 + 流动云霞 */
+const SKY_PALETTE = {
+  top: '#5fb0d8',
+  horizon: '#f8eedf',
+  mist: '#cfe9e2',
+  glow: '#ffd7a3',
+  auroraA: '#8ef0d4',
+  auroraB: '#ffc9d6',
+} as const;
+
+/** 各桌布主题对应的动态氛围色 */
+interface SceneMood {
+  sweep: string;
+  aura: string;
+  moteA: string;
+  moteB: string;
+}
+
+const SCENE_MOODS: Record<FeltTheme, SceneMood> = {
+  [FeltTheme.Indigo]: {
+    sweep: '#e2bd76',
+    aura: '#8fd8e6',
+    moteA: '#ffe4b2',
+    moteB: '#a9ede2',
+  },
+  [FeltTheme.Ink]: {
+    sweep: '#d8b97c',
+    aura: '#e6c98f',
+    moteA: '#ffe9be',
+    moteB: '#b9e6c9',
+  },
+  [FeltTheme.Cinnabar]: {
+    sweep: '#f3c57d',
+    aura: '#e9a37a',
+    moteA: '#ffe0b0',
+    moteB: '#ffb9a6',
+  },
+};
+
+const AMBIENT_MOTE_COUNT = 54;
+const AMBIENT_MOTE_HEIGHT = 5.2;
 
 export class GameScene {
   readonly renderer: THREE.WebGLRenderer;
@@ -101,6 +144,24 @@ export class GameScene {
   private feltThemeOverride: FeltTheme | null = null;
   private feltKey = '';
   private feltLabels: Array<string | null> = [null, null, null, null];
+
+  private skyMat: THREE.ShaderMaterial | null = null;
+  private floorMat: THREE.ShaderMaterial | null = null;
+  private feltSweepMat: THREE.ShaderMaterial | null = null;
+  private tableAuraMat: THREE.MeshBasicMaterial | null = null;
+  private ambientMotes: THREE.Points | null = null;
+  private ambientMoteGeom: THREE.BufferGeometry | null = null;
+  private ambientMoteSeeds: Array<{
+    x: number;
+    z: number;
+    y0: number;
+    speed: number;
+    phase: number;
+    sway: number;
+    swaySpeed: number;
+  }> = [];
+  private keyLight: THREE.DirectionalLight | null = null;
+  private rimLight: THREE.DirectionalLight | null = null;
 
   private raycaster = new THREE.Raycaster();
   private pointer = new THREE.Vector2();
@@ -264,16 +325,16 @@ export class GameScene {
   }
 
   private buildLights(): void {
-    const hemi = new THREE.HemisphereLight('#fffaf0', '#a8c8b8', 0.55);
+    const hemi = new THREE.HemisphereLight('#fff9ec', '#b4cebe', 0.58);
     this.scene.add(hemi);
 
-    const key = new THREE.DirectionalLight('#fff0d8', 1.35);
-    key.position.set(-4, 8, 5);
-    this.scene.add(key);
+    this.keyLight = new THREE.DirectionalLight('#fff0d8', 1.35);
+    this.keyLight.position.set(-4, 8, 5);
+    this.scene.add(this.keyLight);
 
-    const rim = new THREE.DirectionalLight('#d8ecff', 0.45);
-    rim.position.set(5, 4, -6);
-    this.scene.add(rim);
+    this.rimLight = new THREE.DirectionalLight('#d8ecff', 0.45);
+    this.rimLight.position.set(5, 4, -6);
+    this.scene.add(this.rimLight);
 
     const fill = new THREE.DirectionalLight('#ffe9d2', 0.28);
     fill.position.set(0.5, 5, 8);
@@ -282,34 +343,140 @@ export class GameScene {
 
   private buildSkyAndFloor(): void {
     const skyGeo = new THREE.SphereGeometry(62, 32, 16);
-    const horizon = new THREE.Color(COLORS.horizon);
-    const zenith = new THREE.Color(COLORS.zenith);
-    const colors: number[] = [];
-    const pos = skyGeo.attributes.position;
-    for (let i = 0; i < pos.count; i++) {
-      const y = pos.getY(i) / 62;
-      const c = horizon.clone().lerp(zenith, Math.pow(Math.max(0, y), 0.55));
-      colors.push(c.r, c.g, c.b);
-    }
-    skyGeo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-    const sky = new THREE.Mesh(
-      skyGeo,
-      new THREE.MeshBasicMaterial({
-        vertexColors: true,
-        side: THREE.BackSide,
-        fog: false,
-        depthWrite: false,
-      }),
-    );
+    const skyMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uTop: { value: new THREE.Color(SKY_PALETTE.top) },
+        uHorizon: { value: new THREE.Color(SKY_PALETTE.horizon) },
+        uMist: { value: new THREE.Color(SKY_PALETTE.mist) },
+        uGlow: { value: new THREE.Color(SKY_PALETTE.glow) },
+        uAuroraA: { value: new THREE.Color(SKY_PALETTE.auroraA) },
+        uAuroraB: { value: new THREE.Color(SKY_PALETTE.auroraB) },
+      },
+      vertexShader: `
+        varying vec3 vDir;
+        void main() {
+          vDir = position;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform vec3 uTop;
+        uniform vec3 uHorizon;
+        uniform vec3 uMist;
+        uniform vec3 uGlow;
+        uniform vec3 uAuroraA;
+        uniform vec3 uAuroraB;
+        varying vec3 vDir;
+        void main() {
+          vec3 d = normalize(vDir);
+          float y = d.y;
+          float below = smoothstep(0.06, -0.62, y);
+          vec3 base = mix(uHorizon, uMist, below * 0.72);
+          float up = pow(max(y, 0.0), 0.62);
+          vec3 col = mix(base, uTop, up);
+
+          // 地平线暖光晕缓慢流转（上下两侧都可见）
+          float az = atan(d.z, d.x);
+          float horizonGlow = exp(-abs(y) * 3.4) * (0.55 + 0.45 * sin(az * 1.3 + uTime * 0.07 + 0.6));
+          col += uGlow * horizonGlow * 0.26;
+
+          float t = uTime * 0.055;
+
+          // 天空中漂浮的极光 / 云霞光带
+          float bandA = sin(d.x * 3.4 + t * 2.2 + sin(d.z * 2.1 - t * 1.4) * 1.6) * cos(d.z * 2.6 - t * 1.1);
+          bandA = smoothstep(0.42, 0.95, bandA) * smoothstep(0.02, 0.32, y) * (1.0 - smoothstep(0.55, 0.95, y));
+          float bandB = sin(d.z * 3.0 - t * 1.7 + sin(d.x * 2.4 + t * 1.2) * 1.3) * cos(d.x * 2.8 + t * 0.9);
+          bandB = smoothstep(0.5, 0.98, bandB) * smoothstep(0.05, 0.4, y) * (1.0 - smoothstep(0.6, 0.98, y));
+          col = mix(col, uAuroraA, bandA * 0.26);
+          col = mix(col, uAuroraB, bandB * 0.18);
+
+          // 相机俯视牌桌时主要看到的近地平线云海：缓慢流动的薄雾与霞光
+          float visBand = smoothstep(0.34, 0.02, y) * smoothstep(-1.0, -0.22, y);
+          float cloudA = sin(d.x * 7.0 + t * 2.0 + sin(d.z * 4.6 - t * 1.4) * 1.7) * cos(d.z * 5.4 - t * 1.2 + sin(d.x * 4.0 + t * 1.0) * 1.3);
+          cloudA = smoothstep(0.34, 0.92, cloudA) * visBand;
+          float cloudB = sin(d.x * 4.4 - t * 1.3 + d.z * 3.2) * cos(d.z * 4.0 + t * 0.9 - d.x * 2.6);
+          cloudB = smoothstep(0.42, 0.95, cloudB) * visBand;
+          col = mix(col, uAuroraA, cloudA * 0.22);
+          col = mix(col, uAuroraB, cloudB * 0.15);
+
+          // 高空细微星尘闪烁
+          float tw = sin(d.x * 70.0 + uTime * 0.7) * sin(d.y * 55.0 - uTime * 0.5) * sin(d.z * 64.0 + uTime * 0.4);
+          col += vec3(0.035, 0.04, 0.05) * smoothstep(0.55, 1.0, tw) * smoothstep(0.15, 0.5, y);
+
+          gl_FragColor = vec4(col, 1.0);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }
+      `,
+      side: THREE.BackSide,
+      fog: false,
+      depthWrite: false,
+    });
+    this.skyMat = skyMat;
+    const sky = new THREE.Mesh(skyGeo, skyMat);
     sky.renderOrder = -10;
     this.scene.add(sky);
 
-    const floorMat = new THREE.MeshStandardMaterial({
-      color: '#d2e9e1',
-      roughness: 1,
-      metalness: 0,
-      envMapIntensity: 0.15,
+    // 流动云海地面：柔和渐变 + 缓慢漂移的墨色/霞光晕染与涟漪
+    const floorMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uHorizon: { value: new THREE.Color(SKY_PALETTE.horizon) },
+        uMistA: { value: new THREE.Color('#cfe8df') },
+        uMistB: { value: new THREE.Color('#f5dccb') },
+        uAurora: { value: new THREE.Color('#9de8da') },
+      },
+      vertexShader: `
+        varying vec2 vWorld;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorld = wp.xz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform vec3 uHorizon;
+        uniform vec3 uMistA;
+        uniform vec3 uMistB;
+        uniform vec3 uAurora;
+        varying vec2 vWorld;
+        void main() {
+          float r = length(vWorld);
+          vec2 p = vWorld * 0.16;
+          float t = uTime * 0.045;
+
+          // 近桌底色：玉青与暖霞随方位缓慢变化
+          float az = atan(vWorld.y, vWorld.x);
+          vec3 nearCol = mix(uMistA, uMistB, 0.45 + 0.25 * sin(az * 2.0 + t * 3.0));
+          vec3 col = mix(nearCol, uHorizon, smoothstep(7.0, 22.0, r));
+
+          // 大块流动薄雾
+          float w1 = sin(p.x * 1.6 + t * 1.8 + sin(p.y * 1.3 - t * 1.2) * 1.5)
+            * cos(p.y * 1.7 - t * 1.1 + sin(p.x * 1.2 + t) * 1.2);
+          float w2 = sin(p.y * 1.4 + p.x * 0.9 - t * 1.3 + sin(p.x * 2.0 + t * 0.7) * 1.4);
+          float nearFade = smoothstep(24.0, 6.0, r);
+          col = mix(col, uMistA, smoothstep(0.35, 0.95, w1) * 0.36 * nearFade);
+          col = mix(col, uMistB, smoothstep(0.45, 0.98, w2) * 0.3 * nearFade);
+          col = mix(col, uAurora, smoothstep(0.6, 1.0, w1 * w2 * 1.4) * 0.16 * nearFade);
+
+          // 从牌桌向外扩散的柔和水波
+          float ripple = sin(r * 1.15 - uTime * 0.85) * 0.5 + 0.5;
+          col += vec3(1.0, 0.97, 0.9) * pow(ripple, 6.0) * 0.045 * smoothstep(18.0, 3.0, r);
+
+          // 远处融入地平线暖雾
+          col = mix(col, uHorizon, smoothstep(20.0, 40.0, r));
+
+          gl_FragColor = vec4(col, 1.0);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }
+      `,
+      depthWrite: true,
     });
+    this.floorMat = floorMat;
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(90, 90), floorMat);
     floor.rotation.x = -Math.PI / 2;
     floor.position.y = -0.42;
@@ -328,6 +495,21 @@ export class GameScene {
     tableShadow.position.y = -0.411;
     tableShadow.renderOrder = 0;
     this.scene.add(tableShadow);
+
+    // 桌周呼吸光晕（随主题色与时间缓慢明暗）
+    this.tableAuraMat = new THREE.MeshBasicMaterial({
+      map: createMoteTexture(),
+      color: SCENE_MOODS[this.feltTheme].aura,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      opacity: 0.18,
+    });
+    const tableAura = new THREE.Mesh(new THREE.PlaneGeometry(16, 16), this.tableAuraMat);
+    tableAura.rotation.x = -Math.PI / 2;
+    tableAura.position.y = -0.405;
+    tableAura.renderOrder = 1;
+    this.scene.add(tableAura);
   }
 
   private buildTable(): void {
@@ -368,6 +550,10 @@ export class GameScene {
     felt.position.y = 0.012;
     this.scene.add(felt);
 
+    this.buildFeltSweep();
+    this.buildAmbientMotes();
+    this.applySceneMood();
+
     // 桌角金属饰件
     const metalMat = new THREE.MeshStandardMaterial({
       color: '#d9b47b',
@@ -384,6 +570,144 @@ export class GameScene {
         this.scene.add(stud);
       }
     }
+  }
+
+  /** 桌布表面流光：低透明度加色光带缓慢扫过，像阳光/水波掠过绒面 */
+  private buildFeltSweep(): void {
+    const sweepMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uColor: { value: new THREE.Color(SCENE_MOODS[this.feltTheme].sweep) },
+        uOpacity: { value: 0.78 },
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform vec3 uColor;
+        uniform float uOpacity;
+        varying vec2 vUv;
+        void main() {
+          vec2 p = vUv * vec2(3.0, 3.0);
+          float t = uTime * 0.06;
+          float w1 = sin(p.x * 2.6 + t * 2.4 + sin(p.y * 2.1 - t * 1.6) * 1.5);
+          float w2 = sin(p.y * 3.1 - t * 1.9 + sin(p.x * 2.4 + t * 1.2) * 1.3);
+          float caustic = smoothstep(0.78, 1.0, w1 * 0.5 + 0.5) + smoothstep(0.82, 1.0, w2 * 0.5 + 0.5) * 0.75;
+          float sweep = smoothstep(0.55, 1.0, sin((p.x + p.y) * 1.1 - t * 2.0) * 0.5 + 0.5) * 0.55;
+          float edge = smoothstep(0.0, 0.14, vUv.x) * smoothstep(1.0, 0.86, vUv.x)
+            * smoothstep(0.0, 0.14, vUv.y) * smoothstep(1.0, 0.86, vUv.y);
+          float a = (caustic * 0.2 + sweep * 0.17) * uOpacity * edge;
+          gl_FragColor = vec4(uColor, a);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.feltSweepMat = sweepMat;
+    const sweep = new THREE.Mesh(new THREE.PlaneGeometry(TABLE.feltSize, TABLE.feltSize), sweepMat);
+    sweep.rotation.x = -Math.PI / 2;
+    sweep.position.y = 0.0142;
+    sweep.renderOrder = 1;
+    this.scene.add(sweep);
+  }
+
+  /** 空中浮动的金粉光尘：缓慢上升并左右轻摆 */
+  private buildAmbientMotes(): void {
+    const positions = new Float32Array(AMBIENT_MOTE_COUNT * 3);
+    const colors = new Float32Array(AMBIENT_MOTE_COUNT * 3);
+    const palette = [
+      new THREE.Color(SCENE_MOODS[this.feltTheme].moteA),
+      new THREE.Color(SCENE_MOODS[this.feltTheme].moteB),
+      new THREE.Color('#fff6e4'),
+    ];
+    let seed = 20261227;
+    const rand = (): number => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    this.ambientMoteSeeds = [];
+    for (let i = 0; i < AMBIENT_MOTE_COUNT; i += 1) {
+      const angle = rand() * Math.PI * 2;
+      const radius = 1.4 + rand() * 5.4;
+      const x = Math.cos(angle) * radius;
+      const z = Math.sin(angle) * radius * 0.86;
+      const y0 = rand() * AMBIENT_MOTE_HEIGHT;
+      const speed = 0.12 + rand() * 0.26;
+      const phase = rand() * Math.PI * 2;
+      const sway = 0.22 + rand() * 0.5;
+      const swaySpeed = 0.32 + rand() * 0.6;
+      this.ambientMoteSeeds.push({ x, z, y0, speed, phase, sway, swaySpeed });
+      positions[i * 3] = x;
+      positions[i * 3 + 1] = y0;
+      positions[i * 3 + 2] = z;
+      const c = palette[i % palette.length];
+      const mix = 0.35 + rand() * 0.35;
+      colors[i * 3] = c.r * mix;
+      colors[i * 3 + 1] = c.g * mix;
+      colors[i * 3 + 2] = c.b * mix;
+    }
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    this.ambientMoteGeom = geom;
+    const mat = new THREE.PointsMaterial({
+      map: createMoteTexture(),
+      size: 0.16,
+      sizeAttenuation: true,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      vertexColors: true,
+      fog: false,
+    });
+    this.ambientMotes = new THREE.Points(geom, mat);
+    this.ambientMotes.renderOrder = 7;
+    this.scene.add(this.ambientMotes);
+  }
+
+  /** 切换桌布主题时同步流光/光晕等氛围色 */
+  private applySceneMood(): void {
+    const mood = SCENE_MOODS[this.feltTheme];
+    if (this.feltSweepMat) this.feltSweepMat.uniforms.uColor.value.set(mood.sweep);
+    if (this.tableAuraMat) this.tableAuraMat.color.set(mood.aura);
+  }
+
+  /** 每帧更新天幕云霞、桌布流光、光尘与呼吸光晕 */
+  private updateSceneAmbience(): void {
+    const t = this.elapsed;
+    if (this.skyMat) this.skyMat.uniforms.uTime.value = t;
+    if (this.floorMat) this.floorMat.uniforms.uTime.value = t;
+    if (this.feltSweepMat) this.feltSweepMat.uniforms.uTime.value = t;
+    const geom = this.ambientMoteGeom;
+    if (geom) {
+      const pos = geom.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < this.ambientMoteSeeds.length; i += 1) {
+        const m = this.ambientMoteSeeds[i];
+        const y = ((m.y0 + t * m.speed) % AMBIENT_MOTE_HEIGHT) + 0.12;
+        const x = m.x + Math.sin(t * m.swaySpeed + m.phase) * m.sway;
+        const z = m.z + Math.cos(t * m.swaySpeed * 0.8 + m.phase) * m.sway * 0.7;
+        pos.setXYZ(i, x, y, z);
+      }
+      pos.needsUpdate = true;
+    }
+    if (this.ambientMotes) {
+      const mat = this.ambientMotes.material as THREE.PointsMaterial;
+      mat.opacity = 0.6 + Math.sin(t * 0.8) * 0.1;
+    }
+    if (this.tableAuraMat) {
+      this.tableAuraMat.opacity = 0.17 + Math.sin(t * 0.9) * 0.05;
+    }
+    if (this.keyLight) this.keyLight.intensity = 1.35 + Math.sin(t * 0.8) * 0.05;
+    if (this.rimLight) this.rimLight.intensity = 0.45 + Math.sin(t * 1.1 + 1.2) * 0.08;
   }
 
   private bindResize(): void {
@@ -553,6 +877,7 @@ export class GameScene {
     if (this.feltTheme === theme) return;
     this.feltTheme = theme;
     this.refreshFeltTexture();
+    this.applySceneMood();
   }
 
   /** 重新生成桌布贴图（含压印昵称），仅在主题或昵称变化时触发 */
@@ -1027,6 +1352,7 @@ export class GameScene {
       this.dropHintMat.opacity = 0.72 + Math.sin(this.elapsed * 3.2) * 0.16;
     }
     this.updateDiscardMarkerAnimation(dt);
+    this.updateSceneAmbience();
 
     this.renderer.render(this.scene, this.camera);
   };
@@ -1050,6 +1376,7 @@ export class GameScene {
       for (const view of this.views.values()) view.update(1 / fps);
       this.elapsed += 1 / fps;
       this.updateDiscardMarkerAnimation(1 / fps);
+      this.updateSceneAmbience();
     }
     this.renderer.render(this.scene, this.camera);
   }

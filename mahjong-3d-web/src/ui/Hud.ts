@@ -24,7 +24,7 @@ import {
   WinMethod,
 } from '../net/enums';
 import { ACTION_SPRITE_ALT, ACTION_SPRITE_SRC } from './actionSprites';
-import { isCompactUi } from './screenOrientation';
+import { getUiScale, isCompactUi } from './screenOrientation';
 import { faceLabel, normalizeFanName } from '../rules/faces';
 
 /** 联机大厅每页房间数：矮屏 3 列 × 3 行正好一屏放下，房间再多也翻页而不是滚动 */
@@ -356,15 +356,15 @@ export class Hud {
   private lobbyRooms: RoomSummary[] = [];
   private lobbyPageIndex = 0;
   private readonly lobbyRoomCode: HTMLElement;
-  private readonly lobbyCopyBtn: HTMLButtonElement;
   private readonly lobbyRoomName: HTMLElement;
   private readonly lobbyCenterEmblem: HTMLElement;
+  private readonly lobbyCompass: HTMLElement;
+  private readonly lobbyCenterActionBtn: HTMLButtonElement;
+  private lobbyCenterAction: 'start' | 'ready' | 'none' = 'none';
   private readonly lobbyWaitTitle: HTMLElement;
   private readonly lobbyWaitSub: HTMLElement;
   private readonly lobbySeats: HTMLElement[] = [];
   private readonly lobbyRoomHint: HTMLElement;
-  private readonly lobbyReadyBtn: HTMLButtonElement;
-  private readonly lobbyStartBtn: HTMLButtonElement;
   private readonly scoreModal: HTMLElement;
   private readonly scoreSubtitle: HTMLElement;
   private readonly scoreTotals: HTMLElement;
@@ -387,7 +387,6 @@ export class Hud {
   private roomWind: Wind = Wind.East;
   private roomBotLevel: BotLevel = BotLevel.Easy;
   private roomFeltTheme: FeltTheme = DEFAULT_FELT_THEME;
-  private hasRoomCode = false;
   private toastTimer: number | null = null;
   private portOpen = window.innerWidth >= 1500;
   private readonly playerRows = new Map<string, HTMLElement>();
@@ -434,7 +433,7 @@ export class Hud {
     host.prepend(bg);
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    const DPR = Math.min(window.devicePixelRatio || 1, 2);
+    const DPR = Math.min((window.devicePixelRatio || 1) * getUiScale(), 2.5);
     let width = 0;
     let height = 0;
     const petals = Array.from({ length: 34 }, (_, i) => {
@@ -506,9 +505,10 @@ export class Hud {
     });
     host.addEventListener('pointerdown', (ev) => {
       const rect = host.getBoundingClientRect();
+      const uiScale = getUiScale();
       const ripple = el('span', 'ink-ripple');
-      ripple.style.left = `${ev.clientX - rect.left}px`;
-      ripple.style.top = `${ev.clientY - rect.top}px`;
+      ripple.style.left = `${(ev.clientX - rect.left) / uiScale}px`;
+      ripple.style.top = `${(ev.clientY - rect.top) / uiScale}px`;
       host.append(ripple);
       window.setTimeout(() => ripple.remove(), 820);
     });
@@ -1362,31 +1362,20 @@ export class Hud {
     this.lobbyCenterEmblem = el('span', 'lobby-center-emblem', '東');
     center.append(this.lobbyCenterEmblem, el('span', 'lobby-code-label', '房间号'));
     this.lobbyRoomCode = el('strong', 'lobby-table-code', '----');
-    this.lobbyCopyBtn = el('button', 'lobby-copy-btn', '复制房间号');
-    this.lobbyCopyBtn.type = 'button';
-    this.lobbyCopyBtn.addEventListener('click', () => this.copyRoomCode());
+    this.lobbyCenterActionBtn = el('button', 'lobby-center-action hidden', '开始');
+    this.lobbyCenterActionBtn.type = 'button';
     this.lobbyRoomName = el('span', 'lobby-table-room-name', '');
-    center.append(this.lobbyRoomCode, this.lobbyCopyBtn, this.lobbyRoomName);
+    center.append(this.lobbyRoomCode, this.lobbyCenterActionBtn, this.lobbyRoomName);
     compass.append(tableDecor, center);
+    this.lobbyCompass = compass;
+    this.lobbyCompass.addEventListener('click', () => this.triggerLobbyCenterAction());
     leftCol.append(this.lobbySeats[2], this.lobbySeats[3]);
     rightCol.append(this.lobbySeats[1], this.lobbySeats[0]);
     arena.append(leftCol, compass, rightCol);
 
     const waitFooter = el('div', 'lobby-wait-footer');
     this.lobbyRoomHint = el('p', 'lobby-room-hint', '');
-    const waitActions = el('div', 'lobby-room-actions');
-    this.lobbyStartBtn = el('button', 'btn primary lobby-start-btn hidden', '开始对局');
-    this.lobbyStartBtn.type = 'button';
-    this.lobbyStartBtn.title = '空位由机器人补齐';
-    this.lobbyStartBtn.addEventListener('click', () => this.callbacks.onStartGame());
-    this.lobbyReadyBtn = el('button', 'btn primary lobby-ready-btn', '准备');
-    this.lobbyReadyBtn.type = 'button';
-    this.lobbyReadyBtn.addEventListener('click', () => this.callbacks.onReadyRoom());
-    const leaveBtn = el('button', 'btn ghost', '离开房间');
-    leaveBtn.type = 'button';
-    leaveBtn.addEventListener('click', () => this.callbacks.onLeaveRoom());
-    waitActions.append(this.lobbyStartBtn, this.lobbyReadyBtn, leaveBtn);
-    waitFooter.append(this.lobbyRoomHint, waitActions);
+    waitFooter.append(this.lobbyRoomHint);
     waitCard.append(arena, waitFooter);
     roomView.append(waitHead, waitCard);
     this.lobbyRoomView = roomView;
@@ -1869,6 +1858,7 @@ export class Hud {
     const rooms = this.lobbyRooms;
     this.lobbyRoomList.innerHTML = '';
     if (rooms.length === 0) {
+      this.lobbyRoomList.classList.remove('sparse');
       this.lobbyPager.classList.add('hidden');
       const empty = el('div', 'lobby-empty');
       empty.append(
@@ -1886,6 +1876,7 @@ export class Hud {
     this.lobbyPagerPrev.disabled = this.lobbyPageIndex <= 0;
     this.lobbyPagerNext.disabled = this.lobbyPageIndex >= pageCount - 1;
     const pageRooms = rooms.slice(this.lobbyPageIndex * pageSize, (this.lobbyPageIndex + 1) * pageSize);
+    this.lobbyRoomList.classList.toggle('sparse', pageRooms.length <= 2);
     const watermarkChars = ['東', '發', '中', '南', '西', '北'];
     pageRooms.forEach((room, roomIndex) => {
       const card = el('article', 'lobby-room-card');
@@ -1939,17 +1930,13 @@ export class Hud {
     });
   }
 
-  private copyRoomCode(): void {
-    const code = this.lobbyRoomCode.textContent?.trim() ?? '';
-    if (!this.hasRoomCode || !code) return;
-    const done = (): void => this.showToast(`已复制房间号 ${code}`);
-    if (navigator.clipboard?.writeText) {
-      navigator.clipboard
-        .writeText(code)
-        .then(done)
-        .catch(() => this.showToast(`房间号：${code}`));
-    } else {
-      this.showToast(`房间号：${code}`);
+  private triggerLobbyCenterAction(): void {
+    if (this.lobbyCenterAction === 'start') {
+      this.callbacks.onStartGame();
+      return;
+    }
+    if (this.lobbyCenterAction === 'ready' && !this.lobbyCenterActionBtn.disabled) {
+      this.callbacks.onReadyRoom();
     }
   }
 
@@ -1969,7 +1956,7 @@ export class Hud {
   }
 
   openLobby(): void {
-    this.hasRoomCode = false;
+    this.lobbyClose.classList.remove('hidden');
     if (this.lobbyPageIndex !== 0) {
       this.lobbyPageIndex = 0;
       if (this.lobbyRooms.length > 0) this.renderLobbyRooms();
@@ -1981,7 +1968,7 @@ export class Hud {
   }
 
   showLobbyRoom(state: LobbyState, selfId: string | null): void {
-    this.hasRoomCode = true;
+    this.lobbyClose.classList.remove('hidden');
     this.lobbyModal.classList.remove('hidden');
     this.lobbyListView.classList.add('hidden');
     this.lobbyRoomView.classList.remove('hidden');
@@ -2023,57 +2010,65 @@ export class Hud {
     const humanCount = state.players.length;
     const botLabel = BOT_LEVEL_LABELS[state.settings.botLevel ?? BotLevel.Easy];
     const windText = `${roundWindChar}风圈`;
-    // 只有 1 个真人时：下方只显示「开始」（由该真人主动开始）；多个真人时：下方只显示「准备」，全员准备自动开局
+    // 开始 / 准备统一放进中央圆盘：单真人房主显示「开始」，多真人显示「准备」；整个圆盘可点击
     const singleHuman = humanCount <= 1;
     const canStart =
       singleHuman && isHost && state.status !== RoomStatus.Playing && state.status !== RoomStatus.WindSwap;
-    this.lobbyStartBtn.classList.toggle('hidden', !canStart);
-    if (canStart) {
-      this.lobbyStartBtn.textContent =
-        state.status === RoomStatus.Finished
-          ? state.matchEnded
-            ? '开始新一盘（换风调座）'
-            : '开始下一局（补机器人）'
-          : '开始对局（补机器人）';
-      this.lobbyStartBtn.disabled = false;
-    }
     const showReady =
       !singleHuman &&
       state.status !== RoomStatus.Playing &&
       state.status !== RoomStatus.WindSwap &&
       Boolean(self);
-    this.lobbyReadyBtn.classList.toggle('hidden', !showReady);
+    this.lobbyCenterAction = 'none';
+    if (canStart) {
+      this.lobbyCenterAction = 'start';
+      this.lobbyCenterActionBtn.textContent = '开始';
+      this.lobbyCenterActionBtn.disabled = false;
+      this.lobbyCenterActionBtn.title =
+        state.status === RoomStatus.Finished
+          ? state.matchEnded
+            ? '开始新一盘（换风调座）'
+            : '开始下一局（补机器人）'
+          : '开始对局（补机器人）';
+    } else if (showReady && self) {
+      this.lobbyCenterAction = 'ready';
+      this.lobbyCenterActionBtn.textContent = self.ready ? '已准备' : '准备';
+      this.lobbyCenterActionBtn.disabled = self.ready;
+      this.lobbyCenterActionBtn.title = self.ready ? '已准备，等待其他玩家' : '准备';
+    }
+    this.lobbyCenterActionBtn.classList.toggle('hidden', this.lobbyCenterAction === 'none');
+    this.lobbyCompass.classList.toggle(
+      'actionable',
+      this.lobbyCenterAction !== 'none' && !this.lobbyCenterActionBtn.disabled,
+    );
+
     if (state.status === RoomStatus.Playing) {
-      this.lobbyRoomHint.textContent = '对局进行中，点击右上角「返回牌桌」查看牌局。';
+      this.lobbyRoomHint.textContent = '对局进行中，点击「返回牌桌」查看牌局。';
     } else if (state.status === RoomStatus.WindSwap) {
       this.lobbyRoomHint.textContent = '换风调座，等待所有真人玩家在弹窗中确认…';
     } else if (singleHuman) {
-      if (state.status === RoomStatus.Finished) {
+      if (!isHost) {
+        this.lobbyRoomHint.textContent = `已入座 1/4；${windText} · 等待房主开始对局…`;
+      } else if (state.status === RoomStatus.Finished) {
         this.lobbyRoomHint.textContent = state.matchEnded
-          ? `整盘结束 · ${windText}；点击「开始新一盘」开启新一盘（将随机换风调座）`
-          : `${windText} · 本局结束，点击「开始下一局」继续`;
+          ? `整盘结束 · ${windText}；点击圆盘「开始」开启新一盘（将随机换风调座）`
+          : `${windText} · 本局结束，点击圆盘「开始」继续`;
       } else {
-        this.lobbyRoomHint.textContent = `已入座 1/4；${windText} · 点击「开始对局」由机器人（${botLabel}）补齐`;
+        this.lobbyRoomHint.textContent = `已入座 1/4；${windText} · 点击圆盘「开始」由机器人（${botLabel}）补齐`;
       }
     } else if (!self) {
       this.lobbyRoomHint.textContent = '正在确认你的座位…';
     } else if (self.ready) {
-      this.lobbyReadyBtn.disabled = true;
-      this.lobbyReadyBtn.textContent = '已准备';
       this.lobbyRoomHint.textContent =
         state.status === RoomStatus.Finished
           ? '等待其他真人玩家准备…（机器人自动准备，全员真人准备后自动开启）'
           : '等待其他真人玩家准备…（机器人自动准备，全员真人准备后自动开局）';
+    } else if (state.status === RoomStatus.Finished) {
+      this.lobbyRoomHint.textContent = state.matchEnded
+        ? `整盘结束 · ${windText}；点击圆盘「准备」，全部真人准备后自动开启新一盘（将随机换风调座）`
+        : `${windText} · 本局结束，点击圆盘「准备」，全部真人准备后自动进入下一局`;
     } else {
-      this.lobbyReadyBtn.disabled = false;
-      this.lobbyReadyBtn.textContent = '准备';
-      if (state.status === RoomStatus.Finished) {
-        this.lobbyRoomHint.textContent = state.matchEnded
-          ? `整盘结束 · ${windText}；全部真人准备后自动开启新一盘（将随机换风调座）`
-          : `${windText} · 本局结束，全部真人准备后自动进入下一局`;
-      } else {
-        this.lobbyRoomHint.textContent = `已入座 ${humanCount}/4；${windText} · 全员真人准备后自动开局，空位由机器人（${botLabel}）自动补齐`;
-      }
+      this.lobbyRoomHint.textContent = `已入座 ${humanCount}/4；${windText} · 点击圆盘「准备」，全员真人准备后自动开局，空位由机器人（${botLabel}）自动补齐`;
     }
     this.lobbyWaitSub.textContent =
       state.status === RoomStatus.Playing
@@ -2307,18 +2302,22 @@ export class Hud {
     handLeftX?: number,
     handTopY?: number,
   ): void {
-    const width = this.root.clientWidth || window.innerWidth;
-    const height = this.root.clientHeight || window.innerHeight;
-    const anchorY = typeof handTopY === 'number' && Number.isFinite(handTopY) ? handTopY : y;
+    const uiScale = getUiScale();
+    x /= uiScale;
+    y /= uiScale;
+    const width = this.root.clientWidth || window.innerWidth / uiScale;
+    const height = this.root.clientHeight || window.innerHeight / uiScale;
+    const anchorY =
+      typeof handTopY === 'number' && Number.isFinite(handTopY) ? handTopY / uiScale : y;
     const clampedY = Math.min(height - 40, Math.max(110, anchorY));
     this.actionDock.style.top = `${clampedY}px`;
     if (typeof handRightX === 'number' && Number.isFinite(handRightX)) {
-      const handWidth =
-        typeof handLeftX === 'number' && Number.isFinite(handLeftX)
-          ? Math.max(0, handRightX - handLeftX)
-          : 220;
+      const right = handRightX / uiScale;
+      const left =
+        typeof handLeftX === 'number' && Number.isFinite(handLeftX) ? handLeftX / uiScale : null;
+      const handWidth = left !== null ? Math.max(0, right - left) : 220;
       const overhang = Math.max(64, Math.min(210, handWidth * 0.24));
-      const rightEdgeX = handRightX + overhang;
+      const rightEdgeX = right + overhang;
       this.actionDock.style.left = 'auto';
       this.actionDock.style.right = `${Math.max(8, width - rightEdgeX)}px`;
     } else {
@@ -2330,8 +2329,11 @@ export class Hud {
   }
 
   setTileDockAnchor(x: number, y: number): void {
-    const width = this.root.clientWidth || window.innerWidth;
-    const height = this.root.clientHeight || window.innerHeight;
+    const uiScale = getUiScale();
+    x /= uiScale;
+    y /= uiScale;
+    const width = this.root.clientWidth || window.innerWidth / uiScale;
+    const height = this.root.clientHeight || window.innerHeight / uiScale;
     const clampedX = Math.min(Math.max(60, width - 60), Math.max(60, x));
     const clampedY = Math.min(height - 96, Math.max(116, y));
     this.tileDock.style.left = `${clampedX}px`;
@@ -2340,8 +2342,11 @@ export class Hud {
 
   /** 让右侧听牌控件与自己的手牌行水平齐平，并放在牌桌右外边缘之外。 */
   setTingDockPosition(handRowY: number, tableRightEdgeX: number): void {
-    const width = this.root.clientWidth || window.innerWidth;
-    const height = this.root.clientHeight || window.innerHeight;
+    const uiScale = getUiScale();
+    handRowY /= uiScale;
+    tableRightEdgeX /= uiScale;
+    const width = this.root.clientWidth || window.innerWidth / uiScale;
+    const height = this.root.clientHeight || window.innerHeight / uiScale;
     if (isCompactUi()) {
       // 手机横屏：听牌控件固定在右侧竖排操作列
       this.tingDock.style.top = '46%';
@@ -2549,6 +2554,7 @@ export class Hud {
   /** 更新对手听牌小标识：只保留当前仍在听牌的对手 */
   setSeatTingMarks(marks: SeatTingMark[]): void {
     const active = new Set<string>();
+    const uiScale = getUiScale();
     for (const mark of marks) {
       active.add(mark.playerId);
       let tag = this.seatTingMarks.get(mark.playerId);
@@ -2558,8 +2564,8 @@ export class Hud {
         this.root.append(tag);
         this.seatTingMarks.set(mark.playerId, tag);
       }
-      tag.style.left = `${mark.x}px`;
-      tag.style.top = `${mark.y}px`;
+      tag.style.left = `${mark.x / uiScale}px`;
+      tag.style.top = `${mark.y / uiScale}px`;
     }
     for (const [pid, tag] of [...this.seatTingMarks]) {
       if (active.has(pid)) continue;

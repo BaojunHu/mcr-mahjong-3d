@@ -17,6 +17,7 @@
   --font-display: "Songti SC", "STSong", "Noto Serif CJK SC", "SimSun", serif;
   --app-width: 100vw;
   --app-height: 100vh;
+  --ui-scale: 1;
 }
 
 @supports (height: 100dvh) {
@@ -95,6 +96,16 @@ html.force-landscape #app {
   inset: 0;
   pointer-events: none;
   z-index: 5;
+}
+
+/* 高分屏（2K / 4K）：按 1440×810 设计基准整体缩放 HUD / 大厅 / 弹窗，字号随分辨率等比放大 */
+html.ui-scaled #ui {
+  inset: auto;
+  top: 0;
+  left: 0;
+  width: calc(var(--app-width) / var(--ui-scale));
+  height: calc(var(--app-height) / var(--ui-scale));
+  zoom: var(--ui-scale);
 }
 
 .panel {

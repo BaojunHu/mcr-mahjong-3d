@@ -813,28 +813,28 @@ interface FeltThemeStyle {
 
 const FELT_STYLES: Record<FeltTheme, FeltThemeStyle> = {
   [FeltTheme.Indigo]: {
-    base: ['#3b6172', '#2c4e5e', '#1f3743'],
-    dark: '#122630',
-    light: '#d6e9f0',
-    accent: '#d9b46f',
-    patternAlpha: 0.22,
-    goldAlpha: 0.72,
+    base: ['#3d7089', '#2b5a71', '#173647'],
+    dark: '#0f2430',
+    light: '#dcf0f6',
+    accent: '#e2bd76',
+    patternAlpha: 0.24,
+    goldAlpha: 0.8,
   },
   [FeltTheme.Ink]: {
-    base: ['#3a564c', '#243a33', '#11201c'],
+    base: ['#3f6659', '#26463d', '#0f211c'],
     dark: '#07110e',
-    light: '#cfe8dc',
-    accent: '#c9a469',
-    patternAlpha: 0.16,
-    goldAlpha: 0.65,
+    light: '#d2ecdf',
+    accent: '#d2ad6f',
+    patternAlpha: 0.18,
+    goldAlpha: 0.72,
   },
   [FeltTheme.Cinnabar]: {
-    base: ['#9c463a', '#762f2b', '#4d1c1b'],
+    base: ['#a84b3e', '#7e302b', '#501d1b'],
     dark: '#2a0c0c',
-    light: '#ffe6cf',
-    accent: '#e0b975',
-    patternAlpha: 0.2,
-    goldAlpha: 0.72,
+    light: '#ffe9d4',
+    accent: '#e8c17c',
+    patternAlpha: 0.22,
+    goldAlpha: 0.8,
   },
 };
 
@@ -1379,6 +1379,24 @@ export function createShadowTexture(): THREE.CanvasTexture {
   g.addColorStop(0.28, 'rgba(10,18,17,0.46)');
   g.addColorStop(0.58, 'rgba(10,18,17,0.17)');
   g.addColorStop(1, 'rgba(10,18,17,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+/** 场景空气光尘 / 柔光光晕贴图（径向渐变，可作 Points 精灵或地面光晕） */
+export function createMoteTexture(): THREE.CanvasTexture {
+  const size = 64;
+  const canvas = makeCanvas(size, size);
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, size, size);
+  const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+  g.addColorStop(0, 'rgba(255,255,255,1)');
+  g.addColorStop(0.22, 'rgba(255,246,226,0.88)');
+  g.addColorStop(0.52, 'rgba(255,236,204,0.26)');
+  g.addColorStop(1, 'rgba(255,236,204,0)');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, size, size);
   const texture = new THREE.CanvasTexture(canvas);
