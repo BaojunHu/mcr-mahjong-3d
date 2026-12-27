@@ -45,6 +45,18 @@ interface MahjongDebugApi {
   startRoom(settings: { requireEightFan: boolean; roundWind: Wind; feltTheme?: FeltTheme }): void;
   loadMock(id: string): void;
   setBotsPaused(paused: boolean): void;
+  /** 调试：设置镜头视线与桌面的倾角（度）；传 null 恢复默认 40° */
+  setCameraElevationDeg(deg: number | null): void;
+  getCameraElevationDeg(): number;
+  /** 调试：设置自家未公开手牌的倾角（度，0 平放 ~ 90 竖立）；传 null 恢复默认 75° */
+  setHandTiltDeg(deg: number | null): void;
+  getHandTiltDeg(): number;
+  /** 调试：设置已打出牌的大小百分比（50~100，100 为最大牌面）；传 null 恢复默认 100% */
+  setRiverSizePercent(percent: number | null): void;
+  getRiverSizePercent(): number;
+  /** 调试：设置终局亮牌（对局结束后桌心全部翻开的牌）大小百分比（50~200）；传 null 恢复默认 100% */
+  setRevealSizePercent(percent: number | null): void;
+  getRevealSizePercent(): number;
   openMock: () => void;
   openLobby: (options?: { playerName?: string; rooms?: RoomSummary[] }) => void;
   showLobbyRoom: (state: LobbyState) => void;
@@ -128,6 +140,14 @@ window.__mahjong = {
   startRoom: (settings) => session.startRoom({ ...settings, feltTheme: settings.feltTheme ?? FeltTheme.Indigo }),
   loadMock: (id) => session.loadMock(id),
   setBotsPaused: (paused) => session.setBotsPaused(paused),
+  setCameraElevationDeg: (deg) => scene.setCameraElevationDeg(deg),
+  getCameraElevationDeg: () => scene.getCameraElevationDeg(),
+  setHandTiltDeg: (deg) => scene.setHandTiltDeg(deg),
+  getHandTiltDeg: () => scene.getHandTiltDeg(),
+  setRiverSizePercent: (percent) => scene.setRiverSizePercent(percent),
+  getRiverSizePercent: () => scene.getRiverSizePercent(),
+  setRevealSizePercent: (percent) => scene.setRevealSizePercent(percent),
+  getRevealSizePercent: () => scene.getRevealSizePercent(),
   openMock: () => session.hud.openMockModal(),
   openLobby: (options = {}) => {
     if (options.playerName) session.hud.setPlayerName(options.playerName);

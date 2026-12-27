@@ -293,6 +293,14 @@ export class MahjongSession {
       onPlayerNameChange: (name) => this.onPlayerNameChange(name),
       onPlayerGenderChange: (gender) => this.onPlayerGenderChange(gender),
       onDeclareTing: () => this.declareTing(),
+      onCameraElevationChange: (deg) => this.scene.setCameraElevationDeg(deg),
+      getCameraElevationDeg: () => this.scene.getCameraElevationDeg(),
+      onHandTiltChange: (deg) => this.scene.setHandTiltDeg(deg),
+      getHandTiltDeg: () => this.scene.getHandTiltDeg(),
+      onRiverSizeChange: (percent) => this.scene.setRiverSizePercent(percent),
+      getRiverSizePercent: () => this.scene.getRiverSizePercent(),
+      onRevealSizeChange: (percent) => this.scene.setRevealSizePercent(percent),
+      getRevealSizePercent: () => this.scene.getRevealSizePercent(),
       onUiSound: (sound) => this.voice.playSystem(sound),
     });
     this.hud.configureRoomModal(this.mode);
@@ -857,6 +865,7 @@ export class MahjongSession {
     this.applyEffectiveFeltTheme();
   }
 
+
   toggleMute(): void {
     this.setPersonalSound(this.muted);
   }
@@ -1194,6 +1203,11 @@ export class MahjongSession {
           snap,
           winTileFace ? this.thumbForFace(winTileFace) : undefined,
           this.buildResultHandGroups(snap),
+          (snap.remainingWall ?? []).map((tile) => ({
+            face: tile.face,
+            alt: faceLabel(tile.face),
+            src: this.thumbForFace(tile.face),
+          })),
         );
       }
     }, 720);
@@ -1932,18 +1946,6 @@ export class MahjongSession {
               },
             });
           });
-          if (la.canDiscardFlower) {
-            const flowerFace = view.pendingFlowerTileId ? parseTileId(view.pendingFlowerTileId).face : undefined;
-            buttons.push({
-              key: 'discard-flower',
-              label: '打花',
-              tiles: flowerFace ? this.tileIcons([flowerFace]) : undefined,
-              tone: ActionTone.Ghost,
-              onClick: () => {
-                void this.submitHumanAction({ type: ClientActionType.DiscardFlower, playerId: this.selfId() });
-              },
-            });
-          }
         }
       }
     } else {

@@ -41,6 +41,13 @@ export interface ResultHandGroup {
   tiles: Array<{ src: string; alt: string; highlight?: boolean }>;
 }
 
+/** 剩余牌弹窗展示用：牌墙剩余牌（保持原始顺序） */
+export interface RemainingWallTileIcon {
+  face: string;
+  alt: string;
+  src: string;
+}
+
 export interface ActionButton {
   key: string;
   label: string;
@@ -176,6 +183,22 @@ export interface HudCallbacks {
   onPlayerNameChange: (name: string) => void;
   onPlayerGenderChange: (gender: PlayerGender) => void;
   onDeclareTing: () => void;
+  /** 调试：调整镜头视线与桌面的倾角（度）；传 null 恢复默认 */
+  onCameraElevationChange: (deg: number | null) => void;
+  /** 当前生效的视线与桌面倾角（度） */
+  getCameraElevationDeg: () => number;
+  /** 调试：调整自家未公开手牌的倾角（度）；传 null 恢复默认 */
+  onHandTiltChange: (deg: number | null) => void;
+  /** 当前自家未公开手牌倾角（度） */
+  getHandTiltDeg: () => number;
+  /** 调试：调整已打出牌的大小百分比（50~100，100 为 9 张 × 3 排的最大牌面）；传 null 恢复默认 */
+  onRiverSizeChange: (percent: number | null) => void;
+  /** 当前已打出牌大小百分比 */
+  getRiverSizePercent: () => number;
+  /** 调试：调整终局翻开牌（对局结束后桌心全部翻开的牌）大小百分比（50~200）；传 null 恢复默认 */
+  onRevealSizeChange: (percent: number | null) => void;
+  /** 当前终局翻开牌大小百分比 */
+  getRevealSizePercent: () => number;
   /** 界面音效（按钮点击 / 弹窗 / 记分板等） */
   onUiSound: (sound: SystemSound) => void;
 }
@@ -298,7 +321,13 @@ export class Hud {
   private readonly settleList: HTMLElement;
   private readonly drawEmpty: HTMLElement;
   private readonly modalAgain: HTMLButtonElement;
+  private readonly modalRemaining: HTMLButtonElement;
   private readonly modalLeave: HTMLButtonElement;
+  private readonly remainingModal: HTMLElement;
+  private readonly remainingSub: HTMLElement;
+  private readonly remainingGrid: HTMLElement;
+  private readonly remainingEmpty: HTMLElement;
+  private remainingTiles: RemainingWallTileIcon[] = [];
   private readonly btnLeaveMatch: HTMLButtonElement;
   private readonly confirmModal: HTMLElement;
   private readonly confirmTitle: HTMLElement;
@@ -370,10 +399,21 @@ export class Hud {
   private readonly windSwapOverlay: HTMLElement;
   private windSwapTimers: number[] = [];
   private readonly tableNextBar: HTMLElement;
+  private readonly tableRemainingBtn: HTMLButtonElement;
   private readonly tableNextBtn: HTMLButtonElement;
   private readonly menuBtn: HTMLButtonElement;
   private readonly menuDrawer: HTMLElement;
   private readonly menuScrim: HTMLElement;
+  private readonly viewDebugToggleBtn: HTMLButtonElement;
+  private readonly viewDebugPanel: HTMLElement;
+  private readonly viewDebugSlider: HTMLInputElement;
+  private readonly viewDebugValue: HTMLElement;
+  private readonly viewDebugHandSlider: HTMLInputElement;
+  private readonly viewDebugHandValue: HTMLElement;
+  private readonly viewDebugRiverSlider: HTMLInputElement;
+  private readonly viewDebugRiverValue: HTMLElement;
+  private readonly viewDebugRevealSlider: HTMLInputElement;
+  private readonly viewDebugRevealValue: HTMLElement;
   private menuOpen = false;
   private currentRoute: AppRoute | null = null;
 
@@ -431,6 +471,13 @@ export class Hud {
     personalBtn.addEventListener('click', () => {
       this.closeMenu();
       this.callbacks.onOpenPersonalSettings();
+    });
+    this.viewDebugToggleBtn = el('button', 'menu-item', '视角调试');
+    this.viewDebugToggleBtn.type = 'button';
+    this.viewDebugToggleBtn.title = '调试：调整镜头视线与桌面的倾角';
+    this.viewDebugToggleBtn.addEventListener('click', () => {
+      this.closeMenu();
+      this.toggleViewDebug();
     });
     const debugLink = el('a', 'menu-item', '牌面检查');
     debugLink.href = './debug.html';
@@ -498,12 +545,105 @@ export class Hud {
       personalBtn,
       this.btnMute,
       mockBtn,
+      this.viewDebugToggleBtn,
       this.btnPort,
       debugLink,
     );
     menuBody.append(groupPlay, groupSystem);
     this.menuDrawer.append(menuHead, menuBody);
     this.root.append(this.menuDrawer);
+
+    // 视角调试浮层：实时调整镜头与桌面的夹角，以及自家未公开手牌的倾角
+    this.viewDebugPanel = el('div', 'view-debug-panel panel hidden');
+    const viewDebugHead = el('div', 'view-debug-head');
+    this.viewDebugValue = el('span', 'view-debug-value', '');
+    viewDebugHead.append(el('span', 'view-debug-label', '视线 · 桌面倾角'), this.viewDebugValue);
+    this.viewDebugSlider = document.createElement('input');
+    this.viewDebugSlider.className = 'view-debug-slider';
+    this.viewDebugSlider.type = 'range';
+    this.viewDebugSlider.min = '30';
+    this.viewDebugSlider.max = '80';
+    this.viewDebugSlider.step = '1';
+    this.viewDebugSlider.value = '40';
+    this.viewDebugSlider.setAttribute('aria-label', '视线与桌面的倾角');
+    this.viewDebugSlider.addEventListener('input', () => {
+      const deg = Number(this.viewDebugSlider.value);
+      this.viewDebugValue.textContent = `${deg}°`;
+      this.callbacks.onCameraElevationChange(deg);
+    });
+    const handDebugHead = el('div', 'view-debug-head');
+    this.viewDebugHandValue = el('span', 'view-debug-value', '');
+    handDebugHead.append(el('span', 'view-debug-label', '手牌倾角'), this.viewDebugHandValue);
+    this.viewDebugHandSlider = document.createElement('input');
+    this.viewDebugHandSlider.className = 'view-debug-slider';
+    this.viewDebugHandSlider.type = 'range';
+    this.viewDebugHandSlider.min = '0';
+    this.viewDebugHandSlider.max = '90';
+    this.viewDebugHandSlider.step = '1';
+    this.viewDebugHandSlider.value = '75';
+    this.viewDebugHandSlider.setAttribute('aria-label', '自家未公开手牌倾角');
+    this.viewDebugHandSlider.addEventListener('input', () => {
+      const deg = Number(this.viewDebugHandSlider.value);
+      this.viewDebugHandValue.textContent = `${deg}°`;
+      this.callbacks.onHandTiltChange(deg);
+    });
+    const riverDebugHead = el('div', 'view-debug-head');
+    this.viewDebugRiverValue = el('span', 'view-debug-value', '');
+    riverDebugHead.append(el('span', 'view-debug-label', '已出牌大小'), this.viewDebugRiverValue);
+    this.viewDebugRiverSlider = document.createElement('input');
+    this.viewDebugRiverSlider.className = 'view-debug-slider';
+    this.viewDebugRiverSlider.type = 'range';
+    this.viewDebugRiverSlider.min = '50';
+    this.viewDebugRiverSlider.max = '100';
+    this.viewDebugRiverSlider.step = '1';
+    this.viewDebugRiverSlider.value = '100';
+    this.viewDebugRiverSlider.setAttribute('aria-label', '已打出牌的大小百分比');
+    this.viewDebugRiverSlider.addEventListener('input', () => {
+      const percent = Number(this.viewDebugRiverSlider.value);
+      this.viewDebugRiverValue.textContent = `${percent}%`;
+      this.callbacks.onRiverSizeChange(percent);
+    });
+    const revealDebugHead = el('div', 'view-debug-head');
+    this.viewDebugRevealValue = el('span', 'view-debug-value', '');
+    revealDebugHead.append(el('span', 'view-debug-label', '翻开牌大小'), this.viewDebugRevealValue);
+    this.viewDebugRevealSlider = document.createElement('input');
+    this.viewDebugRevealSlider.className = 'view-debug-slider';
+    this.viewDebugRevealSlider.type = 'range';
+    this.viewDebugRevealSlider.min = '50';
+    this.viewDebugRevealSlider.max = '200';
+    this.viewDebugRevealSlider.step = '1';
+    this.viewDebugRevealSlider.value = '100';
+    this.viewDebugRevealSlider.setAttribute('aria-label', '对局结束后全部翻开牌的大小百分比');
+    this.viewDebugRevealSlider.addEventListener('input', () => {
+      const percent = Number(this.viewDebugRevealSlider.value);
+      this.viewDebugRevealValue.textContent = `${percent}%`;
+      this.callbacks.onRevealSizeChange(percent);
+    });
+    const viewDebugFoot = el('div', 'view-debug-foot');
+    viewDebugFoot.append(el('span', 'view-debug-hint', '手牌 0° 平放 · 90° 竖立'));
+    const viewDebugAuto = el('button', 'view-debug-auto', '默认');
+    viewDebugAuto.type = 'button';
+    viewDebugAuto.title = '恢复视角 40°、手牌 75°、默认牌河与翻开牌大小';
+    viewDebugAuto.addEventListener('click', () => {
+      this.callbacks.onCameraElevationChange(null);
+      this.callbacks.onHandTiltChange(null);
+      this.callbacks.onRiverSizeChange(null);
+      this.callbacks.onRevealSizeChange(null);
+      this.syncViewDebugSliders();
+    });
+    viewDebugFoot.append(viewDebugAuto);
+    this.viewDebugPanel.append(
+      viewDebugHead,
+      this.viewDebugSlider,
+      handDebugHead,
+      this.viewDebugHandSlider,
+      riverDebugHead,
+      this.viewDebugRiverSlider,
+      revealDebugHead,
+      this.viewDebugRevealSlider,
+      viewDebugFoot,
+    );
+    this.root.append(this.viewDebugPanel);
 
     // 听牌 / 可和牌提示（右侧牌桌旁垂直控制区：灯泡在上，听牌按钮在下）
     this.tingDock = el('div', 'ting-dock');
@@ -698,13 +838,16 @@ export class Hud {
     this.modalAgain.addEventListener('click', () => {
       this.callbacks.onConfirmResult();
     });
+    this.modalRemaining = el('button', 'rc-btn a-ghost modal-remaining-btn', '查看剩余牌');
+    this.modalRemaining.type = 'button';
+    this.modalRemaining.addEventListener('click', () => this.openRemainingModal());
     this.modalLeave = el('button', 'rc-btn a-ghost', '离开房间');
     this.modalLeave.type = 'button';
     this.modalLeave.addEventListener('click', () => {
       this.callbacks.onLeaveRoom();
     });
     const resultActions = el('div', 'a-actions');
-    resultActions.append(this.modalAgain, this.modalLeave);
+    resultActions.append(this.modalAgain, this.modalRemaining, this.modalLeave);
 
     const resultScroll = el('div', 'a-scroll');
     resultScroll.append(this.drawEmpty, this.resultHandSec, this.fanSec, this.settleSec);
@@ -722,10 +865,13 @@ export class Hud {
 
     // 本地模式结算关闭后的底部「开始」按钮
     this.tableNextBar = el('div', 'table-next-bar hidden');
+    this.tableRemainingBtn = el('button', 'table-remaining-btn', '查看剩余牌');
+    this.tableRemainingBtn.type = 'button';
+    this.tableRemainingBtn.addEventListener('click', () => this.openRemainingModal());
     this.tableNextBtn = el('button', 'btn primary table-next-btn', '开始');
     this.tableNextBtn.type = 'button';
     this.tableNextBtn.addEventListener('click', () => this.callbacks.onStartNextRound());
-    this.tableNextBar.append(this.tableNextBtn);
+    this.tableNextBar.append(this.tableRemainingBtn, this.tableNextBtn);
     this.root.append(this.tableNextBar);
 
     // 创建房间 / 对局设置弹窗
@@ -1195,6 +1341,28 @@ export class Hud {
     this.mockModal.append(mockCard);
     this.root.append(this.mockModal);
 
+    // 剩余牌弹窗：按牌墙原始顺序展示全部未翻开的剩余牌（带序号与剩余数量）
+    this.remainingModal = el('div', 'modal-backdrop remaining-modal hidden');
+    const remainingCard = el('div', 'remaining-card panel');
+    const remainingHead = el('div', 'remaining-head');
+    this.remainingSub = el('p', 'room-subtitle', '');
+    remainingHead.append(
+      el('div', 'result-kicker', 'REMAINING WALL'),
+      el('h2', 'room-title', '剩余牌'),
+      this.remainingSub,
+    );
+    this.remainingGrid = el('div', 'remaining-grid');
+    this.remainingEmpty = el('div', 'remaining-empty hidden', '牌墙已摸完，无剩余牌');
+    const remainingFoot = el('div', 'remaining-foot');
+    remainingFoot.append(el('span', 'remaining-note', '序号 1 为牌墙下一张，按实际摸牌顺序排列'));
+    const remainingClose = el('button', 'btn primary remaining-close', '关闭');
+    remainingClose.type = 'button';
+    remainingClose.addEventListener('click', () => this.hideRemainingModal());
+    remainingFoot.append(remainingClose);
+    remainingCard.append(remainingHead, this.remainingGrid, this.remainingEmpty, remainingFoot);
+    this.remainingModal.append(remainingCard);
+    this.root.append(this.remainingModal);
+
     this.pauseChip = el('button', 'pause-chip hidden', '已暂停自动动作 · 点击继续');
     this.pauseChip.type = 'button';
     this.pauseChip.addEventListener('click', () => this.callbacks.onResumeBots());
@@ -1235,6 +1403,28 @@ export class Hud {
 
   isMenuOpen(): boolean {
     return this.menuOpen;
+  }
+
+  private toggleViewDebug(): void {
+    const willShow = this.viewDebugPanel.classList.contains('hidden');
+    this.viewDebugPanel.classList.toggle('hidden', !willShow);
+    this.viewDebugToggleBtn.classList.toggle('active', willShow);
+    if (willShow) this.syncViewDebugSliders();
+  }
+
+  private syncViewDebugSliders(): void {
+    const deg = Math.max(30, Math.min(80, Math.round(this.callbacks.getCameraElevationDeg())));
+    this.viewDebugSlider.value = String(deg);
+    this.viewDebugValue.textContent = `${deg}°`;
+    const handDeg = Math.max(0, Math.min(90, Math.round(this.callbacks.getHandTiltDeg())));
+    this.viewDebugHandSlider.value = String(handDeg);
+    this.viewDebugHandValue.textContent = `${handDeg}°`;
+    const riverPercent = Math.max(50, Math.min(100, Math.round(this.callbacks.getRiverSizePercent())));
+    this.viewDebugRiverSlider.value = String(riverPercent);
+    this.viewDebugRiverValue.textContent = `${riverPercent}%`;
+    const revealPercent = Math.max(50, Math.min(200, Math.round(this.callbacks.getRevealSizePercent())));
+    this.viewDebugRevealSlider.value = String(revealPercent);
+    this.viewDebugRevealValue.textContent = `${revealPercent}%`;
   }
 
   /** 读取弹窗容器可用于放置卡片的内部尺寸 */
@@ -1282,6 +1472,7 @@ export class Hud {
       [this.confirmModal, '.room-card'],
       [this.nameModal, '.room-card'],
       [this.mockModal, '.mock-card'],
+      [this.remainingModal, '.remaining-card'],
       [this.modal, '.rc-a'],
       [this.windSwapOverlay, '.wind-swap-card'],
     ];
@@ -2344,13 +2535,22 @@ export class Hud {
     return `${nickname}（${role}）`;
   }
 
-  showResult(snap: GameSnapshot, _winTileSrc?: string, handGroups: ResultHandGroup[] = []): void {
+  showResult(
+    snap: GameSnapshot,
+    _winTileSrc?: string,
+    handGroups: ResultHandGroup[] = [],
+    remainingTiles: RemainingWallTileIcon[] = [],
+  ): void {
     if (this.resultVisible) return;
     const view = snap.view;
     const win = view.winResult;
     const draw = view.drawResult;
     if (!win && !draw) return;
     this.resultVisible = true;
+    this.remainingTiles = remainingTiles;
+    this.modalRemaining.title = `牌墙剩余 ${remainingTiles.length} 张`;
+    this.tableRemainingBtn.title = `牌墙剩余 ${remainingTiles.length} 张`;
+    this.hideRemainingModal();
 
     this.fanList.innerHTML = '';
     this.settleList.innerHTML = '';
@@ -2673,5 +2873,43 @@ export class Hud {
 
   hideTableNextAction(): void {
     this.tableNextBar.classList.add('hidden');
+  }
+
+  /** 剩余牌弹窗：按牌墙原始顺序展示全部未翻开的剩余牌（带序号与剩余数量） */
+  openRemainingModal(): void {
+    this.renderRemainingModal();
+    this.remainingModal.classList.remove('hidden');
+    this.fitModalCard(this.remainingModal.querySelector<HTMLElement>('.remaining-card'));
+    this.callbacks.onUiSound(SystemSound.UiButton);
+  }
+
+  hideRemainingModal(): void {
+    this.remainingModal.classList.add('hidden');
+  }
+
+  isRemainingModalOpen(): boolean {
+    return !this.remainingModal.classList.contains('hidden');
+  }
+
+  private renderRemainingModal(): void {
+    const total = this.remainingTiles.length;
+    this.remainingSub.textContent = `牌墙剩余 ${total} 张 · 按原始顺序展示全部未翻开的牌`;
+    this.remainingGrid.innerHTML = '';
+    this.remainingGrid.classList.toggle('hidden', total === 0);
+    this.remainingEmpty.classList.toggle('hidden', total > 0);
+    if (total === 0) return;
+    const cols = Math.min(total, 20, Math.max(1, Math.ceil(Math.sqrt(total * 4.2))));
+    this.remainingGrid.style.setProperty('--cols', String(cols));
+    this.remainingTiles.forEach((tile, index) => {
+      const cell = el('div', 'remaining-tile');
+      const img = new Image();
+      img.src = tile.src;
+      img.alt = tile.alt;
+      img.className = 'remaining-tile-img';
+      img.draggable = false;
+      cell.append(img, el('span', 'remaining-tile-index', String(index + 1)));
+      cell.title = `第 ${index + 1} 张 · ${tile.alt}`;
+      this.remainingGrid.append(cell);
+    });
   }
 }

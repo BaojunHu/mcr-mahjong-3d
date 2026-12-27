@@ -4,9 +4,16 @@ import { FeltTheme, RoundPhase, TileSpecialFace, TileZone, Wind } from '../net/e
 import type { GameSnapshot } from '../net/protocol';
 import {
   buildRenderModel,
+  getRevealSizePercent,
+  getRiverSizePercent,
+  getViewerHandTiltDeg,
+  playAreaFramePoints,
   playerYaw,
   seatHandOrigin,
   seatSideTagAnchor,
+  setRevealSizePercent,
+  setRiverSizePercent,
+  setViewerHandTiltDeg,
   VIEWER_DISCARD_ZONE,
   viewerHandCenter,
   viewerTableRightEdge,
@@ -44,6 +51,8 @@ export interface SceneCallbacks {
 }
 
 const SEAT_WINDS: readonly Wind[] = [Wind.East, Wind.South, Wind.West, Wind.North];
+const DEFAULT_CAMERA_ELEVATION_DEG = 40;
+const DEFAULT_CAMERA_ELEVATION = THREE.MathUtils.degToRad(DEFAULT_CAMERA_ELEVATION_DEG);
 
 export class GameScene {
   readonly renderer: THREE.WebGLRenderer;
@@ -65,6 +74,8 @@ export class GameScene {
     selectedId: null,
   };
   private callbacks: SceneCallbacks = {};
+  /** 调试用：覆盖镜头视线与桌面的倾角（弧度）；null 表示随屏幕比例自动 */
+  private cameraElevationOverride: number | null = null;
 
   private selectionRing: THREE.Mesh;
   private selectionRingMat: THREE.MeshBasicMaterial;
@@ -215,7 +226,7 @@ export class GameScene {
       transparent: true,
       alphaTest: 0.02,
     });
-    const plateSize = 1.16;
+    const plateSize = TABLE.plateSize;
     const plateShape = roundedRectShape(plateSize, plateSize, 0.1);
     const plateGeo = new THREE.ExtrudeGeometry(plateShape, {
       depth: 0.032,
@@ -396,47 +407,67 @@ export class GameScene {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
-    this.fitCamera(h);
+    this.fitCamera();
     this.renderer.render(this.scene, this.camera);
   };
 
-  private fitCamera(viewHeight: number = window.innerHeight): void {
+  /** 调试：覆盖视线与桌面倾角（度）；传 null 恢复默认 40° */
+  setCameraElevationDeg(deg: number | null): void {
+    if (deg === null || !Number.isFinite(deg)) {
+      this.cameraElevationOverride = null;
+    } else {
+      this.cameraElevationOverride = THREE.MathUtils.degToRad(THREE.MathUtils.clamp(deg, 25, 85));
+    }
+    this.fitCamera();
+  }
+
+  /** 当前生效的视线与桌面倾角（度） */
+  getCameraElevationDeg(): number {
+    const rad = this.cameraElevationOverride ?? DEFAULT_CAMERA_ELEVATION;
+    return Math.round(THREE.MathUtils.radToDeg(rad));
+  }
+
+  /** 调试：调整自家未公开手牌的倾角（度）；传 null 恢复默认 */
+  setHandTiltDeg(deg: number | null): void {
+    setViewerHandTiltDeg(deg);
+    if (this.snapshot) this.applySnapshot(this.snapshot, this.interaction, false);
+    this.fitCamera();
+  }
+
+  /** 当前自家未公开手牌倾角（度） */
+  getHandTiltDeg(): number {
+    return getViewerHandTiltDeg();
+  }
+
+  /** 调试：动态调整已打出牌（牌河）大小百分比（50~100，100 为最大牌面）；传 null 恢复默认 100% */
+  setRiverSizePercent(percent: number | null): void {
+    setRiverSizePercent(percent);
+    if (this.snapshot) this.applySnapshot(this.snapshot, this.interaction, false);
+  }
+
+  /** 当前已打出牌大小百分比 */
+  getRiverSizePercent(): number {
+    return getRiverSizePercent();
+  }
+
+  /** 调试：调整终局亮牌（对局结束后桌心全部翻开的牌）大小百分比（50~200）；传 null 恢复默认 100% */
+  setRevealSizePercent(percent: number | null): void {
+    setRevealSizePercent(percent);
+    if (this.snapshot) this.applySnapshot(this.snapshot, this.interaction, false);
+  }
+
+  /** 当前终局亮牌大小百分比 */
+  getRevealSizePercent(): number {
+    return getRevealSizePercent();
+  }
+
+  private fitCamera(): void {
     const aspect = this.camera.aspect;
     const portrait = aspect < 0.82;
-    // 桌面网页保留整桌取景；手机横屏（短边 ≤ 520）改用「只框住牌、木框允许出屏」的近景取景
-    const compact = viewHeight <= 520 && !portrait;
-    const fov = portrait ? 42 : compact ? 32 : 36;
-    const elev = portrait ? 1.06 : compact ? 1.02 : 0.92;
-    const points: THREE.Vector3[] = compact
-      ? [
-          // 对家手牌（放大后的牌背外沿）
-          new THREE.Vector3(-3.15, 0.36, -4.08),
-          new THREE.Vector3(3.15, 0.36, -4.08),
-          // 上家 / 下家手牌
-          new THREE.Vector3(4.15, 0.36, -3.15),
-          new THREE.Vector3(4.15, 0.36, 3.15),
-          new THREE.Vector3(-4.15, 0.36, -3.15),
-          new THREE.Vector3(-4.15, 0.36, 3.15),
-          // 自己手牌前端底边（14 张满手时的牌脚，避免被屏幕下沿裁掉）
-          new THREE.Vector3(-3.86, 0.2, 4.12),
-          new THREE.Vector3(3.86, 0.2, 4.12),
-          new THREE.Vector3(-3.3, 0.2, 4.2),
-          new THREE.Vector3(3.3, 0.2, 4.2),
-          new THREE.Vector3(0, 0.2, 4.27),
-        ]
-      : (() => {
-          const side = portrait ? TABLE.half - 0.42 : TABLE.half + 0.22;
-          const back = portrait ? TABLE.half - 0.25 : TABLE.half + 0.22;
-          return [
-            new THREE.Vector3(-side, 0.06, -back),
-            new THREE.Vector3(side, 0.06, -back),
-            new THREE.Vector3(-side, 0.06, TABLE.half + 0.12),
-            new THREE.Vector3(side, 0.06, TABLE.half + 0.12),
-            new THREE.Vector3(-3.3, 0.32, 4.15),
-            new THREE.Vector3(3.3, 0.32, 4.15),
-            new THREE.Vector3(0, 0.42, 4.3),
-          ];
-        })();
+    // 默认 40° 视线倾角；只框住四家手牌，手牌角度/镜头角度变化时实时重新取景
+    const fov = portrait ? 42 : 40;
+    const elev = this.cameraElevationOverride ?? DEFAULT_CAMERA_ELEVATION;
+    const points = playAreaFramePoints();
     const target = new THREE.Vector3(0, 0, 0.15);
     const dir = new THREE.Vector3(0, Math.sin(elev), Math.cos(elev));
     const cam = new THREE.PerspectiveCamera(fov, aspect, 0.1, 90);
@@ -445,11 +476,12 @@ export class GameScene {
     const up = new THREE.Vector3();
     let dist = 12;
 
-    // 预留 UI 遮挡区：顶部 HUD、底部提示条与左右安全边距
-    const marginLeft = compact ? 0.012 : 0.03;
-    const marginRight = compact ? 0.012 : 0.03;
-    const marginTop = portrait ? 0.125 : compact ? 0.108 : 0.095;
-    const marginBottom = portrait ? 0.08 : compact ? 0.066 : 0.06;
+    // 预留 UI 遮挡区：底部提示条、左右安全边距；顶部允许对家手牌贴边少量出屏，
+    // 以保证对家外侧的桌子远端边完全不可见
+    const marginLeft = portrait ? 0.06 : 0.022;
+    const marginRight = portrait ? 0.06 : 0.022;
+    const marginTop = portrait ? 0.1 : -0.02;
+    const marginBottom = portrait ? 0.07 : 0.045;
     const safeMinX = -1 + 2 * marginLeft;
     const safeMaxX = 1 - 2 * marginRight;
     const safeMinY = -1 + 2 * marginBottom;

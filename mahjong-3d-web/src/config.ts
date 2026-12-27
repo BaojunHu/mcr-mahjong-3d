@@ -21,6 +21,7 @@ export const TABLE = {
   half: 4.5,
   size: 9,
   feltSize: 8.78,
+  plateSize: 1.32,
 } as const;
 
 export const TILE = {

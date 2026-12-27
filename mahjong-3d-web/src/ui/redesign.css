@@ -1127,3 +1127,261 @@ html.compact-ui #ui .menu-body {
 html.compact-ui #ui .menu-head {
   padding: 10px 10px 6px 14px;
 }
+
+/* ---------- 视角调试浮层（菜单 → 视角调试） ---------- */
+#ui .view-debug-panel {
+  position: absolute;
+  top: calc(54px + env(safe-area-inset-top));
+  right: calc(12px + env(safe-area-inset-right));
+  z-index: 30;
+  pointer-events: auto;
+  width: min(208px, calc(100vw - 24px));
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-radius: var(--g-r-md);
+  background: var(--g-surface-solid);
+  border: 1px solid var(--g-line);
+  box-shadow: var(--g-shadow-soft);
+  color: var(--g-text);
+}
+
+#ui .view-debug-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+#ui .view-debug-label {
+  color: var(--g-text-soft);
+}
+
+#ui .view-debug-value {
+  color: var(--g-gold-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+#ui .view-debug-slider {
+  width: 100%;
+  margin: 0;
+  accent-color: var(--g-gold);
+  cursor: pointer;
+}
+
+#ui .view-debug-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+#ui .view-debug-hint {
+  font-size: 10px;
+  color: var(--g-text-faint);
+}
+
+#ui .view-debug-auto {
+  padding: 3px 8px;
+  border-radius: var(--g-r-full);
+  border: 1px solid var(--g-line);
+  background: transparent;
+  color: var(--g-text-soft);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+#ui .view-debug-auto:hover {
+  color: var(--g-text);
+  border-color: var(--g-line-strong);
+}
+
+html.compact-ui #ui .view-debug-panel {
+  top: calc(44px + env(safe-area-inset-top));
+  width: 190px;
+  padding: 8px 10px;
+  gap: 6px;
+}
+
+/* 终局剩余牌弹窗（按牌墙原始顺序 + 序号，整屏无滚动条） */
+#ui .remaining-card {
+  width: min(760px, 100%);
+  max-height: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 18px 14px;
+  overflow: hidden;
+  border-radius: var(--g-r-lg);
+  background: var(--g-surface-solid);
+  border: 1px solid var(--g-line);
+  box-shadow: var(--g-shadow);
+  color: var(--g-text);
+  transform: scale(var(--fit-scale, 1));
+  transform-origin: center center;
+  animation: gSheetIn 0.4s var(--g-ease) both;
+}
+
+#ui .remaining-head .room-title {
+  margin: 0;
+}
+
+#ui .remaining-head .room-subtitle {
+  margin: 4px 0 0;
+}
+
+#ui .remaining-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--cols, 14), minmax(0, 1fr));
+  gap: 8px 6px;
+  justify-items: center;
+  align-items: end;
+  padding: 2px 0;
+}
+
+#ui .remaining-grid.hidden {
+  display: none;
+}
+
+#ui .remaining-tile {
+  position: relative;
+  width: 100%;
+  max-width: 46px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#ui .remaining-tile-img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 42 / 58;
+  object-fit: contain;
+}
+
+#ui .remaining-tile-index {
+  position: absolute;
+  top: -3px;
+  left: -3px;
+  min-width: 17px;
+  height: 15px;
+  padding: 0 4px;
+  box-sizing: border-box;
+  border-radius: 999px;
+  background: var(--g-gold);
+  color: var(--g-gold-ink);
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 15px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+
+#ui .remaining-empty {
+  padding: 26px 12px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--g-text-soft);
+  border-radius: var(--g-r-md);
+  border: 1px dashed var(--g-line-strong);
+}
+
+#ui .remaining-empty.hidden {
+  display: none;
+}
+
+#ui .remaining-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+#ui .remaining-note {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--g-text-faint);
+}
+
+#ui .remaining-close {
+  flex: none;
+  min-width: 88px;
+  padding: 8px 18px;
+  border-radius: var(--g-r-full);
+}
+
+/* 本地结算关闭后桌面底部按钮组 */
+#ui .table-next-bar {
+  gap: 10px;
+  align-items: center;
+}
+
+#ui .table-remaining-btn {
+  padding: 9px 16px;
+  border-radius: var(--g-r-full);
+  border: 1px solid var(--g-line-strong);
+  background: rgba(8, 26, 22, 0.82);
+  color: #fff9ec;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 8px 18px rgba(4, 18, 15, 0.26);
+}
+
+#ui .table-remaining-btn:hover {
+  background: rgba(12, 38, 32, 0.92);
+}
+
+/* 矮屏/手机横屏压缩剩余牌弹窗，保证一屏放下且无滚动条 */
+@media (max-height: 520px) {
+  #ui .remaining-card {
+    width: min(720px, 100%);
+    gap: 5px;
+    padding: 8px 12px 7px;
+  }
+
+  #ui .remaining-head .result-kicker {
+    display: none;
+  }
+
+  #ui .remaining-head .room-title {
+    font-size: 16px;
+  }
+
+  #ui .remaining-head .room-subtitle {
+    margin-top: 2px;
+    font-size: 11px;
+  }
+
+  #ui .remaining-grid {
+    gap: 5px 4px;
+  }
+
+  #ui .remaining-tile {
+    max-width: 33px;
+  }
+
+  #ui .remaining-tile-index {
+    top: -2px;
+    left: -2px;
+    min-width: 14px;
+    height: 13px;
+    padding: 0 3px;
+    font-size: 9px;
+    line-height: 13px;
+  }
+
+  #ui .remaining-note {
+    font-size: 10px;
+  }
+
+  #ui .remaining-close {
+    padding: 6px 14px;
+    font-size: 12px;
+  }
+}
