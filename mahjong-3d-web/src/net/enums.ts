@@ -18,6 +18,16 @@ export enum RoomStatus {
   WindSwap = 'wind_swap',
 }
 
+/** 玩家头像列表状态点：在线（绿）/ 离线（红）/ 离开（灰） */
+export enum PlayerPresence {
+  /** 在房间内且连接正常 */
+  Online = 'online',
+  /** 仍在房间但连接断开 */
+  Offline = 'offline',
+  /** 已离开房间 */
+  Left = 'left',
+}
+
 export enum Wind {
   /** 东风（东圈） */
   East = 'E',
@@ -554,6 +564,8 @@ export enum ToastTone {
   Info = 'info',
   /** 错误提示 */
   Error = 'error',
+  /** 醒目标识提示（玩家离开等需要立即注意的提示） */
+  Alert = 'alert',
 }
 
 export enum FanDisplayName {

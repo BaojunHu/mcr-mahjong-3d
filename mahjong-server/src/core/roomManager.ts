@@ -1044,7 +1044,7 @@ export class RoomManager {
       return;
     }
 
-    if (room.game && room.status !== RoomStatus.Waiting) {
+    if (room.game && room.status === RoomStatus.Playing) {
       // 对局中有人离场：中止当前牌局，房间回到等待状态，剩余玩家可重新准备。
       this.clearBotTimer(room);
       room.game = null;
@@ -1052,6 +1052,7 @@ export class RoomManager {
       room.status = RoomStatus.Waiting;
       for (const p of room.players.values()) p.ready = false;
     }
+    // 对局已结束（结算阶段）有人离场：保留已结束的牌局与 Finished 状态，剩余玩家仍可留在牌桌查看终局。
     if (!room.players.has(room.hostPlayerId)) {
       room.hostPlayerId = this.firstPlayerBySeat(room).id;
     }

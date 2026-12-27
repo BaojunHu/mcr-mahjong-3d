@@ -35,6 +35,7 @@ import {
   FeltTheme,
   MeldKind,
   PlayerGender,
+  PlayerPresence,
   ProgressAction,
   RoomStatus,
   RoundPhase,
@@ -64,6 +65,7 @@ import { describeClaimOption, faceLabel, isFlowerFace, parseTileId, sortTiles } 
 import { applyFanGate } from '../rules/ruleGate';
 import { isTingPhaseAllowed, TING_BONUS_FAN, toDeclaredMelds } from '../rules/ting';
 import { GameScene } from '../scene/GameScene';
+import { debugLog } from '../debug/debugLog';
 import { MockScenarioId, buildMockScenario, findMockScenario } from '../debug/mockScenarios';
 import {
   Hud,
@@ -205,6 +207,8 @@ export class MahjongSession {
   private readonly remoteGateway: RemoteGateway | null = null;
   private snapshot: GameSnapshot | null = null;
   private selectedTileId: string | null = null;
+  /** 联机对局中有人离开导致本局中止：保留牌桌画面供查看，不自动切回房间 */
+  private roundAborted = false;
   private pending = false;
   private pumping = false;
   private pumpAgain = false;
@@ -343,6 +347,7 @@ export class MahjongSession {
   };
 
   private goRoute(route: AppRoute, replace = false): void {
+    debugLog('路由跳转', { from: this.currentRoute, to: route, replace });
     const target = routeHash(route);
     if (window.location.hash !== target) {
       if (replace) window.history.replaceState(null, '', target);
@@ -488,28 +493,57 @@ export class MahjongSession {
   }
 
   private onRemoteRoomState(state: LobbyState | null): void {
+    const prevPlayers = this.lobbyState?.players ?? null;
     this.lobbyState = state;
+    debugLog('房间状态', {
+      status: state?.status ?? null,
+      players: state?.players.map((player) => player.id) ?? [],
+      route: this.currentRoute,
+      roundId: this.snapshot?.roundId ?? null,
+    });
     if (!state || this.mode !== AppMode.Remote) return;
     this.applyRemoteRoomDefaults(state);
+    if (this.snapshot) this.hud.setPlayerPresence(this.buildPlayerPresence());
     const selfId = this.remoteGateway?.playerId ?? null;
+    // 上一份房间状态里有、现在没有的玩家，即刚刚离开房间
+    const leftNames = prevPlayers
+      ? prevPlayers
+          .filter((player) => player.id !== selfId && !state.players.some((item) => item.id === player.id))
+          .map((player) => player.name)
+      : [];
     if (state.status === RoomStatus.WindSwap) {
       this.goRoute(AppRoute.Lobby);
       this.hud.showLobbyRoom(state, selfId);
       this.showRemoteWindSwapConfirm(state, selfId);
+      this.notifyPlayersLeft(leftNames);
       return;
     }
     this.hud.hideWindSwapConfirm();
     if (state.status === RoomStatus.Waiting) {
-      this.goRoute(AppRoute.Lobby);
+      if (this.currentRoute === AppRoute.Game && this.snapshot) {
+        // 对局中有人离开：服务端中止本局并回到等待状态，但保留牌桌画面供剩余玩家查看，不自动切回房间
+        this.markRoundAborted(leftNames);
+      } else {
+        this.notifyPlayersLeft(leftNames);
+        this.goRoute(AppRoute.Lobby);
+      }
     } else if (state.status === RoomStatus.Playing) {
       if (!this.snapshot || this.currentRoute === AppRoute.Lobby) {
         this.goRoute(AppRoute.Lobby);
       } else {
         this.hud.hideLobby();
       }
+      this.notifyPlayersLeft(leftNames);
     } else if (state.status === RoomStatus.Finished) {
       if (this.currentRoute === AppRoute.Lobby) this.hud.showLobbyRoom(state, selfId);
+      this.notifyPlayersLeft(leftNames);
     }
+  }
+
+  /** 有玩家离开房间时弹出醒目提示：xxx离开了 */
+  private notifyPlayersLeft(names: readonly string[]): void {
+    if (names.length === 0) return;
+    this.hud.showToast(`${names.join('、')}离开了`, ToastTone.Alert);
   }
 
   /** 联机换风调座：展示新风向并等待所有真人玩家二次确认 */
@@ -560,8 +594,10 @@ export class MahjongSession {
   }
 
   private onRemoteRoomLeft(): void {
+    debugLog('离开房间回执', { route: this.currentRoute });
     this.lobbyState = null;
     this.snapshot = null;
+    this.roundAborted = false;
     this.lastSnapshotRoundId = null;
     this.requiredSnapshotEventSeq = 0;
     this.selectedTileId = null;
@@ -906,7 +942,7 @@ export class MahjongSession {
     this.startNewRound(seed, this.settings);
   }
 
-  /** 结算弹窗点「确认」：只关闭弹窗；联机回到牌桌等待态，本地停留在牌桌并显示「开始」 */
+  /** 结算弹窗点「确认」：只关闭弹窗；联机回到等待房间（结算期间有玩家离开则留在牌桌看终局），本地停留在牌桌并显示「开始」 */
   private confirmResult(): void {
     this.hud.hideResult();
     if (this.resultTimer !== null) {
@@ -916,10 +952,68 @@ export class MahjongSession {
     if (this.mode === AppMode.Remote) {
       this.roundToken += 1;
       this.pending = false;
-      this.goRoute(AppRoute.Lobby);
+      const left = this.hasPlayerLeftSinceResult();
+      debugLog('结算确认', {
+        route: this.currentRoute,
+        lobbyStatus: this.lobbyState?.status ?? null,
+        lobbyPlayers: this.lobbyState?.players.map((player) => player.id) ?? null,
+        scoreNames: this.snapshot?.scoreboard?.names ?? null,
+        bots: this.snapshot?.scoreboard?.bots ?? null,
+        left,
+      });
+      // 结算展示期间有玩家离开房间：服务端保留终局牌桌，确认后继续留在牌桌查看，不切回等待房间
+      if (!left) this.goRoute(AppRoute.Lobby);
       return;
     }
     this.hud.showTableNextAction('开始');
+  }
+
+  /** 联机对局中有人离开导致本局中止：冻结牌桌并提示，留在牌桌查看已有牌面，可用左上角返回键回房间重新准备 */
+  private markRoundAborted(leftNames: readonly string[] = []): void {
+    if (this.roundAborted) return;
+    this.roundAborted = true;
+    this.roundToken += 1;
+    this.pending = false;
+    this.selectedTileId = null;
+    this.tingCacheKey = '';
+    this.tingCache = [];
+    debugLog('本局中止', { route: this.currentRoute, roundId: this.snapshot?.roundId ?? null });
+    const who = leftNames.length > 0 ? `${leftNames.join('、')}离开了` : '有玩家离开';
+    this.hud.showToast(`${who}，对局已结束`, ToastTone.Alert);
+    this.syncScene(false);
+    this.syncHud();
+  }
+
+  /** 左侧玩家列表状态点：在线（绿）/ 离线（红）/ 离开（灰） */
+  private buildPlayerPresence(): Record<string, PlayerPresence> {
+    const presences: Record<string, PlayerPresence> = {};
+    const snap = this.snapshot;
+    const view = snap?.view;
+    if (!snap || !view) return presences;
+    const bots = new Set(snap.scoreboard?.bots ?? []);
+    const members = new Map((this.lobbyState?.players ?? []).map((player) => [player.id, player]));
+    for (const pid of view.playerOrder) {
+      if (this.mode === AppMode.Local || bots.has(pid) || members.size === 0) {
+        presences[pid] = PlayerPresence.Online;
+        continue;
+      }
+      const member = members.get(pid);
+      if (!member) presences[pid] = PlayerPresence.Left;
+      else if (!member.connected) presences[pid] = PlayerPresence.Offline;
+      else presences[pid] = PlayerPresence.Online;
+    }
+    return presences;
+  }
+
+  /** 本局结算展示期间是否有参与者已离开房间 */
+  private hasPlayerLeftSinceResult(): boolean {
+    const room = this.lobbyState;
+    const scoreboard = this.snapshot?.scoreboard;
+    if (!room || !scoreboard) return false;
+    const remaining = new Set(room.players.map((player) => player.id));
+    return Object.keys(scoreboard.names).some(
+      (playerId) => !scoreboard.bots.includes(playerId) && !remaining.has(playerId),
+    );
   }
 
   /** 本地模式点击「开始」：进入下一局（唯一真人主动开始） */
@@ -1103,7 +1197,10 @@ export class MahjongSession {
 
   private onSnapshot(snap: GameSnapshot): void {
     const roundChanged = snap.roundId !== this.lastSnapshotRoundId;
-    if (roundChanged) this.requiredSnapshotEventSeq = 0;
+    if (roundChanged) {
+      this.requiredSnapshotEventSeq = 0;
+      this.roundAborted = false;
+    }
     this.lastSnapshotRoundId = snap.roundId;
     if (roundChanged && this.mode === AppMode.Remote) {
       this.roundToken += 1;
@@ -1125,6 +1222,7 @@ export class MahjongSession {
       this.hud.hideWindSwapConfirm();
     }
     if (roundChanged && this.mode === AppMode.Remote) {
+      debugLog('新牌局快照', { roundId: snap.roundId, phase: snap.view.phase });
       this.logRoundInit();
       this.goRoute(AppRoute.Game);
     }
@@ -1338,6 +1436,7 @@ export class MahjongSession {
   }
 
   private isFinished(): boolean {
+    if (this.roundAborted) return true;
     const view = this.snapshot?.view;
     return !view || Boolean(view.winResult || view.drawResult) || view.phase === RoundPhase.Finished;
   }
@@ -1537,7 +1636,7 @@ export class MahjongSession {
     ) {
       this.requiredSnapshotEventSeq = Math.max(this.requiredSnapshotEventSeq, result.eventSeq);
     }
-    if (!result.ok) {
+    if (!result.ok && !this.roundAborted) {
       this.hud.showToast(result.error?.message ? `操作失败：${result.error.message}` : '操作未被规则允许', ToastTone.Error);
       this.audio.play(AudioCue.Error);
       this.voice.playBonk();
@@ -1715,6 +1814,7 @@ export class MahjongSession {
     const view = snap.view;
     const selfDeclared = Boolean(snap.declaredTing?.includes(this.selfId()));
     const canDiscard =
+      !this.roundAborted &&
       view.phase === RoundPhase.Discard &&
       view.activePlayerId === this.selfId() &&
       !view.winResult &&
@@ -1752,10 +1852,12 @@ export class MahjongSession {
 
     if (finished) {
       const matchEnded = Boolean(snap.matchEnded);
-      turnText = matchEnded ? '整盘结束' : '本局结束';
-      hint = matchEnded
-        ? '整盘结束 · 点击「确认」关闭结算后，再点击「开始 / 准备」开启新一盘（换风调座）'
-        : '点击「确认」关闭结算后，再点击「开始 / 准备」进入下一局';
+      turnText = this.roundAborted ? '本局中止' : matchEnded ? '整盘结束' : '本局结束';
+      hint = this.roundAborted
+        ? '有玩家离开，本局已中止；可从左上角返回房间重新准备'
+        : matchEnded
+          ? '整盘结束 · 点击「确认」关闭结算后，再点击「开始 / 准备」开启新一盘（换风调座）'
+          : '点击「确认」关闭结算后，再点击「开始 / 准备」进入下一局';
     } else if (humanClaim) {
       turnText = '请响应';
       hint = selfDeclared
@@ -1986,6 +2088,7 @@ export class MahjongSession {
       myTurn: myDiscardTurn,
       seatTingMarks: this.buildSeatTingMarks(),
     };
+    this.hud.setPlayerPresence(this.buildPlayerPresence());
     this.hud.update(update);
     const waitingTing = isTingPhaseAllowed(view) && tingHints.length > 0;
     const actionVisible = buttons.length > 0 || tileButtons.length > 0 || this.pending || Boolean(notice);
@@ -2071,7 +2174,7 @@ export class MahjongSession {
 
   private getTingHints(snap: GameSnapshot): TingHintView[] {
     const view = snap.view;
-    if (view.phase === RoundPhase.Finished || view.winResult || view.drawResult) {
+    if (this.roundAborted || view.phase === RoundPhase.Finished || view.winResult || view.drawResult) {
       return [];
     }
     const key = `${snap.roundId}:${snap.lastEventSeq}:${snap.declaredTing?.join(',') ?? ''}:${view.ownHand.map((t) => t.id).join(',')}:${view.ownFlowers.length}`;

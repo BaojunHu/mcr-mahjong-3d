@@ -16,6 +16,7 @@ import {
   FeltTheme,
   HandOutcome,
   PlayerGender,
+  PlayerPresence,
   RoomStatus,
   RoundPhase,
   SystemSound,
@@ -391,6 +392,8 @@ export class Hud {
   private portOpen = window.innerWidth >= 1500;
   private readonly playerRows = new Map<string, HTMLElement>();
   private playerRowsOrder = '';
+  /** 左侧玩家列表状态点：按玩家 id 记录在线/离线/离开 */
+  private playerPresence: Record<string, PlayerPresence> = {};
   private readonly seatTingMarks = new Map<string, HTMLElement>();
   private resultVisible = false;
   private resultCountFrame = 0;
@@ -2364,6 +2367,31 @@ export class Hud {
     }
   }
 
+  /** 更新左侧玩家列表的在线状态点（在线 / 离线 / 离开） */
+  setPlayerPresence(presence: Record<string, PlayerPresence>): void {
+    const prev = this.playerPresence;
+    const keys = Object.keys(presence);
+    if (
+      keys.length === Object.keys(prev).length &&
+      keys.every((key) => prev[key] === presence[key])
+    ) {
+      return;
+    }
+    this.playerPresence = presence;
+    if (this.lastSnapshot) this.renderPlayers(this.lastSnapshot);
+  }
+
+  private playerPresenceLabel(presence: PlayerPresence): string {
+    switch (presence) {
+      case PlayerPresence.Offline:
+        return '离线';
+      case PlayerPresence.Left:
+        return '离开';
+      default:
+        return '在线';
+    }
+  }
+
   private renderPlayers(snap: GameSnapshot): void {
     const view = snap.view;
     const order = view.playerOrder;
@@ -2377,11 +2405,12 @@ export class Hud {
         const row = el('div', 'player-row');
         const badge = el('span', 'wind-badge', '东');
         const info = el('div', 'player-info');
+        const dot = el('span', 'presence-dot');
         const nameWrap = el('div', 'player-name-row');
         const name = el('span', 'player-name');
         const dealerTag = el('span', 'dealer-badge hidden', '庄');
         nameWrap.append(name, dealerTag);
-        info.append(nameWrap);
+        info.append(dot, nameWrap);
         const score = el('span', 'player-score');
         row.append(badge, info, score);
         this.playerList.append(row);
@@ -2394,6 +2423,11 @@ export class Hud {
       const badge = row.querySelector('.wind-badge') as HTMLElement;
       const name = row.querySelector('.player-name') as HTMLElement;
       const dealerTag = row.querySelector('.dealer-badge') as HTMLElement;
+      const dot = row.querySelector('.presence-dot') as HTMLElement;
+      const presence = this.playerPresence[pid] ?? PlayerPresence.Online;
+      dot.className = `presence-dot ${presence}`;
+      dot.title = this.playerPresenceLabel(presence);
+      dot.setAttribute('aria-label', this.playerPresenceLabel(presence));
       badge.textContent = WIND_CHARS[winds[i]] ?? '东';
       dealerTag.classList.toggle('hidden', pid !== view.dealerId);
       const playerName = snap.scoreboard?.names[pid]?.trim() ?? '';
@@ -2646,11 +2680,13 @@ export class Hud {
   showToast(message: string, tone: ToastTone = ToastTone.Info): void {
     this.toast.textContent = message;
     this.toast.classList.toggle('error', tone === ToastTone.Error);
+    this.toast.classList.toggle('alert', tone === ToastTone.Alert);
     this.toast.classList.add('show');
     if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
+    const duration = tone === ToastTone.Alert ? 2000 : 2600;
     this.toastTimer = window.setTimeout(() => {
       this.toast.classList.remove('show');
-    }, 2600);
+    }, duration);
   }
 
   /** 座位称呼：有昵称时只显示昵称，本地模式无昵称时退回座位称呼。 */
