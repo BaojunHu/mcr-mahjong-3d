@@ -19,10 +19,20 @@ android {
         versionCode appVersionCode
         versionName appVersionName
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        // 仅打包 64 位 ARM（现代安卓/鸿蒙手机均为 arm64），显著减小内嵌 Node 运行时体积
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    packaging {
+        jniLibs {
+            // 压缩 .so 入库并在安装时解压，降低 370MB+ 的 Node 运行时 APK 下载体积
+            useLegacyPackaging = true
         }
     }
     signingConfigs {
