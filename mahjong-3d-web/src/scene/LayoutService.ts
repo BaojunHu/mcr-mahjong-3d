@@ -15,6 +15,34 @@ export interface TilePlacement extends TileTransform {
   ownerId: string;
 }
 
+const CENTER_PLATE_SIZE_MIN_PERCENT = 80;
+const CENTER_PLATE_SIZE_MAX_PERCENT = 200;
+const CENTER_PLATE_SIZE_DEFAULT_PERCENT = 150;
+let centerPlateSizePercent = CENTER_PLATE_SIZE_DEFAULT_PERCENT;
+
+/** 调试：设置中央转盘大小百分比（80~200，100 为原始尺寸；默认 150）；传 null 恢复默认 */
+export function setCenterPlateSizePercent(percent: number | null): void {
+  if (percent === null || !Number.isFinite(percent)) {
+    centerPlateSizePercent = CENTER_PLATE_SIZE_DEFAULT_PERCENT;
+  } else {
+    centerPlateSizePercent = THREE.MathUtils.clamp(
+      percent,
+      CENTER_PLATE_SIZE_MIN_PERCENT,
+      CENTER_PLATE_SIZE_MAX_PERCENT,
+    );
+  }
+}
+
+/** 当前中央转盘大小百分比 */
+export function getCenterPlateSizePercent(): number {
+  return Math.round(centerPlateSizePercent);
+}
+
+/** 当前中央转盘边长（世界坐标） */
+export function getCenterPlateWorldSize(): number {
+  return TABLE.plateSize * (centerPlateSizePercent / 100);
+}
+
 export const VIEWER_DISCARD_ZONE = {
   xMin: -1.95,
   xMax: 1.95,
@@ -145,7 +173,7 @@ function riverGridStartZ(scale: number, cols: number): number {
   const halfW = (TILE.w * scale) / 2;
   const halfH = (TILE.h * scale) / 2;
   const xOuter = ((cols - 1) / 2) * (TILE.w * scale + RIVER_COL_GAP) + halfW;
-  return Math.max(xOuter + halfH + RIVER_CORNER_GAP, halfH + TABLE.plateSize / 2 + RIVER_PLATE_GAP);
+  return Math.max(xOuter + halfH + RIVER_CORNER_GAP, halfH + getCenterPlateWorldSize() / 2 + RIVER_PLATE_GAP);
 }
 
 function riverGridOuterZ(scale: number, cols: number): number {

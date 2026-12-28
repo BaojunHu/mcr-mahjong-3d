@@ -307,6 +307,8 @@ export class MahjongSession {
       getRiverSizePercent: () => this.scene.getRiverSizePercent(),
       onRevealSizeChange: (percent) => this.scene.setRevealSizePercent(percent),
       getRevealSizePercent: () => this.scene.getRevealSizePercent(),
+      onCenterPlateSizeChange: (percent) => this.scene.setCenterPlateSizePercent(percent),
+      getCenterPlateSizePercent: () => this.scene.getCenterPlateSizePercent(),
       onUiSound: (sound) => this.voice.playSystem(sound),
     });
     this.hud.configureRoomModal(this.mode);

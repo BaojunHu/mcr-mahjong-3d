@@ -1165,11 +1165,12 @@ function drawFeltNames(
   const radius = FELT_NAME_RADIUS * pxPerWorld;
   const cx = w / 2;
   const cy = h / 2;
+  // 四个座位的昵称都保持水平正对当前观看玩家，避免左右/对家方向文字倒置
   const seats = [
-    { x: cx, y: cy + radius, rotation: 0 },
-    { x: cx + radius, y: cy, rotation: -Math.PI / 2 },
-    { x: cx, y: cy - radius, rotation: Math.PI },
-    { x: cx - radius, y: cy, rotation: Math.PI / 2 },
+    { x: cx, y: cy + radius },
+    { x: cx + radius, y: cy },
+    { x: cx, y: cy - radius },
+    { x: cx - radius, y: cy },
   ];
   for (let rel = 0; rel < 4; rel += 1) {
     const raw = seatLabels[rel];
@@ -1179,7 +1180,6 @@ function drawFeltNames(
     const seat = seats[rel];
     ctx.save();
     ctx.translate(seat.x, seat.y);
-    ctx.rotate(seat.rotation);
     drawPressedFeltName(ctx, label, style, k, pxPerWorld);
     ctx.restore();
   }

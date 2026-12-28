@@ -186,7 +186,7 @@
 
 /* ---------- 座位记分条：顶栏中央四个人名牌 ---------- */
 #ui .players.panel {
-  display: block;
+  display: none;
   position: absolute;
   top: calc(54px + var(--safe-area-inset-top, env(safe-area-inset-top)));
   left: calc(8px + var(--safe-area-inset-left, env(safe-area-inset-left)));
@@ -422,7 +422,8 @@ html:not(.compact-ui) #ui .player-row {
 #ui .menu-drawer {
   position: absolute;
   top: 0;
-  left: 0;
+  right: 0;
+  left: auto;
   bottom: auto;
   z-index: 41;
   width: min(300px, calc(var(--app-width) - 48px));
@@ -433,20 +434,23 @@ html:not(.compact-ui) #ui .player-row {
   overflow: hidden;
   /* 抽屉继承自 #ui 的 pointer-events: none，必须显式恢复，否则菜单内按钮与遮罩都点不到 */
   pointer-events: auto;
+  padding-top: var(--safe-area-inset-top, env(safe-area-inset-top));
+  padding-right: var(--safe-area-inset-right, env(safe-area-inset-right));
   background: rgba(9, 24, 19, 0.94);
-  border-right: 1px solid var(--g-line);
+  border-right: 0;
+  border-left: 1px solid var(--g-line);
   box-shadow: var(--g-shadow);
   backdrop-filter: var(--g-blur);
   -webkit-backdrop-filter: var(--g-blur);
   transform: scale(var(--fit-scale, 1));
-  transform-origin: left top;
+  transform-origin: right top;
   animation: gDrawerIn 0.4s var(--g-ease) both;
 }
 
 @keyframes gDrawerIn {
   from {
     opacity: 0;
-    translate: -16px 0;
+    translate: 16px 0;
   }
   to {
     opacity: 1;
@@ -1128,7 +1132,7 @@ html.compact-ui #ui .menu-head {
   padding: 10px 10px 6px 14px;
 }
 
-/* ---------- 视角调试浮层（菜单 → 视角调试） ---------- */
+/* ---------- 视角调整浮层（菜单 → 视角调整） ---------- */
 #ui .view-debug-panel {
   position: absolute;
   top: calc(54px + var(--safe-area-inset-top, env(safe-area-inset-top)));
@@ -1136,6 +1140,9 @@ html.compact-ui #ui .menu-head {
   z-index: 30;
   pointer-events: auto;
   width: min(208px, calc(100vw - 24px));
+  max-height: calc(var(--app-height) - 70px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 10px 12px;
   display: flex;
   flex-direction: column;
@@ -1202,6 +1209,7 @@ html.compact-ui #ui .menu-head {
 html.compact-ui #ui .view-debug-panel {
   top: calc(44px + var(--safe-area-inset-top, env(safe-area-inset-top)));
   width: 190px;
+  max-height: calc(var(--app-height) - 54px);
   padding: 8px 10px;
   gap: 6px;
 }

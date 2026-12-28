@@ -202,6 +202,10 @@ export interface HudCallbacks {
   onRevealSizeChange: (percent: number | null) => void;
   /** 当前终局翻开牌大小百分比 */
   getRevealSizePercent: () => number;
+  /** 调试：调整中央转盘大小百分比（80~200，100 为原始尺寸）；传 null 恢复默认 */
+  onCenterPlateSizeChange: (percent: number | null) => void;
+  /** 当前中央转盘大小百分比 */
+  getCenterPlateSizePercent: () => number;
   /** 界面音效（按钮点击 / 弹窗 / 记分板等） */
   onUiSound: (sound: SystemSound) => void;
 }
@@ -421,6 +425,8 @@ export class Hud {
   private readonly viewDebugRiverValue: HTMLElement;
   private readonly viewDebugRevealSlider: HTMLInputElement;
   private readonly viewDebugRevealValue: HTMLElement;
+  private readonly viewDebugPlateSlider: HTMLInputElement;
+  private readonly viewDebugPlateValue: HTMLElement;
   private menuOpen = false;
   private currentRoute: AppRoute | null = null;
 
@@ -585,9 +591,9 @@ export class Hud {
       this.closeMenu();
       this.callbacks.onOpenPersonalSettings();
     });
-    this.viewDebugToggleBtn = el('button', 'menu-item', '视角调试');
+    this.viewDebugToggleBtn = el('button', 'menu-item', '视角调整');
     this.viewDebugToggleBtn.type = 'button';
-    this.viewDebugToggleBtn.title = '调试：调整镜头视线与桌面的倾角';
+    this.viewDebugToggleBtn.title = '调整镜头视线、手牌、牌河、翻开牌与中央转盘大小';
     this.viewDebugToggleBtn.addEventListener('click', () => {
       this.closeMenu();
       this.toggleViewDebug();
@@ -669,7 +675,7 @@ export class Hud {
     this.menuDrawer.append(menuHead, menuBody);
     this.root.append(this.menuDrawer);
 
-    // 视角调试浮层：实时调整镜头与桌面的夹角，以及自家未公开手牌的倾角
+    // 视角调整浮层：实时调整镜头倾角、手牌倾角、牌河/翻开牌大小与中央转盘大小
     this.viewDebugPanel = el('div', 'view-debug-panel panel hidden');
     const viewDebugHead = el('div', 'view-debug-head');
     this.viewDebugValue = el('span', 'view-debug-value', '');
@@ -735,16 +741,33 @@ export class Hud {
       this.viewDebugRevealValue.textContent = `${percent}%`;
       this.callbacks.onRevealSizeChange(percent);
     });
+    const plateDebugHead = el('div', 'view-debug-head');
+    this.viewDebugPlateValue = el('span', 'view-debug-value', '');
+    plateDebugHead.append(el('span', 'view-debug-label', '转盘大小'), this.viewDebugPlateValue);
+    this.viewDebugPlateSlider = document.createElement('input');
+    this.viewDebugPlateSlider.className = 'view-debug-slider';
+    this.viewDebugPlateSlider.type = 'range';
+    this.viewDebugPlateSlider.min = '80';
+    this.viewDebugPlateSlider.max = '200';
+    this.viewDebugPlateSlider.step = '1';
+    this.viewDebugPlateSlider.value = '150';
+    this.viewDebugPlateSlider.setAttribute('aria-label', '中央转盘大小百分比');
+    this.viewDebugPlateSlider.addEventListener('input', () => {
+      const percent = Number(this.viewDebugPlateSlider.value);
+      this.viewDebugPlateValue.textContent = `${percent}%`;
+      this.callbacks.onCenterPlateSizeChange(percent);
+    });
     const viewDebugFoot = el('div', 'view-debug-foot');
     viewDebugFoot.append(el('span', 'view-debug-hint', '手牌 0° 平放 · 90° 竖立'));
     const viewDebugAuto = el('button', 'view-debug-auto', '默认');
     viewDebugAuto.type = 'button';
-    viewDebugAuto.title = '恢复视角 40°、手牌 75°、默认牌河与翻开牌大小';
+    viewDebugAuto.title = '恢复视角 40°、手牌 75°、转盘 150%、默认牌河与翻开牌大小';
     viewDebugAuto.addEventListener('click', () => {
       this.callbacks.onCameraElevationChange(null);
       this.callbacks.onHandTiltChange(null);
       this.callbacks.onRiverSizeChange(null);
       this.callbacks.onRevealSizeChange(null);
+      this.callbacks.onCenterPlateSizeChange(null);
       this.syncViewDebugSliders();
     });
     viewDebugFoot.append(viewDebugAuto);
@@ -757,6 +780,8 @@ export class Hud {
       this.viewDebugRiverSlider,
       revealDebugHead,
       this.viewDebugRevealSlider,
+      plateDebugHead,
+      this.viewDebugPlateSlider,
       viewDebugFoot,
     );
     this.root.append(this.viewDebugPanel);
@@ -1522,6 +1547,9 @@ export class Hud {
     const revealPercent = Math.max(50, Math.min(200, Math.round(this.callbacks.getRevealSizePercent())));
     this.viewDebugRevealSlider.value = String(revealPercent);
     this.viewDebugRevealValue.textContent = `${revealPercent}%`;
+    const platePercent = Math.max(80, Math.min(200, Math.round(this.callbacks.getCenterPlateSizePercent())));
+    this.viewDebugPlateSlider.value = String(platePercent);
+    this.viewDebugPlateValue.textContent = `${platePercent}%`;
   }
 
   /** 读取弹窗容器可用于放置卡片的内部尺寸 */

@@ -60,6 +60,9 @@ interface MahjongDebugApi {
   /** 调试：设置终局亮牌（对局结束后桌心全部翻开的牌）大小百分比（50~200）；传 null 恢复默认 100% */
   setRevealSizePercent(percent: number | null): void;
   getRevealSizePercent(): number;
+  /** 调试：设置中央转盘大小百分比（80~200，100 为原始尺寸）；传 null 恢复默认 150% */
+  setCenterPlateSizePercent(percent: number | null): void;
+  getCenterPlateSizePercent(): number;
   openMock: () => void;
   openLobby: (options?: { playerName?: string; rooms?: RoomSummary[] }) => void;
   showLobbyRoom: (state: LobbyState) => void;
@@ -190,6 +193,8 @@ function bootApp(): void {
     getRiverSizePercent: () => scene.getRiverSizePercent(),
     setRevealSizePercent: (percent) => scene.setRevealSizePercent(percent),
     getRevealSizePercent: () => scene.getRevealSizePercent(),
+    setCenterPlateSizePercent: (percent) => scene.setCenterPlateSizePercent(percent),
+    getCenterPlateSizePercent: () => scene.getCenterPlateSizePercent(),
     openMock: () => session.hud.openMockModal(),
     openLobby: (options = {}) => {
       if (options.playerName) session.hud.setPlayerName(options.playerName);

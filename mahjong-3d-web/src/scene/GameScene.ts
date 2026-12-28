@@ -4,6 +4,8 @@ import { FeltTheme, RoundPhase, TileSpecialFace, TileZone, Wind } from '../net/e
 import type { GameSnapshot } from '../net/protocol';
 import {
   buildRenderModel,
+  getCenterPlateSizePercent,
+  getCenterPlateWorldSize,
   getRevealSizePercent,
   getRiverSizePercent,
   getViewerHandTiltDeg,
@@ -11,6 +13,7 @@ import {
   playerYaw,
   seatHandOrigin,
   seatSideTagAnchor,
+  setCenterPlateSizePercent,
   setRevealSizePercent,
   setRiverSizePercent,
   setViewerHandTiltDeg,
@@ -137,6 +140,7 @@ export class GameScene {
   private centerMat: THREE.MeshStandardMaterial;
   private centerPlateBody: THREE.Mesh | null = null;
   private centerPlateSurface: THREE.Mesh | null = null;
+  private centerPlateWorldSize = 0;
   private centerKey = '';
   private feltMaterial: THREE.MeshStandardMaterial | null = null;
   private feltTheme: FeltTheme = FeltTheme.Indigo;
@@ -287,17 +291,9 @@ export class GameScene {
       transparent: true,
       alphaTest: 0.02,
     });
-    const plateSize = TABLE.plateSize;
-    const plateShape = roundedRectShape(plateSize, plateSize, 0.1);
-    const plateGeo = new THREE.ExtrudeGeometry(plateShape, {
-      depth: 0.032,
-      bevelEnabled: true,
-      bevelThickness: 0.01,
-      bevelSize: 0.01,
-      bevelSegments: 2,
-      curveSegments: 10,
-    });
-    plateGeo.rotateX(-Math.PI / 2);
+    const plateSize = getCenterPlateWorldSize();
+    this.centerPlateWorldSize = plateSize;
+    const plateGeo = this.buildCenterPlateGeometry(plateSize);
     const plateBody = new THREE.Mesh(
       plateGeo,
       new THREE.MeshStandardMaterial({
@@ -322,6 +318,35 @@ export class GameScene {
     this.bindResize();
     this.resize();
     requestAnimationFrame(this.frame);
+  }
+
+  private buildCenterPlateGeometry(plateSize: number): THREE.ExtrudeGeometry {
+    const cornerRadius = Math.max(0.08, (plateSize / TABLE.plateSize) * 0.1);
+    const plateShape = roundedRectShape(plateSize, plateSize, cornerRadius);
+    const plateGeo = new THREE.ExtrudeGeometry(plateShape, {
+      depth: 0.032,
+      bevelEnabled: true,
+      bevelThickness: 0.01,
+      bevelSize: 0.01,
+      bevelSegments: 2,
+      curveSegments: 10,
+    });
+    plateGeo.rotateX(-Math.PI / 2);
+    return plateGeo;
+  }
+
+  private applyCenterPlateSize(): void {
+    const size = getCenterPlateWorldSize();
+    if (Math.abs(size - this.centerPlateWorldSize) < 1e-6) return;
+    this.centerPlateWorldSize = size;
+    if (this.centerPlateBody) {
+      this.centerPlateBody.geometry.dispose();
+      this.centerPlateBody.geometry = this.buildCenterPlateGeometry(size);
+    }
+    if (this.centerPlateSurface) {
+      this.centerPlateSurface.geometry.dispose();
+      this.centerPlateSurface.geometry = new THREE.PlaneGeometry(size, size);
+    }
   }
 
   private buildLights(): void {
@@ -783,6 +808,18 @@ export class GameScene {
   /** 当前终局亮牌大小百分比 */
   getRevealSizePercent(): number {
     return getRevealSizePercent();
+  }
+
+  /** 调试：调整中央转盘大小百分比（80~200，100 为原始尺寸）；传 null 恢复默认 150% */
+  setCenterPlateSizePercent(percent: number | null): void {
+    setCenterPlateSizePercent(percent);
+    this.applyCenterPlateSize();
+    if (this.snapshot) this.applySnapshot(this.snapshot, this.interaction, false);
+  }
+
+  /** 当前中央转盘大小百分比 */
+  getCenterPlateSizePercent(): number {
+    return getCenterPlateSizePercent();
   }
 
   private fitCamera(): void {
