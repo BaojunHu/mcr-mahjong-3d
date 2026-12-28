@@ -8,6 +8,7 @@ import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
 import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
@@ -208,8 +209,8 @@ public class MainActivity extends BridgeActivity {
         }
         bridge.setWebViewClient(new BridgeWebViewClient(bridge) {
             @Override
-            public void onPageStarted(WebView view, String url) {
-                super.onPageStarted(view, url);
+            public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                super.onPageStarted(view, url, favicon);
                 // 加载失败后 WebView 内部错误页可能以同一 URL 再次触发 onPageStarted，此时保留失败标记
                 boolean sameFailedUrl = mainFrameLoadFailed
                         && failedMainFrameUrl != null
@@ -238,12 +239,12 @@ public class MainActivity extends BridgeActivity {
             }
 
             @Override
-            public void onPageLoaded(WebView webView) {
-                super.onPageLoaded(webView);
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
                 if (mainFrameLoadFailed) return;
                 debugLoadCommitted = true;
                 cancelDebugLoadWatchdog();
-                dismissLoadErrorDialog("pageLoaded");
+                dismissLoadErrorDialog("pageFinished");
             }
 
             @Override
