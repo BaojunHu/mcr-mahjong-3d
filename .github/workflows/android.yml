@@ -75,7 +75,7 @@ jobs:
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d ' \r\n\t' | base64 -d > "$RUNNER_TEMP/release.jks"
           chmod 600 "$RUNNER_TEMP/release.jks"
 
-      - name: Build release APK
+      - name: Build debug and release APKs
         working-directory: app/android
         env:
           ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/release.jks
@@ -86,7 +86,7 @@ jobs:
           APP_VERSION_NAME: 1.0.${{ github.run_number }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon --stacktrace
+          ./gradlew assembleDebug assembleRelease --no-daemon --stacktrace
 
       - name: Inspect release APK
         run: |
@@ -98,7 +98,32 @@ jobs:
           BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           "$BUILD_TOOLS/apksigner" verify --print-certs "$APK" | head -n 12
 
-      - name: Upload APK artifact
+      - name: Generate update manifest
+        run: |
+          set -euo pipefail
+          APK=app/android/app/build/outputs/apk/release/app-release.apk
+          SHA=$(sha256sum "$APK" | cut -d' ' -f1)
+          TAG="android-build-${GITHUB_RUN_NUMBER}"
+          APK_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/app-release.apk"
+          cat > "$(dirname "$APK")/update.json" <<JSON
+          {
+            "versionCode": ${GITHUB_RUN_NUMBER},
+            "versionName": "1.0.${GITHUB_RUN_NUMBER}",
+            "apkUrl": "${APK_URL}",
+            "sha256": "${SHA}",
+            "notes": "自动构建版本 1.0.${GITHUB_RUN_NUMBER}"
+          }
+          JSON
+          cat "$(dirname "$APK")/update.json"
+
+      - name: Upload debug APK artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: mcr-mahjong3d-debug-apk
+          path: app/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Upload release APK artifact
         uses: actions/upload-artifact@v7
         with:
           name: mcr-mahjong3d-release-apk
@@ -111,8 +136,13 @@ jobs:
           tag_name: android-build-${{ github.run_number }}
           name: 国标麻将 Android 1.0.${{ github.run_number }}
           body: |
-            自动构建的 release APK（包名 com.mcr.mahjong3d）。
+            自动构建 APK（包名 com.mcr.mahjong3d）。
+            - app-release.apk：正式包
+            - app-debug.apk：调试包（可被 Chrome 远程调试，支持摇一摇设置 Web 资源地址；与正式包签名不同，安装前需先卸载正式包）
             - 提交：${{ github.sha }}
             - 主机手机安装后打开即启动局域网服务，客机用浏览器扫码加入。
-          files: app/android/app/build/outputs/apk/release/app-release.apk
+          files: |
+            app/android/app/build/outputs/apk/release/app-release.apk
+            app/android/app/build/outputs/apk/release/update.json
+            app/android/app/build/outputs/apk/debug/app-debug.apk
           fail_on_unmatched_files: true

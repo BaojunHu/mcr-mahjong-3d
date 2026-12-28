@@ -1,24 +1,272 @@
 package com.mcr.mahjong3d;
 
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
+import android.text.InputType;
 import android.view.WindowManager;
+import android.widget.EditText;
+import android.widget.LinearLayout;
 import androidx.activity.EdgeToEdge;
+import androidx.appcompat.app.AlertDialog;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.CapConfig;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
 
     private static final int REQUEST_LOCAL_NETWORK = 9501;
     private static final String PERMISSION_ACCESS_LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK";
 
+    /** 仅 Debug 包生效的调试入口：摇一摇设置 Web 资源地址（Vite 开发服务） */
+    private static final String DEBUG_PREFS = "debug_settings";
+    private static final String PREF_DEBUG_SERVER_URL = "debug_server_url";
+    private static final String EXTRA_DEBUG_SERVER_URL = "debug_server_url";
+    private static final String DEBUG_SERVER_LOCAL = "local";
+    private static final float SHAKE_THRESHOLD_G = 2.2f;
+    private static final long SHAKE_PEAK_INTERVAL_MS = 250;
+    private static final long SHAKE_WINDOW_MS = 1500;
+    private static final long SHAKE_COOLDOWN_MS = 2500;
+
+    private SensorManager sensorManager;
+    private Sensor accelerometer;
+    private AlertDialog debugDialog;
+    private AppUpdater appUpdater;
+    private int shakePeakCount;
+    private long shakeWindowStartAt;
+    private long lastShakePeakAt;
+    private long lastShakeTriggerAt;
+
+    private final SensorEventListener shakeListener = new SensorEventListener() {
+        @Override
+        public void onSensorChanged(SensorEvent event) {
+            if (event.sensor.getType() != Sensor.TYPE_ACCELEROMETER) return;
+            float x = event.values[0];
+            float y = event.values[1];
+            float z = event.values[2];
+            double g = Math.sqrt(x * x + y * y + z * z) / SensorManager.GRAVITY_EARTH;
+            if (g < SHAKE_THRESHOLD_G) return;
+            long now = SystemClock.elapsedRealtime();
+            if (now - lastShakePeakAt < SHAKE_PEAK_INTERVAL_MS) return;
+            lastShakePeakAt = now;
+            if (now - shakeWindowStartAt > SHAKE_WINDOW_MS) {
+                shakeWindowStartAt = now;
+                shakePeakCount = 0;
+            }
+            shakePeakCount++;
+            if (shakePeakCount < 2) return;
+            shakePeakCount = 0;
+            if (now - lastShakeTriggerAt < SHAKE_COOLDOWN_MS) return;
+            lastShakeTriggerAt = now;
+            showDebugServerDialog();
+        }
+
+        @Override
+        public void onAccuracyChanged(Sensor sensor, int accuracy) {}
+    };
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // 必须在 super.onCreate 之前处理：BridgeActivity 在 onCreate 里创建 Bridge 并读取 config
+        applyDebugServerUrlFromIntent(getIntent());
+        applyDebugServerConfig();
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
         // 主机模式对局期间保持屏幕常亮，避免锁屏后内嵌服务端被系统挂起
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         requestLocalNetworkPermissionIfNeeded();
+        appUpdater = new AppUpdater(this);
+        // 仅正式包自动检查整包更新；debug 包走摇一摇热更新调试
+        if (savedInstanceState == null && !isDebuggable()) {
+            appUpdater.checkForUpdate();
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (appUpdater != null) appUpdater.destroy();
+        super.onDestroy();
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (appUpdater != null && appUpdater.onActivityResult(requestCode)) return;
+        super.onActivityResult(requestCode, resultCode, data);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (!isDebuggable()) return;
+        if (sensorManager == null) {
+            sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
+        }
+        if (accelerometer == null && sensorManager != null) {
+            accelerometer = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+        }
+        if (sensorManager != null && accelerometer != null) {
+            sensorManager.registerListener(shakeListener, accelerometer, SensorManager.SENSOR_DELAY_UI);
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (sensorManager != null) {
+            sensorManager.unregisterListener(shakeListener);
+        }
+        if (debugDialog != null && debugDialog.isShowing()) {
+            debugDialog.dismiss();
+        }
+    }
+
+    @Override
+    public void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (applyDebugServerUrlFromIntent(intent)) {
+            setIntent(intent);
+            recreate();
+        }
+    }
+
+    private boolean isDebuggable() {
+        return (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+    }
+
+    /** 处理 adb 传入的调试地址：--es debug_server_url http://<ip>:5173 或 local（恢复内置资源） */
+    private boolean applyDebugServerUrlFromIntent(Intent intent) {
+        if (!isDebuggable() || intent == null) return false;
+        String raw = intent.getStringExtra(EXTRA_DEBUG_SERVER_URL);
+        if (raw == null) return false;
+        intent.removeExtra(EXTRA_DEBUG_SERVER_URL);
+        String value = raw.trim();
+        SharedPreferences prefs = getSharedPreferences(DEBUG_PREFS, Context.MODE_PRIVATE);
+        if (value.isEmpty() || DEBUG_SERVER_LOCAL.equalsIgnoreCase(value)) {
+            return prefs.edit().remove(PREF_DEBUG_SERVER_URL).commit();
+        }
+        return prefs.edit().putString(PREF_DEBUG_SERVER_URL, normalizeServerUrl(value)).commit();
+    }
+
+    /**
+     * 覆盖 Capacitor 的 server.url：不能直接 webView.loadUrl，否则非 app origin 的页面拿不到 Bridge。
+     * 这里把 assets 里的 capacitor.config.json 复制到 files 目录并注入 server.url，再交给 Bridge。
+     */
+    private void applyDebugServerConfig() {
+        if (!isDebuggable()) return;
+        SharedPreferences prefs = getSharedPreferences(DEBUG_PREFS, Context.MODE_PRIVATE);
+        String serverUrl = prefs.getString(PREF_DEBUG_SERVER_URL, null);
+        if (serverUrl == null || serverUrl.isEmpty()) return;
+        try {
+            JSONObject json = new JSONObject(readAssetText("capacitor.config.json"));
+            JSONObject server = json.optJSONObject("server");
+            if (server == null) {
+                server = new JSONObject();
+                json.put("server", server);
+            }
+            server.put("url", serverUrl);
+            server.put("cleartext", true);
+
+            File debugConfigDir = new File(getFilesDir(), "debug-capacitor");
+            if (!debugConfigDir.exists() && !debugConfigDir.mkdirs()) {
+                throw new IllegalStateException("无法创建调试配置目录");
+            }
+            File debugConfigFile = new File(debugConfigDir, "capacitor.config.json");
+            try (FileOutputStream out = new FileOutputStream(debugConfigFile)) {
+                out.write(json.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            CapConfig debugConfig = CapConfig.loadFromFile(this, debugConfigDir.getAbsolutePath());
+            if (!serverUrl.equals(debugConfig.getServerUrl())) {
+                throw new IllegalStateException("调试配置解析失败");
+            }
+            config = debugConfig;
+        } catch (Exception e) {
+            // 调试地址配置异常时回退内置资源，避免应用无法启动
+            prefs.edit().remove(PREF_DEBUG_SERVER_URL).apply();
+        }
+    }
+
+    private void showDebugServerDialog() {
+        if (!isDebuggable()) return;
+        if (debugDialog != null && debugDialog.isShowing()) return;
+        SharedPreferences prefs = getSharedPreferences(DEBUG_PREFS, Context.MODE_PRIVATE);
+        String current = prefs.getString(PREF_DEBUG_SERVER_URL, "");
+        float density = getResources().getDisplayMetrics().density;
+        int padding = (int) (20 * density);
+
+        EditText input = new EditText(this);
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        input.setSingleLine(true);
+        input.setHint("http://192.168.1.10:5173");
+        input.setText(current);
+        input.setSelection(input.getText().length());
+
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setPadding(padding, (int) (8 * density), padding, 0);
+        container.addView(input);
+
+        String message = current.isEmpty()
+                ? "当前使用内置页面。输入电脑上 Vite 开发服务地址（需与手机处于同一局域网）。"
+                : "当前：" + current + "\n输入新的 Vite 开发服务地址，或恢复内置页面。";
+        debugDialog = new AlertDialog.Builder(this)
+                .setTitle("调试：Web 资源地址")
+                .setMessage(message)
+                .setView(container)
+                .setPositiveButton("加载", (dialog, which) -> {
+                    String raw = input.getText().toString().trim();
+                    if (raw.isEmpty()) {
+                        clearDebugServerUrlAndReload();
+                        return;
+                    }
+                    prefs.edit().putString(PREF_DEBUG_SERVER_URL, normalizeServerUrl(raw)).commit();
+                    recreate();
+                })
+                .setNeutralButton("恢复内置", (dialog, which) -> clearDebugServerUrlAndReload())
+                .setNegativeButton("取消", null)
+                .create();
+        debugDialog.show();
+    }
+
+    private void clearDebugServerUrlAndReload() {
+        getSharedPreferences(DEBUG_PREFS, Context.MODE_PRIVATE).edit().remove(PREF_DEBUG_SERVER_URL).commit();
+        recreate();
+    }
+
+    private String readAssetText(String name) throws Exception {
+        try (InputStream in = getAssets().open(name)) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buffer = new byte[4096];
+            int len;
+            while ((len = in.read(buffer)) != -1) {
+                out.write(buffer, 0, len);
+            }
+            return new String(out.toByteArray(), StandardCharsets.UTF_8);
+        }
+    }
+
+    private static String normalizeServerUrl(String url) {
+        String normalized = url.trim();
+        if (!normalized.startsWith("http://") && !normalized.startsWith("https://")) {
+            normalized = "http://" + normalized;
+        }
+        while (normalized.endsWith("/")) {
+            normalized = normalized.substring(0, normalized.length() - 1);
+        }
+        return normalized;
     }
 
     /** Android 17 (API 37) 起访问局域网需要运行时权限，首次启动时申请 */

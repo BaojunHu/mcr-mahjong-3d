@@ -1,3 +1,5 @@
+import { isNativeHostApp } from '../net/nativeHost';
+
 const FORCE_LANDSCAPE_CLASS = 'force-landscape';
 /** 移动端矮屏（手机横屏 / 竖屏旋转后短边 ≤ 480）时挂在 html 上的紧凑 UI 标记 */
 const COMPACT_UI_CLASS = 'compact-ui';
@@ -346,6 +348,20 @@ export function initMobileLandscape(): void {
   window.matchMedia('(orientation: portrait)').addEventListener?.('change', syncOnOrientationChange);
   window.addEventListener('orientationchange', syncOnOrientationChange);
   window.addEventListener('resize', syncOnOrientationChange);
+
+  // 原生壳已在 AndroidManifest 声明 sensorLandscape，窗口本身就是真横屏，输入法等系统窗口方向随之正确；
+  // 仅在系统忽略方向限制（如大屏设备）实际仍为竖屏时，才启用 CSS 旋转兜底
+  if (isNativeHostApp()) {
+    const enableFallbackIfPortrait = (): void => {
+      if (cssFallbackEnabled || !isPortrait()) return;
+      enableCssFallback();
+    };
+    enableFallbackIfPortrait();
+    window.matchMedia('(orientation: portrait)').addEventListener?.('change', enableFallbackIfPortrait);
+    window.addEventListener('orientationchange', enableFallbackIfPortrait);
+    window.addEventListener('resize', enableFallbackIfPortrait);
+    return;
+  }
 
   if (isIosDevice() || !hasNativeOrientationLock()) {
     enableCssFallback();
