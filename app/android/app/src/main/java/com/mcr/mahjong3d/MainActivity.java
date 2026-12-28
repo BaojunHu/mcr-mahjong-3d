@@ -97,7 +97,7 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
-    protected void onDestroy() {
+    public void onDestroy() {
         if (appUpdater != null) appUpdater.destroy();
         super.onDestroy();
     }
@@ -109,7 +109,7 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
-    protected void onResume() {
+    public void onResume() {
         super.onResume();
         if (!isDebuggable()) return;
         if (sensorManager == null) {
@@ -124,7 +124,7 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
-    protected void onPause() {
+    public void onPause() {
         super.onPause();
         if (sensorManager != null) {
             sensorManager.unregisterListener(shakeListener);
