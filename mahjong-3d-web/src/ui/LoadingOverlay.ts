@@ -1,4 +1,5 @@
 import type { VoicePreloadProgress } from '../audio/voicePreloader';
+import { debugLog } from '../debug/debugLog';
 
 export interface LoadingOverlayOptions {
   /** 资源加载完成后自动进入时回调（用于隐藏界面） */
@@ -104,6 +105,7 @@ export class LoadingOverlay {
       progress.failed > 0
         ? `语音资源已加载（${progress.failed} 条下载失败，将按需重试）`
         : '语音资源已就绪';
+    debugLog('overlay', `preload finish done=${progress.done}/${progress.total} failed=${progress.failed}`);
     // 短暂停留展示 100% 后自动进入
     window.setTimeout(() => this.enter(), 320);
   }
@@ -111,6 +113,7 @@ export class LoadingOverlay {
   hide(): void {
     if (this.hiding) return;
     this.hiding = true;
+    debugLog('overlay', 'hide');
     this.root.classList.add('leaving');
     window.setTimeout(() => {
       this.root.classList.add('hidden');

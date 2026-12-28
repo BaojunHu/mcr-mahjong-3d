@@ -121,6 +121,7 @@ function bootApp(): void {
     throw new Error('页面缺少 #scene 或 #ui 容器');
   }
 
+  const sceneStartedAt = performance.now();
   try {
     scene = new GameScene(canvas);
   } catch (err) {
@@ -129,9 +130,12 @@ function bootApp(): void {
     );
     throw err;
   }
+  debugLog('boot', `GameScene init ${Math.round(performance.now() - sceneStartedAt)}ms`);
 
   const audio = new AudioManager();
+  const sessionStartedAt = performance.now();
   session = new MahjongSession(scene, audio, uiRoot);
+  debugLog('boot', `MahjongSession init ${Math.round(performance.now() - sessionStartedAt)}ms`);
 
   debugLog('boot', `scene & session ready in ${Math.round(performance.now() - bootStartedAt)}ms`);
 
@@ -212,17 +216,31 @@ function bootApp(): void {
 
   if (loadingOverlay) {
     const overlay = loadingOverlay;
+    debugLog('overlay', 'start voice preload');
     void preloadVoiceClips((progress) => overlay.setProgress(progress)).then((progress) => overlay.finish(progress));
   }
 
   void session.start();
 }
 
-requestAnimationFrame(() => {
-  requestAnimationFrame(() => {
+// 等待加载层至少完成一次真实绘制后再释放原生启动屏并开始重初始化，避免主线程阻塞导致白屏
+function scheduleBoot(): void {
+  let started = false;
+  const start = (): void => {
+    if (started) return;
+    started = true;
+    debugLog('boot', 'overlay painted, start init');
     notifyNativeSplashReady();
-    window.setTimeout(bootApp, 0);
+    window.setTimeout(bootApp, 16);
+  };
+  window.requestAnimationFrame(() => {
+    window.requestAnimationFrame(() => {
+      window.setTimeout(start, 60);
+    });
   });
-});
+  window.setTimeout(start, 400);
+}
+
+scheduleBoot();
 
 export { session, scene };
