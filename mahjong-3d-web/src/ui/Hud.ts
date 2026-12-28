@@ -389,11 +389,8 @@ export class Hud {
   private readonly roomBotLevelButtons: HTMLButtonElement[] = [];
   private readonly roomFeltButtons: HTMLButtonElement[] = [];
   private readonly roomSound: HTMLInputElement;
-  private readonly nameModal: HTMLElement;
-  private readonly namePromptInput: HTMLInputElement;
   private readonly genderButtons: HTMLButtonElement[] = [];
   private playerGender: PlayerGender | null = null;
-  private namePromptConfirm: ((name: string) => void) | null = null;
   private roomWind: Wind = Wind.East;
   private roomBotLevel: BotLevel = BotLevel.Easy;
   private roomFeltTheme: FeltTheme = DEFAULT_FELT_THEME;
@@ -1206,47 +1203,6 @@ export class Hud {
     this.confirmModal.append(confirmCard);
     this.root.append(this.confirmModal);
 
-    // 创建 / 加入房间前的昵称确认弹窗
-    this.nameModal = el('div', 'modal-backdrop hidden name-modal');
-    const nameCard = el('div', 'room-card name-card panel');
-    const nameHead = el('div', 'room-head');
-    nameHead.append(
-      el('div', 'result-kicker', 'PLAYER PROFILE'),
-      el('h2', 'room-title', '确认你的昵称与性别'),
-      el('p', 'room-subtitle', '加入对局前请确认昵称与性别（性别决定对局中的语音音色），确认后会记住，下次无需再次填写。'),
-    );
-    const nameField = el('label', 'lobby-name-field name-field');
-    nameField.append(el('span', 'lobby-field-label', '昵称（必填）'));
-    this.namePromptInput = el('input', 'lobby-name-input');
-    this.namePromptInput.type = 'text';
-    this.namePromptInput.maxLength = 24;
-    this.namePromptInput.required = true;
-    this.namePromptInput.placeholder = '请输入你的昵称';
-    this.namePromptInput.addEventListener('animationend', () => {
-      this.namePromptInput.classList.remove('shake');
-    });
-    this.namePromptInput.addEventListener('keydown', (ev) => {
-      if (ev.key === 'Enter') {
-        ev.preventDefault();
-        this.submitNamePrompt();
-      } else if (ev.key === 'Escape') {
-        ev.preventDefault();
-        this.hideNamePrompt();
-      }
-    });
-    nameField.append(this.namePromptInput);
-    const nameActions = el('div', 'room-actions');
-    const nameCancel = el('button', 'btn ghost', '取消');
-    nameCancel.type = 'button';
-    nameCancel.addEventListener('click', () => this.hideNamePrompt());
-    const nameConfirm = el('button', 'btn primary', '确认并继续');
-    nameConfirm.type = 'button';
-    nameConfirm.addEventListener('click', () => this.submitNamePrompt());
-    nameActions.append(nameCancel, nameConfirm);
-    nameCard.append(nameHead, nameField, this.buildGenderField(), nameActions);
-    this.nameModal.append(nameCard);
-    this.root.append(this.nameModal);
-
     // 联机大厅 / 等待房间（全屏页面）
     this.lobbyModal = el('div', 'lobby-page hidden');
     this.startLobbyInkFx(this.lobbyModal);
@@ -1291,9 +1247,6 @@ export class Hud {
     this.lobbyNameInput.maxLength = 24;
     this.lobbyNameInput.required = true;
     this.lobbyNameInput.placeholder = '输入昵称';
-    this.lobbyNameInput.addEventListener('animationend', () => {
-      this.lobbyNameInput.classList.remove('shake');
-    });
     this.lobbyNameInput.addEventListener('input', () => {
       this.callbacks.onPlayerNameChange(this.lobbyNameInput.value.trim());
     });
@@ -1308,11 +1261,11 @@ export class Hud {
     lobbyCreate.type = 'button';
     lobbyCreate.addEventListener('click', () => {
       if (!this.lobbyNameInput.value.trim()) {
-        this.rejectEmptyName(this.lobbyNameInput, '请输入昵称后再创建房间');
+        this.showToast('请输入昵称后再创建房间', ToastTone.Error);
         return;
       }
       if (!this.playerGender) {
-        this.rejectGender(this.lobbyListView);
+        this.showToast('请先选择性别后再创建房间', ToastTone.Error);
         return;
       }
       this.callbacks.onCreateRoom();
@@ -1614,7 +1567,6 @@ export class Hud {
       [this.roomModal, '.room-card'],
       [this.personalModal, '.room-card'],
       [this.confirmModal, '.room-card'],
-      [this.nameModal, '.room-card'],
       [this.mockModal, '.mock-card'],
       [this.remainingModal, '.remaining-card'],
       [this.modal, '.rc-a'],
@@ -1797,67 +1749,12 @@ export class Hud {
     this.syncGenderButtons();
   }
 
-  /** 未选择性别时的提示：抖动该区域内的性别选择器并弹出提示 */
-  private rejectGender(scope: HTMLElement): void {
-    this.showToast('请先选择性别后再继续', ToastTone.Error);
-    const group = scope.querySelector<HTMLElement>('.gender-seg');
-    if (!group) return;
-    group.classList.remove('shake');
-    void group.offsetWidth;
-    group.classList.add('shake');
-  }
-
   setPlayerName(name: string): void {
     if (document.activeElement !== this.lobbyNameInput) this.lobbyNameInput.value = name;
   }
 
   getPlayerName(): string {
     return this.lobbyNameInput.value.trim();
-  }
-
-  focusPlayerNameInput(): void {
-    this.lobbyNameInput.focus();
-  }
-
-  promptPlayerName(initial: string, onConfirm: (name: string) => void): void {
-    this.namePromptInput.value = initial.trim().slice(0, 24);
-    this.namePromptConfirm = onConfirm;
-    this.nameModal.classList.remove('hidden');
-    this.fitModalCard(this.nameModal.querySelector<HTMLElement>('.room-card'));
-    window.requestAnimationFrame(() => {
-      this.namePromptInput.focus();
-      this.namePromptInput.select();
-    });
-  }
-
-  private hideNamePrompt(): void {
-    this.nameModal.classList.add('hidden');
-    this.namePromptConfirm = null;
-  }
-
-  private rejectEmptyName(input: HTMLInputElement, message: string): void {
-    this.showToast(message, ToastTone.Error);
-    input.focus();
-    input.classList.remove('shake');
-    void input.offsetWidth;
-    input.classList.add('shake');
-  }
-
-  private submitNamePrompt(): void {
-    const name = this.namePromptInput.value.trim().slice(0, 24);
-    if (!name) {
-      this.rejectEmptyName(this.namePromptInput, '请输入昵称后再继续');
-      return;
-    }
-    if (!this.playerGender) {
-      this.rejectGender(this.nameModal);
-      return;
-    }
-    const onConfirm = this.namePromptConfirm;
-    this.nameModal.classList.add('hidden');
-    this.namePromptConfirm = null;
-    this.setPlayerName(name);
-    onConfirm?.(name);
   }
 
   setLobbyConnection(text: string, state: ConnectionStatus = ConnectionStatus.Offline): void {

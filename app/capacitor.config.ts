@@ -10,6 +10,7 @@ const config: CapacitorConfig = {
   },
   android: {
     allowMixedContent: true,
+    backgroundColor: '#F5EDDC',
   },
   plugins: {
     Nodejs: {

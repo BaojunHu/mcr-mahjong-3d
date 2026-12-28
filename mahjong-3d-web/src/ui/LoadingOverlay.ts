@@ -6,7 +6,8 @@ export interface LoadingOverlayOptions {
 }
 
 /**
- * 启动资源加载界面：展示语音资源下载百分比，加载完成后自动进入。
+ * 启动资源加载界面：方案 A 水墨牌匾（横屏）。
+ * 宣纸底 + 朱红「麻」印章 + 宋体标题 + 四风落款，原生启动屏退出后无缝衔接。
  */
 export class LoadingOverlay {
   private readonly root: HTMLDivElement;
@@ -23,33 +24,59 @@ export class LoadingOverlay {
     root.setAttribute('role', 'dialog');
     root.setAttribute('aria-label', '游戏资源加载中');
 
+    const winds = document.createElement('div');
+    winds.className = 'loading-winds';
+    winds.setAttribute('aria-hidden', 'true');
+    for (const wind of ['東', '南', '西', '北']) {
+      const item = document.createElement('span');
+      item.textContent = wind;
+      winds.append(item);
+    }
+
     const card = document.createElement('div');
     card.className = 'loading-card';
+
+    const brand = document.createElement('div');
+    brand.className = 'loading-brand';
 
     const mark = document.createElement('div');
     mark.className = 'loading-mark';
     mark.textContent = '麻';
 
+    const copy = document.createElement('div');
+    copy.className = 'loading-copy';
+
     const title = document.createElement('h1');
     title.className = 'loading-title';
-    title.textContent = '国标麻将 · 3D';
+    title.textContent = '国标麻将';
 
-    const sub = document.createElement('div');
-    sub.className = 'loading-sub';
-    sub.textContent = '正在加载语音资源…';
+    const rule = document.createElement('div');
+    rule.className = 'loading-rule';
 
+    const tagline = document.createElement('div');
+    tagline.className = 'loading-tagline';
+    tagline.textContent = '国标四人牌桌 · 东南西北';
+
+    const progress = document.createElement('div');
+    progress.className = 'loading-progress';
     const bar = document.createElement('div');
     bar.className = 'loading-bar';
     const fill = document.createElement('div');
     fill.className = 'loading-bar-fill';
     bar.append(fill);
-
     const percentText = document.createElement('div');
     percentText.className = 'loading-count';
     percentText.textContent = '0%';
+    progress.append(bar, percentText);
 
-    card.append(mark, title, sub, bar, percentText);
-    root.append(card);
+    const sub = document.createElement('div');
+    sub.className = 'loading-sub';
+    sub.textContent = '正在加载语音资源…';
+
+    copy.append(title, rule, tagline, progress, sub);
+    brand.append(mark, copy);
+    card.append(brand);
+    root.append(winds, card);
     parent.append(root);
 
     this.root = root;
@@ -74,9 +101,10 @@ export class LoadingOverlay {
   /** 预取结束：展示结果并自动进入游戏 */
   finish(progress: VoicePreloadProgress): void {
     this.setProgress(progress);
-    this.sub.textContent = progress.failed > 0
-      ? `语音资源已加载（${progress.failed} 条下载失败，将按需重试）`
-      : '语音资源已就绪';
+    this.sub.textContent =
+      progress.failed > 0
+        ? `语音资源已加载（${progress.failed} 条下载失败，将按需重试）`
+        : '语音资源已就绪';
     // 短暂停留展示 100% 后自动进入
     window.setTimeout(() => this.enter(), 320);
   }

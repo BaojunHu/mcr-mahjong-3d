@@ -1980,7 +1980,10 @@ html.compact-ui .seat-ting-mark {
 
 @media (max-width: 760px) and (orientation: portrait) {
   html:not(.force-landscape) .lobby-page {
-    padding: max(16px, var(--safe-area-inset-top, env(safe-area-inset-top))) 12px calc(16px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom)));
+    padding: max(16px, var(--safe-area-inset-top, env(safe-area-inset-top)))
+      max(12px, var(--safe-area-inset-right, env(safe-area-inset-right)))
+      calc(16px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom)))
+      max(12px, var(--safe-area-inset-left, env(safe-area-inset-left)));
   }
 
   html:not(.force-landscape) .lobby-top {
@@ -2032,7 +2035,10 @@ html.compact-ui .seat-ting-mark {
   z-index: 45;
   pointer-events: auto;
   overflow-y: auto;
-  padding: clamp(16px, 3vw, 36px);
+  padding: max(clamp(16px, 3vw, 36px), var(--safe-area-inset-top, env(safe-area-inset-top)))
+    max(clamp(16px, 3vw, 36px), var(--safe-area-inset-right, env(safe-area-inset-right)))
+    max(clamp(16px, 3vw, 36px), var(--safe-area-inset-bottom, env(safe-area-inset-bottom)))
+    max(clamp(16px, 3vw, 36px), var(--safe-area-inset-left, env(safe-area-inset-left)));
   color: var(--lobby-ink);
   scrollbar-color: rgba(247, 239, 224, 0.35) transparent;
   background:
@@ -2064,8 +2070,7 @@ html.compact-ui .seat-ting-mark {
   background: rgba(255, 180, 120, 0.35);
 }
 
-.lobby-page button:focus-visible,
-.lobby-page input:focus-visible {
+.lobby-page button:focus-visible {
   outline: 2px solid #ffb88f;
   outline-offset: 2px;
 }
@@ -2906,7 +2911,10 @@ html.compact-ui .seat-ting-mark {
 
 @media (max-width: 640px) and (orientation: portrait) {
   html:not(.force-landscape) .lobby-page {
-    padding: max(14px, var(--safe-area-inset-top, env(safe-area-inset-top))) 12px calc(18px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom)));
+    padding: max(14px, var(--safe-area-inset-top, env(safe-area-inset-top)))
+      max(12px, var(--safe-area-inset-right, env(safe-area-inset-right)))
+      calc(18px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom)))
+      max(12px, var(--safe-area-inset-left, env(safe-area-inset-left)));
   }
 
   html:not(.force-landscape) .lobby-top {
@@ -5368,7 +5376,10 @@ html.compact-ui .score-empty {
 
 /* ---------- 联机大厅：列表视图（手机横屏一屏放完，说明文案让位给按钮） ---------- */
 html.compact-ui .lobby-page {
-  padding: 8px 10px calc(8px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom)));
+  padding: max(8px, var(--safe-area-inset-top, env(safe-area-inset-top)))
+    max(10px, var(--safe-area-inset-right, env(safe-area-inset-right)))
+    calc(8px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom)))
+    max(10px, var(--safe-area-inset-left, env(safe-area-inset-left)));
 }
 
 html.compact-ui .lobby-shell {

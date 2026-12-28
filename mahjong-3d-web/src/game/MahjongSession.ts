@@ -226,7 +226,6 @@ export class MahjongSession {
   private currentRoute: AppRoute = AppRoute.Lobby;
   private playerName = loadPlayerName();
   private playerGender: PlayerGender | null = loadPlayerGender();
-  private confirmedPlayerName = this.playerName;
   private muted = true;
   private disposed = false;
   private tingCacheKey = '';
@@ -436,6 +435,7 @@ export class MahjongSession {
 
   private onPlayerNameChange(name: string): void {
     this.playerName = name;
+    savePlayerName(name);
   }
 
   private onPlayerGenderChange(gender: PlayerGender): void {
@@ -443,23 +443,20 @@ export class MahjongSession {
     savePlayerGender(gender);
   }
 
-  private ensureConfirmedPlayerName(onReady: (name: string) => void): void {
-    const fromHud = this.hud.getPlayerName();
-    const candidate = (fromHud || this.playerName).trim().slice(0, 24);
-    const cached = this.confirmedPlayerName.trim().slice(0, 24);
-    if (cached && candidate === cached && this.playerGender) {
-      this.playerName = cached;
-      onReady(cached);
-      return;
+  /** 校验大厅里填写的昵称/性别，缺失时只弹 toast；通过后写入缓存供建房/加入使用 */
+  private requirePlayerProfile(): { name: string; gender: PlayerGender } | null {
+    const name = (this.hud.getPlayerName() || this.playerName).trim().slice(0, 24);
+    if (!name) {
+      this.hud.showToast('请输入昵称后再继续', ToastTone.Error);
+      return null;
     }
-    this.hud.promptPlayerName(candidate, (name) => {
-      const confirmed = name.trim().slice(0, 24);
-      if (!confirmed) return;
-      this.playerName = confirmed;
-      this.confirmedPlayerName = confirmed;
-      savePlayerName(confirmed);
-      onReady(confirmed);
-    });
+    if (!this.playerGender) {
+      this.hud.showToast('请先选择性别后再继续', ToastTone.Error);
+      return null;
+    }
+    this.playerName = name;
+    savePlayerName(name);
+    return { name, gender: this.playerGender };
   }
 
   private onClickCreateRoom(): void {
@@ -468,10 +465,9 @@ export class MahjongSession {
       return;
     }
     if (this.mode === AppMode.Remote) {
-      this.ensureConfirmedPlayerName(() => {
-        this.hud.hideLobby();
-        this.openRoomSettings();
-      });
+      if (!this.requirePlayerProfile()) return;
+      this.hud.hideLobby();
+      this.openRoomSettings();
       return;
     }
     this.openRoomSettings();
@@ -493,11 +489,9 @@ export class MahjongSession {
       this.hud.showToast('你已在房间中，请先离开当前房间', ToastTone.Error);
       return;
     }
-    this.ensureConfirmedPlayerName((playerName) => {
-      const gender = this.playerGender;
-      if (!gender) return;
-      gateway.joinRoom(roomId, playerName, gender);
-    });
+    const profile = this.requirePlayerProfile();
+    if (!profile) return;
+    gateway.joinRoom(roomId, profile.name, profile.gender);
   }
 
   private onRemoteRoomState(state: LobbyState | null): void {
@@ -798,21 +792,19 @@ export class MahjongSession {
     this.applyEffectiveFeltTheme();
     this.hud.hideRoomSettings();
     if (this.mode === AppMode.Remote) {
-      this.ensureConfirmedPlayerName((playerName) => {
-        const gender = this.playerGender;
-        if (!gender) return;
-        const payloadSettings = {
-          requireEightFan: settings.requireEightFan,
-          roundWind: settings.roundWind,
-          botLevel: settings.botLevel ?? BotLevel.Easy,
-          feltTheme: settings.feltTheme,
-          soundEnabled: settings.soundEnabled ?? false,
-        };
-        this.remoteGateway?.createRoom({
-          playerName,
-          gender,
-          settings: payloadSettings,
-        });
+      const profile = this.requirePlayerProfile();
+      if (!profile) return;
+      const payloadSettings = {
+        requireEightFan: settings.requireEightFan,
+        roundWind: settings.roundWind,
+        botLevel: settings.botLevel ?? BotLevel.Easy,
+        feltTheme: settings.feltTheme,
+        soundEnabled: settings.soundEnabled ?? false,
+      };
+      this.remoteGateway?.createRoom({
+        playerName: profile.name,
+        gender: profile.gender,
+        settings: payloadSettings,
       });
       return;
     }
