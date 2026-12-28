@@ -36,7 +36,7 @@ import org.json.JSONObject;
 
 /**
  * 整包自动更新：从 GitHub Release 获取 update.json，下载并校验 APK 后拉起系统安装。
- * 仅在正式包启用，debug 包保持调试热更新流程。
+ * 正式包走自动下载安装；debug 包只检查并提示，便于通过日志验证更新链路。
  */
 class AppUpdater {
 
@@ -65,10 +65,16 @@ class AppUpdater {
         this.activity = activity;
     }
 
-    /** 启动时静默检查版本，发现新版本弹窗提示 */
+    /** 启动时检查版本，发现新版本弹窗提示；debug 包仅提示不安装 */
     void checkForUpdate() {
-        if (checking || downloading) return;
+        if (checking || downloading) {
+            NativeLog.log("update", "已有检查/下载任务进行中，跳过本次触发");
+            return;
+        }
         checking = true;
+        boolean debugBuild = isDebuggable();
+        long currentVersion = getCurrentVersionCode();
+        NativeLog.log("update", "开始检查更新 debug=" + debugBuild + " currentVersionCode=" + currentVersion);
         executor.execute(() -> {
             UpdateInfo info = fetchManifest();
             if (destroyed) {
@@ -77,9 +83,25 @@ class AppUpdater {
             }
             activity.runOnUiThread(() -> {
                 checking = false;
-                if (destroyed || info == null) return;
-                if (info.versionCode <= getCurrentVersionCode()) return;
-                showUpdateDialog(info);
+                if (destroyed) return;
+                if (info == null) {
+                    NativeLog.log("update", "检查更新失败：无法获取或解析版本清单");
+                    return;
+                }
+                NativeLog.log(
+                        "update",
+                        "清单 versionCode="
+                                + info.versionCode
+                                + " versionName="
+                                + info.versionName
+                                + " apkUrl="
+                                + info.apkUrl);
+                if (info.versionCode <= getCurrentVersionCode()) {
+                    NativeLog.log("update", "已是最新版本，无需更新");
+                    return;
+                }
+                NativeLog.log("update", "发现新版本 " + info.versionName);
+                showUpdateDialog(info, debugBuild);
             });
         });
     }
@@ -89,6 +111,7 @@ class AppUpdater {
         if (requestCode != REQUEST_INSTALL_PERMISSION || pendingInstallInfo == null) return false;
         UpdateInfo info = pendingInstallInfo;
         pendingInstallInfo = null;
+        NativeLog.log("update", "返回安装未知应用授权页，已授权=" + canInstallPackages());
         if (canInstallPackages()) {
             downloadAndInstall(info);
         } else {
@@ -125,14 +148,20 @@ class AppUpdater {
             info.sha256 = json.optString("sha256", "").trim().toLowerCase(Locale.ROOT);
             info.notes = json.optString("notes", "");
             if (info.versionCode <= 0 || TextUtils.isEmpty(info.apkUrl) || TextUtils.isEmpty(info.sha256)) {
+                NativeLog.log("update", "版本清单字段不完整：" + sb);
                 return null;
             }
             return info;
         } catch (Exception e) {
+            NativeLog.log("update", "拉取版本清单异常：" + e.getClass().getSimpleName() + ": " + e.getMessage());
             return null;
         } finally {
             if (conn != null) conn.disconnect();
         }
+    }
+
+    private boolean isDebuggable() {
+        return (activity.getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0;
     }
 
     private HttpURLConnection openConnection(String urlString) throws Exception {
@@ -143,7 +172,9 @@ class AppUpdater {
             conn.setReadTimeout(READ_TIMEOUT_MS);
             conn.setInstanceFollowRedirects(false);
             conn.setRequestProperty("User-Agent", "mcr-mahjong-3d-updater");
+            NativeLog.log("update", "请求 " + current);
             int code = conn.getResponseCode();
+            NativeLog.log("update", "HTTP " + code);
             if (code == HttpURLConnection.HTTP_MOVED_PERM
                     || code == HttpURLConnection.HTTP_MOVED_TEMP
                     || code == HttpURLConnection.HTTP_SEE_OTHER
@@ -174,12 +205,21 @@ class AppUpdater {
         }
     }
 
-    private void showUpdateDialog(UpdateInfo info) {
+    private void showUpdateDialog(UpdateInfo info, boolean debugBuild) {
         if (destroyed || activity.isFinishing()) return;
         String version = TextUtils.isEmpty(info.versionName) ? String.valueOf(info.versionCode) : info.versionName;
         String message = "新版本：" + version;
         if (!TextUtils.isEmpty(info.notes)) {
             message += "\n\n" + info.notes;
+        }
+        if (debugBuild) {
+            message += "\n\n当前为调试包，仅提示不自动安装。";
+            new AlertDialog.Builder(activity)
+                    .setTitle("发现新版本")
+                    .setMessage(message)
+                    .setPositiveButton("知道了", null)
+                    .show();
+            return;
         }
         new AlertDialog.Builder(activity)
                 .setTitle("发现新版本")
@@ -195,8 +235,10 @@ class AppUpdater {
     }
 
     private void startInstall(UpdateInfo info) {
+        NativeLog.log("update", "开始安装流程 versionName=" + info.versionName);
         if (!canInstallPackages()) {
             try {
+                NativeLog.log("update", "无安装未知应用权限，跳转授权页");
                 Intent intent = new Intent(
                         Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                         Uri.parse("package:" + activity.getPackageName()));
@@ -204,6 +246,7 @@ class AppUpdater {
                 activity.startActivityForResult(intent, REQUEST_INSTALL_PERMISSION);
             } catch (Exception e) {
                 pendingInstallInfo = null;
+                NativeLog.log("update", "跳转安装授权页失败：" + e);
                 toast("无法打开安装权限设置");
             }
             return;
@@ -214,6 +257,7 @@ class AppUpdater {
     private void downloadAndInstall(UpdateInfo info) {
         if (destroyed || downloading) return;
         downloading = true;
+        NativeLog.log("update", "开始下载 " + info.apkUrl);
         showProgressDialog();
         executor.execute(() -> {
             File apkFile = new File(new File(activity.getCacheDir(), "updates"), "mahjong-update.apk");
@@ -227,10 +271,13 @@ class AppUpdater {
                     throw new IllegalStateException("无法清理旧更新包");
                 }
                 downloadApk(info, apkFile);
+                NativeLog.log("update", "下载完成，开始校验签名");
                 if (!hasSameSignature(apkFile)) {
                     throw new IllegalStateException("更新包签名不匹配");
                 }
+                NativeLog.log("update", "签名校验通过");
             } catch (Exception e) {
+                NativeLog.log("update", "更新失败：" + e.getClass().getSimpleName() + ": " + e.getMessage());
                 if (apkFile.exists()) apkFile.delete();
                 error = "更新失败：" + (e.getMessage() == null ? "网络异常" : e.getMessage());
             }
@@ -274,6 +321,7 @@ class AppUpdater {
             if (!info.sha256.equalsIgnoreCase(actualSha256)) {
                 throw new IllegalStateException("更新包校验失败");
             }
+            NativeLog.log("update", "SHA-256 校验通过，大小=" + downloaded + " bytes");
         } finally {
             conn.disconnect();
         }
@@ -385,6 +433,7 @@ class AppUpdater {
 
     private void installApk(File apkFile) {
         try {
+            NativeLog.log("update", "拉起系统安装器");
             Uri uri = FileProvider.getUriForFile(
                     activity, activity.getPackageName() + ".fileprovider", apkFile);
             Intent intent = new Intent(Intent.ACTION_VIEW)
@@ -393,6 +442,7 @@ class AppUpdater {
             intent.setClipData(ClipData.newRawUri("apk", uri));
             activity.startActivity(intent);
         } catch (Exception e) {
+            NativeLog.log("update", "拉起安装器失败：" + e);
             toast("无法调起安装程序：" + (e.getMessage() == null ? "未知错误" : e.getMessage()));
         }
     }

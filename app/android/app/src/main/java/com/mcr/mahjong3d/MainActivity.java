@@ -1,9 +1,12 @@
 package com.mcr.mahjong3d;
 
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.hardware.Sensor;
 import android.hardware.SensorEvent;
@@ -16,8 +19,10 @@ import android.text.InputType;
 import android.view.View;
 import android.view.WindowManager;
 import android.webkit.WebView;
+import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.Toast;
 import androidx.activity.EdgeToEdge;
 import androidx.appcompat.app.AlertDialog;
 import androidx.core.graphics.Insets;
@@ -102,9 +107,32 @@ public class MainActivity extends BridgeActivity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         requestLocalNetworkPermissionIfNeeded();
         appUpdater = new AppUpdater(this);
-        // 仅正式包自动检查整包更新；debug 包走摇一摇热更新调试
-        if (savedInstanceState == null && !isDebuggable()) {
+        // 冷启动时清空本次会话日志，记录版本信息并检查更新（debug 包仅提示不安装）
+        if (savedInstanceState == null) {
+            NativeLog.clear();
+            logAppInfo();
             appUpdater.checkForUpdate();
+        }
+    }
+
+    private void logAppInfo() {
+        try {
+            PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+            long versionCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                    ? info.getLongVersionCode()
+                    : info.versionCode;
+            NativeLog.log(
+                    "app",
+                    "version="
+                            + info.versionName
+                            + "("
+                            + versionCode
+                            + ") debuggable="
+                            + isDebuggable()
+                            + " sdk="
+                            + Build.VERSION.SDK_INT);
+        } catch (Exception e) {
+            NativeLog.log("app", "读取应用版本失败：" + e);
         }
     }
 
@@ -288,6 +316,7 @@ public class MainActivity extends BridgeActivity {
         String current = prefs.getString(PREF_DEBUG_SERVER_URL, "");
         float density = getResources().getDisplayMetrics().density;
         int padding = (int) (20 * density);
+        NativeLog.log("app", "摇一摇打开调试弹窗");
 
         EditText input = new EditText(this);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
@@ -300,6 +329,27 @@ public class MainActivity extends BridgeActivity {
         container.setOrientation(LinearLayout.VERTICAL);
         container.setPadding(padding, (int) (8 * density), padding, 0);
         container.addView(input);
+
+        LinearLayout actionRow = new LinearLayout(this);
+        actionRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button copyLogsBtn = new Button(this);
+        copyLogsBtn.setText("复制 APP 日志（" + NativeLog.count() + " 条）");
+        copyLogsBtn.setAllCaps(false);
+        copyLogsBtn.setOnClickListener(v -> copyNativeLogs());
+        Button checkUpdateBtn = new Button(this);
+        checkUpdateBtn.setText("检查更新");
+        checkUpdateBtn.setAllCaps(false);
+        checkUpdateBtn.setOnClickListener(v -> {
+            NativeLog.log("app", "手动触发检查更新");
+            if (appUpdater != null) appUpdater.checkForUpdate();
+        });
+        actionRow.addView(copyLogsBtn, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        actionRow.addView(
+                checkUpdateBtn, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        rowParams.topMargin = (int) (8 * density);
+        container.addView(actionRow, rowParams);
 
         String message = current.isEmpty()
                 ? "当前使用内置页面。输入电脑上 Vite 开发服务地址（需与手机处于同一局域网）。"
@@ -326,6 +376,16 @@ public class MainActivity extends BridgeActivity {
     private void clearDebugServerUrlAndReload() {
         getSharedPreferences(DEBUG_PREFS, Context.MODE_PRIVATE).edit().remove(PREF_DEBUG_SERVER_URL).commit();
         recreate();
+    }
+
+    private void copyNativeLogs() {
+        ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (clipboard == null) {
+            Toast.makeText(this, "剪贴板不可用", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        clipboard.setPrimaryClip(ClipData.newPlainText("mahjong-app-log", NativeLog.dump()));
+        Toast.makeText(this, "APP 日志已复制（" + NativeLog.count() + " 条）", Toast.LENGTH_SHORT).show();
     }
 
     private String readAssetText(String name) throws Exception {
