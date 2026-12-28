@@ -105,12 +105,28 @@ let scene!: GameScene;
 let session!: MahjongSession;
 
 function notifyNativeSplashReady(): void {
-  debugLog('splash', 'web first frame ready');
+  debugLog('splash', 'web loading overlay painted, hide native overlay');
   try {
     window.MahjongHost?.splashReady?.();
   } catch {
     // 原生桥仅 App 壳存在
   }
+}
+
+/** Web 初始化完成并真正绘制出加载层后，再通知原生淡出启动层，保证无缝衔接 */
+function scheduleNativeSplashRelease(): void {
+  let released = false;
+  const release = (): void => {
+    if (released) return;
+    released = true;
+    notifyNativeSplashReady();
+  };
+  window.requestAnimationFrame(() => {
+    window.requestAnimationFrame(() => {
+      window.setTimeout(release, 120);
+    });
+  });
+  window.setTimeout(release, 500);
 }
 
 function bootApp(): void {
@@ -221,16 +237,16 @@ function bootApp(): void {
   }
 
   void session.start();
+  scheduleNativeSplashRelease();
 }
 
-// 等待加载层至少完成一次真实绘制后再释放原生启动屏并开始重初始化，避免主线程阻塞导致白屏
+// 等待加载层至少完成一次真实绘制后再开始重初始化，避免主线程阻塞导致白屏
 function scheduleBoot(): void {
   let started = false;
   const start = (): void => {
     if (started) return;
     started = true;
     debugLog('boot', 'overlay painted, start init');
-    notifyNativeSplashReady();
     window.setTimeout(bootApp, 16);
   };
   window.requestAnimationFrame(() => {

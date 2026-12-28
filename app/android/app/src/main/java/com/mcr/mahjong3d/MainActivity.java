@@ -19,7 +19,9 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.text.InputType;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.view.animation.AccelerateInterpolator;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import android.widget.Button;
@@ -57,14 +59,17 @@ public class MainActivity extends BridgeActivity {
     private static final long SHAKE_PEAK_INTERVAL_MS = 250;
     private static final long SHAKE_WINDOW_MS = 1500;
     private static final long SHAKE_COOLDOWN_MS = 2500;
-    private static final long SPLASH_TIMEOUT_MS = 4000;
+    private static final long SPLASH_TIMEOUT_MS = 8000;
 
     private SensorManager sensorManager;
     private Sensor accelerometer;
     private AlertDialog debugDialog;
     private AppUpdater appUpdater;
-    private volatile boolean splashReady;
     private boolean webHostBridgeAdded;
+    private NativeSplashView nativeSplashView;
+    private boolean nativeSplashHidden;
+    private int safeInsetLeftPx;
+    private int safeInsetRightPx;
     private int shakePeakCount;
     private long shakeWindowStartAt;
     private long lastShakePeakAt;
@@ -107,19 +112,19 @@ public class MainActivity extends BridgeActivity {
         if (savedInstanceState == null) {
             NativeLog.clear();
         }
-        splashReady = false;
-        SplashScreen splashScreen = SplashScreen.installSplashScreen(this);
-        NativeLog.log("splash", "install: keep until web first frame ready");
+        nativeSplashHidden = false;
+        SplashScreen.installSplashScreen(this);
+        NativeLog.log("splash", "install: system splash + native overlay");
         // 必须在 super.onCreate 之前处理：BridgeActivity 在 onCreate 里创建 Bridge 并读取 config
         applyDebugServerUrlFromIntent(getIntent());
         applyDebugServerConfig();
         super.onCreate(savedInstanceState);
-        splashScreen.setKeepOnScreenCondition(() -> !splashReady);
         NativeLog.log("app", "super.onCreate done");
         setupWebHostBridge();
         setupWebViewLogging();
         EdgeToEdge.enable(this);
         setupEdgeToEdgeInsets();
+        addNativeSplashOverlay();
         // 主机模式对局期间保持屏幕常亮，避免锁屏后内嵌服务端被系统挂起
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         requestLocalNetworkPermissionIfNeeded();
@@ -130,11 +135,52 @@ public class MainActivity extends BridgeActivity {
             appUpdater.checkForUpdate();
         }
         new Handler(Looper.getMainLooper()).postDelayed(() -> {
-            if (!splashReady) {
-                NativeLog.log("splash", "timeout " + SPLASH_TIMEOUT_MS + "ms, release splash");
-                markSplashReady("timeout");
+            if (!nativeSplashHidden) {
+                NativeLog.log("splash", "timeout " + SPLASH_TIMEOUT_MS + "ms, hide native overlay");
+                hideNativeSplash("timeout");
             }
         }, SPLASH_TIMEOUT_MS);
+    }
+
+    /** 原生水墨牌匾启动层：覆盖在 WebView 之上，直到 Web 加载层首帧就绪 */
+    private void addNativeSplashOverlay() {
+        ViewGroup content = findViewById(android.R.id.content);
+        if (content == null) {
+            NativeLog.log("splash", "content view not found, skip native overlay");
+            return;
+        }
+        NativeSplashView overlay = new NativeSplashView(this);
+        overlay.setSafeInsets(safeInsetLeftPx, safeInsetRightPx);
+        content.addView(overlay, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        nativeSplashView = overlay;
+        NativeLog.log("splash", "native overlay added");
+    }
+
+    /** Web 通知加载层已绘制或超时兜底时，淡出并移除原生启动层，露出同款 Web 加载页 */
+    private synchronized void hideNativeSplash(String source) {
+        if (nativeSplashHidden) return;
+        nativeSplashHidden = true;
+        NativeLog.log("splash", "hide native overlay from " + source);
+        runOnUiThread(() -> {
+            NativeSplashView overlay = nativeSplashView;
+            if (overlay == null) {
+                NativeLog.log("splash", "native overlay already removed");
+                return;
+            }
+            overlay.animate()
+                    .alpha(0f)
+                    .setDuration(280)
+                    .setInterpolator(new AccelerateInterpolator())
+                    .withEndAction(() -> {
+                        if (nativeSplashView == overlay) nativeSplashView = null;
+                        if (overlay.getParent() instanceof ViewGroup) {
+                            ((ViewGroup) overlay.getParent()).removeView(overlay);
+                        }
+                        NativeLog.log("splash", "native overlay removed");
+                    })
+                    .start();
+        });
     }
 
     private void setupWebHostBridge() {
@@ -180,13 +226,7 @@ public class MainActivity extends BridgeActivity {
         return url.length() > 120 ? url.substring(0, 120) + "…" : url;
     }
 
-    private void markSplashReady(String source) {
-        if (splashReady) return;
-        splashReady = true;
-        NativeLog.log("splash", "ready from " + source);
-    }
-
-    /** 暴露给 Web 的轻量桥：转发调试日志与首帧就绪信号（供原生启动屏无白屏退出） */
+    /** 暴露给 Web 的轻量桥：转发调试日志与首帧就绪信号（供原生启动层淡出） */
     private final class WebHostBridge {
         @JavascriptInterface
         public void log(String message) {
@@ -195,7 +235,7 @@ public class MainActivity extends BridgeActivity {
 
         @JavascriptInterface
         public void splashReady() {
-            markSplashReady("web");
+            hideNativeSplash("web");
         }
     }
 
@@ -275,6 +315,11 @@ public class MainActivity extends BridgeActivity {
             Insets bars = insets.getInsets(
                     WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
             Insets ime = insets.getInsets(WindowInsetsCompat.Type.ime());
+            safeInsetLeftPx = bars.left;
+            safeInsetRightPx = bars.right;
+            if (nativeSplashView != null) {
+                nativeSplashView.setSafeInsets(safeInsetLeftPx, safeInsetRightPx);
+            }
             boolean keyboardVisible = insets.isVisible(WindowInsetsCompat.Type.ime());
             float density = getResources().getDisplayMetrics().density;
             safeInsetTopCss = toCssPx(bars.top, density);
