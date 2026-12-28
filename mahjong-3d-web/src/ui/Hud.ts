@@ -7,7 +7,7 @@ import {
 import { MOCK_SCENARIOS } from '../debug/mockScenarios';
 import { debugLog, getDebugLogs, getDebugLogsText } from '../debug/debugLog';
 import qrcode from 'qrcode-generator';
-import type { GameSnapshot, HandRecord, LobbyState, RoomSummary, ScoreboardState } from '../net/protocol';
+import type { GameSnapshot, LobbyState, RoomSummary, ScoreboardState } from '../net/protocol';
 import {
   ActionSprite,
   ActionTone,
@@ -380,10 +380,18 @@ export class Hud {
   private readonly lobbySeats: HTMLElement[] = [];
   private readonly lobbyRoomHint: HTMLElement;
   private readonly scoreModal: HTMLElement;
+  private readonly scorePanel: HTMLElement;
   private readonly scoreSubtitle: HTMLElement;
-  private readonly scoreTotals: HTMLElement;
-  private readonly scoreHistory: HTMLElement;
-  private readonly scoreLegend: HTMLElement;
+  private readonly scoreHandCount: HTMLElement;
+  private readonly scoreCoreEmblem: HTMLElement;
+  private readonly scoreCoreLabel: HTMLElement;
+  private readonly scoreCoreHands: HTMLElement;
+  private readonly scoreColLeft: HTMLElement;
+  private readonly scoreColRight: HTMLElement;
+  private readonly scoreLogCols: HTMLElement;
+  private readonly scoreLogBody: HTMLElement;
+  private scoreSignature = '';
+  private scoreHistoryLength = -1;
   private lastSnapshot: GameSnapshot | null = null;
   private readonly mockModal: HTMLElement;
   private readonly mockNote: HTMLElement;
@@ -1380,31 +1388,110 @@ export class Hud {
     this.lobbyModal.append(lobbyShell, this.lobbyStatus);
     this.root.append(this.lobbyModal);
 
-    // 累计记分板弹窗
+    // 累计记分板弹窗：风盘战报（左 6 席位罗盘 / 右 4 宽松可滚动流水）
     this.scoreModal = el('div', 'modal-backdrop hidden score-modal');
-    const scoreCard = el('div', 'result-card score-card panel');
-    const scoreHead = el('div', 'score-head');
-    scoreHead.append(el('h2', 'score-title', '记分板'));
-    this.scoreSubtitle = el('p', 'score-subtitle', '');
-    scoreHead.append(this.scoreSubtitle);
-    this.scoreTotals = el('div', 'score-totals');
-    this.scoreHistory = el('div', 'score-history');
-    this.scoreLegend = el('span', 'score-legend', '');
-    const scoreSectionTitle = el('h3', 'score-section-title', '每局记录');
-    scoreSectionTitle.append(this.scoreLegend);
-    const scoreActions = el('div', 'room-actions score-actions');
-    const scoreClose = el('button', 'btn ghost', '关闭');
-    scoreClose.type = 'button';
-    scoreClose.addEventListener('click', () => this.hideScoreboard());
-    scoreActions.append(scoreClose);
-    scoreCard.append(
-      scoreHead,
-      this.scoreTotals,
-      scoreSectionTitle,
-      this.scoreHistory,
-      scoreActions,
+    this.scorePanel = el('div', 'sb-panel');
+    this.scorePanel.setAttribute('aria-label', '风盘战报');
+    const sbWash1 = el('i', 'sb-p-wash p1');
+    sbWash1.setAttribute('aria-hidden', 'true');
+    const sbWash2 = el('i', 'sb-p-wash p2');
+    sbWash2.setAttribute('aria-hidden', 'true');
+    const sbSweep = el('i', 'sb-sweep');
+    sbSweep.setAttribute('aria-hidden', 'true');
+
+    const sbHead = el('header', 'sb-head');
+    const sbBrand = el('div', 'sb-brand');
+    const sbTitles = el('div', 'sb-titles');
+    sbTitles.append(
+      el('div', 'sb-kicker', 'MATCH REPORT · 牌局战报'),
+      el('h1', 'sb-h1', '风盘战报'),
     );
-    this.scoreModal.append(scoreCard);
+    this.scoreSubtitle = el('div', 'sb-sub', '');
+    sbTitles.append(this.scoreSubtitle);
+    sbBrand.append(el('span', 'sb-seal', '战报'), sbTitles);
+    const sbHeadSide = el('div', 'sb-head-side');
+    const sbPill = el('span', 'sb-pill');
+    this.scoreHandCount = el('b', '', '0');
+    sbPill.append('已结 ', this.scoreHandCount, ' 局 · 四家零和');
+    const sbCloseTop = el('button', 'sb-btn sb-btn-ghost', '收起');
+    sbCloseTop.type = 'button';
+    sbCloseTop.addEventListener('click', () => this.hideScoreboard());
+    sbHeadSide.append(sbPill, sbCloseTop);
+    sbHead.append(sbBrand, sbHeadSide);
+
+    const sbContent = el('div', 'sb-content');
+    const sbArena = el('section', 'sb-arena');
+    sbArena.setAttribute('aria-label', '四家累计');
+    this.scoreColLeft = el('div', 'sb-side-col left');
+    this.scoreColRight = el('div', 'sb-side-col right');
+    const sbCompass = el('div', 'sb-compass');
+    sbCompass.setAttribute('aria-hidden', 'true');
+    sbCompass.append(
+      el('i', 'sb-compass-orbit'),
+      el('i', 'sb-compass-ticks'),
+      el('i', 'sb-compass-aura'),
+      el('i', 'sb-compass-disc'),
+    );
+    const sbCore = el('div', 'sb-core');
+    this.scoreCoreEmblem = el('span', 'sb-core-emblem', '東');
+    this.scoreCoreLabel = el('span', 'sb-core-label', '东风圈 · 已战');
+    const sbCoreNum = el('strong', 'sb-core-num');
+    this.scoreCoreHands = el('span', '', '0');
+    sbCoreNum.append(this.scoreCoreHands, el('small', '', '局'));
+    sbCore.append(
+      this.scoreCoreEmblem,
+      this.scoreCoreLabel,
+      sbCoreNum,
+      el('span', 'sb-core-sub', '四家零和 · 累计得分'),
+    );
+    sbCompass.append(sbCore);
+    sbArena.append(this.scoreColLeft, sbCompass, this.scoreColRight);
+
+    const sbLog = el('aside', 'sb-log');
+    sbLog.setAttribute('aria-label', '对局流水');
+    const sbLogHead = el('div', 'sb-log-head');
+    sbLogHead.append(el('h2', 'sb-log-title', '对局战报'), el('span', 'sb-log-hint', '最新在前 · 上下滚动'));
+    this.scoreLogCols = el('div', 'sb-log-cols');
+    this.scoreLogBody = el('div', 'sb-log-body');
+    sbLog.append(sbLogHead, this.scoreLogCols, this.scoreLogBody);
+    sbContent.append(sbArena, sbLog);
+
+    const sbFoot = el('footer', 'sb-foot');
+    const sbFootNote = el('span', 'sb-foot-note');
+    const makeLegend = (dotClass: string, text: string): HTMLElement => {
+      const item = el('span', 'sb-legend-item');
+      item.append(el('i', `sb-lg-dot ${dotClass}`), text);
+      return item;
+    };
+    sbFootNote.append(
+      makeLegend('win', '朱砂记胜'),
+      makeLegend('lose', '青黛记负'),
+      el('span', 'optional', '悬停席位可高亮右侧得分列'),
+    );
+    const sbFootRight = el('span', 'sb-foot-right');
+    const sbCloseBtn = el('button', 'sb-btn sb-btn-primary', '合上战报');
+    sbCloseBtn.type = 'button';
+    sbCloseBtn.addEventListener('click', () => this.hideScoreboard());
+    sbFootRight.append(sbCloseBtn);
+    sbFoot.append(sbFootNote, sbFootRight);
+
+    // 弹窗内金色浮尘：静态 DOM，显示弹窗时动画自动启动
+    const sbMotes: HTMLElement[] = [];
+    for (let i = 0; i < 12; i += 1) {
+      const mote = el('i', 'sb-mote');
+      mote.setAttribute('aria-hidden', 'true');
+      const size = 2 + Math.random() * 3;
+      mote.style.left = `${4 + Math.random() * 92}%`;
+      mote.style.width = `${size}px`;
+      mote.style.height = `${size}px`;
+      mote.style.opacity = String(0.25 + Math.random() * 0.35);
+      mote.style.setProperty('--drift', `${(Math.random() * 60 - 30).toFixed(0)}px`);
+      mote.style.animationDuration = `${12 + Math.random() * 10}s`;
+      mote.style.animationDelay = `${-Math.random() * 20}s`;
+      sbMotes.push(mote);
+    }
+    this.scorePanel.append(sbWash1, sbWash2, sbSweep, sbHead, sbContent, sbFoot, ...sbMotes);
+    this.scoreModal.append(this.scorePanel);
     this.root.append(this.scoreModal);
 
     // 快捷测试（Mock 交互场景）弹窗
@@ -1622,7 +1709,7 @@ export class Hud {
       if (modal.classList.contains('hidden')) continue;
       this.fitModalCard(modal.querySelector<HTMLElement>(selector));
     }
-    if (!this.scoreModal.classList.contains('hidden')) this.layoutScoreboard();
+    if (!this.scoreModal.classList.contains('hidden')) this.fitScoreboardPanel();
     if (!this.lobbyModal.classList.contains('hidden')) this.renderLobbyRooms();
   }
 
@@ -2091,137 +2178,265 @@ export class Hud {
     }
     // 先显示再渲染，布局计算才能拿到真实可用尺寸
     this.scoreModal.classList.remove('hidden');
-    this.renderScoreboard(snap);
+    this.renderScoreboard(snap, true);
+    this.fitScoreboardPanel();
     this.callbacks.onUiSound(SystemSound.Ranking);
   }
 
   hideScoreboard(): void {
     this.scoreModal.classList.add('hidden');
+    delete this.scorePanel.dataset.focus;
   }
 
-  private renderScoreboard(snap: GameSnapshot): void {
+  private fitScoreboardPanel(): void {
+    this.fitModalCard(this.scorePanel);
+  }
+
+  /** 个人累计走势小折线（纯数值 SVG，名字和标题均由外部文本节点渲染） */
+  private scoreSparkSvg(values: number[], color: string): string {
+    const w = 90;
+    const h = 30;
+    const pad = 3;
+    const series = values.length > 1 ? values : [values[0] ?? 0, values[0] ?? 0];
+    const min = Math.min(...series);
+    const max = Math.max(...series);
+    const span = Math.max(1, max - min);
+    const points = series.map((value, index) => [
+      pad + (index / (series.length - 1)) * (w - pad * 2),
+      pad + (1 - (value - min) / span) * (h - pad * 2 - 4) + 2,
+    ]);
+    const line = points
+      .map(([x, y], index) => `${index ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`)
+      .join(' ');
+    const area = `${line} L${(w - pad).toFixed(1)},${h - 1} L${pad},${h - 1} Z`;
+    const [ex, ey] = points[points.length - 1];
+    return `<svg class="sb-spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true">
+      <path class="area" d="${area}" fill="${color}" opacity=".1"/>
+      <path class="line" pathLength="1" d="${line}" fill="none" stroke="${color}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" opacity=".85"/>
+      <circle class="dot" cx="${ex.toFixed(1)}" cy="${ey.toFixed(1)}" r="2.4" fill="${color}"/>
+    </svg>`;
+  }
+
+  /** 局数中文写法：用于流水行左侧的书法数字 */
+  private scoreCnNumber(n: number): string {
+    const cn = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
+    if (n <= 0 || n >= 100) return String(n);
+    if (n <= 10) return n === 10 ? '十' : cn[n];
+    if (n < 20) return `十${cn[n - 10]}`;
+    return `${cn[Math.floor(n / 10)]}十${n % 10 ? cn[n % 10] : ''}`;
+  }
+
+  /** 打开记分板时累计分从 0 滚动到最终值（减少动效偏好下跳过） */
+  private animateScoreTotals(): void {
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const nodes = Array.from(this.scorePanel.querySelectorAll<HTMLElement>('.sb-total'));
+    if (nodes.length === 0) return;
+    const items = nodes.map((node) => ({
+      node,
+      target: Number(node.dataset.target ?? '0'),
+      raw: node.textContent ?? '0',
+    }));
+    const startAt = performance.now();
+    const duration = 900;
+    const step = (now: number): void => {
+      const p = Math.min(1, (now - startAt) / duration);
+      const ease = 1 - Math.pow(1 - p, 3);
+      for (const item of items) {
+        const value = Math.round(item.target * ease);
+        item.node.textContent = `${value > 0 ? '+' : ''}${value}`;
+      }
+      if (p < 1) {
+        requestAnimationFrame(step);
+      } else {
+        for (const item of items) item.node.textContent = item.raw;
+      }
+    };
+    requestAnimationFrame(step);
+  }
+
+  private renderScoreboard(snap: GameSnapshot, animate = false): void {
     const sb: ScoreboardState | undefined = snap.scoreboard;
     if (!sb) return;
     const order = ['p0', 'p1', 'p2', 'p3'];
+    const colors = ['#c24534', '#3f7a68', '#b58a45', '#5c7392'];
     const displayName = (id: string | null): string => {
       if (!id) return '—';
       return sb.names[id] ?? id;
     };
-    this.scoreSubtitle.textContent = `第 ${Math.max(1, sb.handNumber)} 局 · 累计得分`;
-    this.scoreTotals.innerHTML = '';
+    const lastRecord = sb.history[sb.history.length - 1];
+    const signature = [
+      sb.handNumber,
+      snap.viewerId,
+      String(snap.view.roundWind),
+      sb.bots.join(','),
+      order.map((id) => `${id}:${sb.names[id] ?? ''}:${sb.scores[id] ?? 0}`).join('|'),
+      `${sb.history.length}:${lastRecord?.endedAt ?? 0}:${lastRecord?.index ?? 0}`,
+    ].join('~');
+    if (!animate && signature === this.scoreSignature) {
+      this.fitScoreboardPanel();
+      return;
+    }
+    const prevHistoryLength = this.scoreHistoryLength;
+    const prevScrollTop = this.scoreLogBody.scrollTop;
+    this.scoreSignature = signature;
+    this.scoreHistoryLength = sb.history.length;
+
+    const roundWindChar = WIND_CHARS[snap.view.roundWind] ?? '东';
+    this.scoreSubtitle.textContent = `${roundWindChar}风圈 · 第 ${Math.max(1, sb.handNumber)} 局 · 累计得分`;
+    this.scoreHandCount.textContent = String(sb.history.length);
+    this.scoreCoreEmblem.textContent = roundWindChar === '东' ? '東' : roundWindChar;
+    this.scoreCoreLabel.textContent = `${roundWindChar}风圈 · 已战`;
+    this.scoreCoreHands.textContent = String(Math.max(1, sb.handNumber));
+
+    const totals: Record<string, number> = {};
+    const running: Record<string, number[]> = {};
+    const wins: Record<string, number> = {};
     for (const id of order) {
-      const score = sb.scores[id] ?? 0;
-      const item = el('div', 'score-total-item');
-      const name = `${displayName(id)}${sb.bots.includes(id) ? '（电脑）' : ''}${id === snap.viewerId ? ' · 你' : ''}`;
-      const valueClass = score > 0 ? 'plus' : score < 0 ? 'minus' : 'zero';
-      item.append(
-        el('span', 'score-total-name', name),
-        el('span', `score-total-value ${valueClass}`, score > 0 ? `+${score}` : `${score}`),
-      );
-      this.scoreTotals.append(item);
+      totals[id] = sb.scores[id] ?? 0;
+      running[id] = [0];
+      wins[id] = 0;
     }
-    this.scoreLegend.textContent = `得分顺序：${order.map((id) => displayName(id)).join(' / ')}`;
-
-    this.scoreHistory.innerHTML = '';
-    const historyCount = sb.history.length;
-    this.scoreHistory.dataset.density = historyCount > 20 ? 'xs' : historyCount > 12 ? 'sm' : 'md';
-    if (sb.history.length === 0) {
-      this.scoreHistory.append(el('div', 'score-empty', '还没有已结算的牌局'));
-      this.layoutScoreboard();
-      return;
-    }
-    for (const record of [...sb.history].reverse()) {
-      const row = el('div', 'score-hand');
-      const head = el('div', 'score-hand-head');
-      const outcome = this.describeHandRecord(record, displayName);
-      const outcomeEl = el('span', 'score-hand-result', outcome);
-      outcomeEl.title = outcome;
-      head.append(el('span', 'score-hand-index', `第 ${record.index} 局`), outcomeEl);
-      const deltas = el('div', 'score-hand-deltas');
-      for (const id of order) {
+    for (const id of order) {
+      let current = 0;
+      for (const record of sb.history) {
         const delta = record.deltas[id] ?? 0;
-        const tone = delta > 0 ? 'plus' : delta < 0 ? 'minus' : 'zero';
-        const valueText = delta > 0 ? `+${delta}` : delta < 0 ? `${delta}` : '0';
-        const chip = el('span', `score-delta ${tone}`);
-        if (delta === 0) chip.title = '不输不赢';
-        chip.append(el('strong', 'score-delta-name', displayName(id)), el('span', 'score-delta-value', valueText));
-        deltas.append(chip);
+        if (delta > 0) wins[id] += 1;
+        current += delta;
+        running[id].push(current);
       }
-      row.append(head, deltas);
-      this.scoreHistory.append(row);
     }
-    this.layoutScoreboard();
-  }
+    const ranked = [...order].sort((a, b) => totals[b] - totals[a] || order.indexOf(a) - order.indexOf(b));
+    const rankOf = (id: string): number => ranked.indexOf(id);
+    const rankCn = ['壹', '贰', '叁', '肆'];
+    const showLead = sb.history.length > 0;
 
-  /** 记分板自适应：记录少且放得下时保持卡片视图；否则切换为单行多列并按可用高度动态分配行列 */
-  private layoutScoreboard(): void {
-    if (this.scoreModal.classList.contains('hidden')) return;
-    const card = this.scoreModal.querySelector<HTMLElement>('.score-card');
-    if (!card) return;
-    const rows = Array.from(this.scoreHistory.querySelectorAll<HTMLElement>('.score-hand'));
-    card.style.removeProperty('--fit-scale');
-    this.scoreHistory.removeAttribute('data-layout');
-    this.scoreHistory.style.removeProperty('--score-cols');
-    this.scoreHistory.style.removeProperty('--score-rows');
-    const count = rows.length;
-    if (count === 0) {
-      this.fitModalCard(card);
-      return;
-    }
-    const { height: availHeight } = this.modalContentSize(this.scoreModal);
-    const compact = this.root.clientHeight <= 430;
-    if (!compact && card.offsetHeight <= availHeight + 0.5) {
-      this.fitModalCard(card);
-      return;
-    }
-    this.scoreHistory.dataset.layout = 'dense';
-    const densities: Array<'md' | 'sm' | 'xs'> = ['md', 'sm', 'xs'];
-    for (const density of densities) {
-      this.scoreHistory.dataset.density = density;
-      this.scoreHistory.style.setProperty('--score-cols', '1');
-      this.scoreHistory.style.setProperty('--score-rows', String(count));
-      void card.offsetHeight;
-      const rowHeight = Math.max(1, rows[0].offsetHeight);
-      const rowGap = parseFloat(getComputedStyle(this.scoreHistory).rowGap) || 0;
-      const fixedHeight = card.offsetHeight - this.scoreHistory.offsetHeight;
-      const availHistory = availHeight - fixedHeight;
-      // 预留少量行容差，优先少加列保证结果文本可读，轻微超出交给整体缩放兜底
-      const maxRows = Math.max(1, Math.floor((availHistory + rowGap) / (rowHeight + rowGap)) + 2);
-      const historyWidth = this.scoreHistory.clientWidth;
-      // 单行记录的列宽下限：保证每列仍能容纳「局数 + 结果 + 4 个分数」，避免列过窄导致结果文本被截成空
-      const minColWidth = compact
-        ? density === 'md' ? 240 : density === 'sm' ? 220 : 200
-        : density === 'md' ? 320 : density === 'sm' ? 300 : 280;
-      const maxCols = Math.max(
-        1,
-        Math.min(count, Math.floor((historyWidth + rowGap) / (minColWidth + rowGap))),
-      );
-      let cols = Math.max(Math.min(2, count), Math.ceil(count / maxRows));
-      cols = Math.min(cols, maxCols);
-      this.scoreHistory.style.setProperty('--score-cols', String(cols));
-      this.scoreHistory.style.setProperty('--score-rows', String(Math.ceil(count / cols)));
-      void card.offsetHeight;
-      // 略微超出时优先用整体等比缩放兜底，避免为了几像素强行加列把结果文本挤没
-      const overflowTolerance = Math.max(8, availHeight * 0.04);
-      let guard = 0;
-      while (card.offsetHeight > availHeight + overflowTolerance && cols < maxCols && guard < 16) {
-        cols += 1;
-        guard += 1;
-        this.scoreHistory.style.setProperty('--score-cols', String(cols));
-        this.scoreHistory.style.setProperty('--score-rows', String(Math.ceil(count / cols)));
-        void card.offsetHeight;
+    const buildSeat = (id: string, seatIndex: number): HTMLElement => {
+      const idx = order.indexOf(id);
+      const rankIdx = rankOf(id);
+      const lead = showLead && rankIdx === 0;
+      const isSelf = id === snap.viewerId;
+      const isBot = sb.bots.includes(id);
+      const total = totals[id] ?? 0;
+      const color = colors[idx] ?? colors[0];
+      const tone = total > 0 ? 'plus' : total < 0 ? 'minus' : 'zero';
+      const seat = el('article', `sb-seat${lead ? ' lead' : ''}${isSelf ? ' self' : ''}`);
+      seat.dataset.pid = id;
+      seat.style.setProperty('--pc', color);
+      seat.style.setProperty('--i', String(seatIndex));
+
+      const top = el('div', 'sb-seat-top');
+      const seatId = el('div', 'sb-seat-id');
+      seatId.append(el('span', 'sb-rank-seal', rankCn[rankIdx] ?? String(rankIdx + 1)));
+      seatId.append(el('span', 'sb-name', displayName(id)));
+      if (isSelf) seatId.append(el('span', 'sb-tag you', '你'));
+      if (isBot) seatId.append(el('span', 'sb-tag bot', '电脑'));
+      if (lead) seatId.append(el('span', 'sb-crown', '魁首'));
+      const totalEl = el('span', `sb-total ${tone}`, `${total > 0 ? '+' : ''}${total}`);
+      totalEl.dataset.target = String(total);
+      top.append(seatId, totalEl);
+
+      const bottom = el('div', 'sb-seat-bot');
+      const meta = el('span', 'sb-meta');
+      meta.append('和牌 ', el('b', '', String(wins[id] ?? 0)), ' 次 · ');
+      if (sb.history.length === 0) {
+        meta.append('尚无对局');
+      } else {
+        const lastDelta = lastRecord?.deltas[id] ?? 0;
+        const lastTone = lastDelta > 0 ? 'up' : lastDelta < 0 ? 'down' : '';
+        meta.append(el('span', lastTone, `上局 ${lastDelta > 0 ? `+${lastDelta}` : `${lastDelta}`}`));
       }
-      if (card.offsetHeight <= availHeight + 0.5) break;
-    }
-    this.fitModalCard(card);
-  }
+      const sparkHost = el('div');
+      sparkHost.innerHTML = this.scoreSparkSvg(running[id] ?? [0], color);
+      const spark = sparkHost.firstElementChild;
+      if (spark) bottom.append(meta, spark);
+      else bottom.append(meta);
+      seat.append(top, bottom);
+      return seat;
+    };
 
-  private describeHandRecord(record: HandRecord, nameOf: (id: string | null) => string): string {
-    if (record.outcome === HandOutcome.Draw) return '流局 · 四家不输不赢';
-    const winner = nameOf(record.winnerId);
-    if (record.winMethod === WinMethod.SelfDraw) return `${winner} 自摸 · ${record.totalFan} 番`;
-    const discarder = record.discarderId ? ` · ${nameOf(record.discarderId)} 出牌` : '';
-    return `${winner} 点和${discarder} · ${record.totalFan} 番`;
+    // 席位落位：左上/左下 / 右上/右下（四席环绕罗盘）
+    const leftIds = [order[0], order[2]];
+    const rightIds = [order[3], order[1]];
+    this.scoreColLeft.replaceChildren(...leftIds.map((id, i) => buildSeat(id, i)));
+    this.scoreColRight.replaceChildren(...rightIds.map((id, i) => buildSeat(id, i + 2)));
+
+    // 对局流水表头
+    this.scoreLogCols.replaceChildren();
+    this.scoreLogCols.append(el('div', 'c-round', '局'), el('div', 'c-out', '局情'));
+    for (const id of order) {
+      const idx = order.indexOf(id);
+      const head = el('div', `c-p${id === snap.viewerId ? ' you' : ''}`);
+      head.style.setProperty('--pc', colors[idx] ?? colors[0]);
+      head.append(el('i'), displayName(id));
+      this.scoreLogCols.append(head);
+    }
+
+    // 对局流水行（最新在前，宽松可滚动）
+    this.scoreLogBody.replaceChildren();
+    if (sb.history.length === 0) {
+      this.scoreLogBody.append(el('div', 'sb-empty', '还没有已结算的牌局'));
+    } else {
+      const list = [...sb.history].reverse();
+      list.forEach((record, rowIdx) => {
+        const latest = rowIdx === 0;
+        const isDraw = record.outcome === HandOutcome.Draw;
+        const row = el('div', `sb-row${latest ? ' latest' : ''}`);
+        row.style.setProperty('--d', String(rowIdx));
+        const round = el('div', 'sb-round');
+        round.append(el('span', '', this.scoreCnNumber(record.index)));
+        if (latest) round.append(el('em', 'sb-new-seal', '新'));
+
+        const out = el('div', 'sb-out');
+        out.append(el('span', `sb-out-seal ${isDraw ? 'draw' : 'win'}`, isDraw ? '流' : '和'));
+        const outText = el('div', 'sb-out-text');
+        const main = el('span', 'sb-out-main');
+        let subText = '四家不输不赢';
+        if (isDraw) {
+          main.textContent = '荒牌流局';
+        } else {
+          const winnerName = displayName(record.winnerId);
+          const method = record.winMethod === WinMethod.SelfDraw ? '自摸' : '点和';
+          main.append(el('b', '', winnerName), ` ${method} · ${record.totalFan} 番`);
+          subText =
+            record.winMethod === WinMethod.Discard && record.discarderId
+              ? `${displayName(record.discarderId)} 出牌`
+              : '三家共付';
+        }
+        outText.append(main, el('span', 'sb-out-sub', subText));
+        out.append(outText);
+        row.append(round, out);
+        for (const id of order) {
+          const delta = record.deltas[id] ?? 0;
+          const tone = delta > 0 ? 'win' : delta < 0 ? 'lose' : 'zero';
+          const deltaText = delta === 0 ? '·' : delta > 0 ? `+${delta}` : `${delta}`;
+          const cell = el('div', `sb-d ${tone}`, deltaText);
+          cell.dataset.pid = id;
+          cell.title = `${displayName(id)}：${delta === 0 ? '不输不赢' : delta > 0 ? `+${delta}` : `${delta}`}`;
+          row.append(cell);
+        }
+        this.scoreLogBody.append(row);
+      });
+    }
+
+    // 悬停席位：高亮右侧对局流水中该玩家的得分列
+    const logDeltas = Array.from(this.scoreLogBody.querySelectorAll<HTMLElement>('.sb-d'));
+    for (const seat of Array.from(this.scorePanel.querySelectorAll<HTMLElement>('.sb-seat'))) {
+      const pid = seat.dataset.pid ?? '';
+      seat.addEventListener('mouseenter', () => {
+        this.scorePanel.dataset.focus = pid;
+        for (const cell of logDeltas) cell.classList.toggle('is-focus', cell.dataset.pid === pid);
+      });
+      seat.addEventListener('mouseleave', () => {
+        delete this.scorePanel.dataset.focus;
+        for (const cell of logDeltas) cell.classList.remove('is-focus');
+      });
+    }
+
+    // 滚动位置：首次打开或新增一局回到顶部，其余刷新保持当前位置
+    const keepScroll = !animate && prevHistoryLength === sb.history.length;
+    this.scoreLogBody.scrollTop = keepScroll ? prevScrollTop : 0;
+
+    if (animate) this.animateScoreTotals();
   }
 
   update(update: HudUpdate): void {
