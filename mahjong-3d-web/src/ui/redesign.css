@@ -128,7 +128,7 @@
   flex: 0 1 auto;
   flex-wrap: nowrap;
   justify-content: flex-start;
-  overflow: hidden;
+  overflow: visible;
 }
 
 #ui .pill {
@@ -393,6 +393,16 @@
 html:not(.compact-ui) #ui .hud-fab,
 html:not(.compact-ui) #ui .score-fab {
   height: 44px;
+}
+
+/* 返回按钮与旁边状态胶囊高度协调：垂直方向收窄 */
+#ui .hud-fab.back-fab {
+  height: 28px;
+  border-radius: var(--g-r-full);
+}
+
+html:not(.compact-ui) #ui .hud-fab.back-fab {
+  height: 30px;
 }
 
 html:not(.compact-ui) #ui .score-fab {
@@ -1151,6 +1161,39 @@ html.compact-ui #ui .menu-head {
   background: var(--g-surface-solid);
   border: 1px solid var(--g-line);
   box-shadow: var(--g-shadow-soft);
+  color: var(--g-text);
+}
+
+#ui .view-debug-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+#ui .view-debug-title {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--g-text);
+}
+
+#ui .view-debug-close {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border-radius: var(--g-r-sm);
+  border: 1px solid var(--g-line);
+  background: transparent;
+  color: var(--g-text-soft);
+  cursor: pointer;
+  transition: background 0.3s var(--g-ease), color 0.3s var(--g-ease);
+}
+
+#ui .view-debug-close:hover {
+  background: rgba(255, 255, 255, 0.08);
   color: var(--g-text);
 }
 

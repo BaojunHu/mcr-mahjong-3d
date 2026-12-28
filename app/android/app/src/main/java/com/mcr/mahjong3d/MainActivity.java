@@ -23,6 +23,9 @@ import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.view.animation.AccelerateInterpolator;
 import android.webkit.JavascriptInterface;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
 import android.widget.Button;
 import android.widget.EditText;
@@ -34,7 +37,9 @@ import androidx.core.graphics.Insets;
 import androidx.core.splashscreen.SplashScreen;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
+import com.getcapacitor.Bridge;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.BridgeWebViewClient;
 import com.getcapacitor.CapConfig;
 import com.getcapacitor.WebViewListener;
 import java.io.ByteArrayOutputStream;
@@ -60,10 +65,17 @@ public class MainActivity extends BridgeActivity {
     private static final long SHAKE_WINDOW_MS = 1500;
     private static final long SHAKE_COOLDOWN_MS = 2500;
     private static final long SPLASH_TIMEOUT_MS = 8000;
+    private static final long DEBUG_LOAD_TIMEOUT_MS = 12000;
 
     private SensorManager sensorManager;
     private Sensor accelerometer;
     private AlertDialog debugDialog;
+    private AlertDialog loadErrorDialog;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private boolean mainFrameLoadFailed;
+    private String failedMainFrameUrl;
+    private boolean debugLoadCommitted;
+    private Runnable debugLoadTimeoutTask;
     private AppUpdater appUpdater;
     private boolean webHostBridgeAdded;
     private NativeSplashView nativeSplashView;
@@ -120,6 +132,7 @@ public class MainActivity extends BridgeActivity {
         applyDebugServerConfig();
         super.onCreate(savedInstanceState);
         NativeLog.log("app", "super.onCreate done");
+        setupDebugLoadErrorClient();
         setupWebHostBridge();
         setupWebViewLogging();
         EdgeToEdge.enable(this);
@@ -181,6 +194,198 @@ public class MainActivity extends BridgeActivity {
                     })
                     .start();
         });
+    }
+
+    /**
+     * 接管 WebViewClient：主文档加载失败 / HTTP 错误 / 超时时弹出原生提示，
+     * 避免调试 Web 资源地址不可达（不在同一局域网、开发服务未启动等）时只看到白屏。
+     */
+    private void setupDebugLoadErrorClient() {
+        Bridge bridge = getBridge();
+        if (bridge == null) {
+            NativeLog.log("webview", "bridge 为空，无法安装加载失败提示客户端");
+            return;
+        }
+        bridge.setWebViewClient(new BridgeWebViewClient(bridge) {
+            @Override
+            public void onPageStarted(WebView view, String url) {
+                super.onPageStarted(view, url);
+                // 加载失败后 WebView 内部错误页可能以同一 URL 再次触发 onPageStarted，此时保留失败标记
+                boolean sameFailedUrl = mainFrameLoadFailed
+                        && failedMainFrameUrl != null
+                        && failedMainFrameUrl.equals(url)
+                        && loadErrorDialog != null;
+                if (!sameFailedUrl) {
+                    mainFrameLoadFailed = false;
+                    failedMainFrameUrl = null;
+                    debugLoadCommitted = false;
+                }
+                if (hasDebugServerUrl()) {
+                    NativeLog.log("webview", "调试页面开始加载 " + briefUrl(url));
+                    if (!sameFailedUrl) startDebugLoadWatchdog(url);
+                } else {
+                    cancelDebugLoadWatchdog();
+                }
+            }
+
+            @Override
+            public void onPageCommitVisible(WebView view, String url) {
+                super.onPageCommitVisible(view, url);
+                if (mainFrameLoadFailed) return;
+                debugLoadCommitted = true;
+                cancelDebugLoadWatchdog();
+                dismissLoadErrorDialog("pageCommitVisible");
+            }
+
+            @Override
+            public void onPageLoaded(WebView webView) {
+                super.onPageLoaded(webView);
+                if (mainFrameLoadFailed) return;
+                debugLoadCommitted = true;
+                cancelDebugLoadWatchdog();
+                dismissLoadErrorDialog("pageLoaded");
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                super.onReceivedError(view, request, error);
+                if (request == null || !request.isForMainFrame()) return;
+                mainFrameLoadFailed = true;
+                int code = error == null ? 0 : error.getErrorCode();
+                String desc = error == null || error.getDescription() == null
+                        ? ""
+                        : error.getDescription().toString();
+                String url = request.getUrl() == null ? "" : request.getUrl().toString();
+                failedMainFrameUrl = url;
+                NativeLog.log(
+                        "webview",
+                        "主文档加载失败 url="
+                                + briefUrl(url)
+                                + " code="
+                                + code
+                                + " desc="
+                                + desc
+                                + " debugServer="
+                                + hasDebugServerUrl());
+                showLoadErrorDialog(url, "错误码 " + code + (desc.isEmpty() ? "" : " " + desc));
+            }
+
+            @Override
+            public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse errorResponse) {
+                super.onReceivedHttpError(view, request, errorResponse);
+                if (request == null || !request.isForMainFrame()) return;
+                int status = errorResponse == null ? 0 : errorResponse.getStatusCode();
+                if (status < 400) return;
+                mainFrameLoadFailed = true;
+                String url = request.getUrl() == null ? "" : request.getUrl().toString();
+                failedMainFrameUrl = url;
+                NativeLog.log(
+                        "webview",
+                        "主文档 HTTP 错误 url="
+                                + briefUrl(url)
+                                + " status="
+                                + status
+                                + " debugServer="
+                                + hasDebugServerUrl());
+                showLoadErrorDialog(url, "HTTP " + status);
+            }
+        });
+        NativeLog.log("app", "已安装加载失败提示 WebViewClient");
+    }
+
+    private boolean hasDebugServerUrl() {
+        String url = getSharedPreferences(DEBUG_PREFS, Context.MODE_PRIVATE).getString(PREF_DEBUG_SERVER_URL, "");
+        return url != null && !url.isEmpty();
+    }
+
+    private void startDebugLoadWatchdog(String url) {
+        cancelDebugLoadWatchdog();
+        Runnable task = () -> {
+            debugLoadTimeoutTask = null;
+            if (debugLoadCommitted || mainFrameLoadFailed) return;
+            NativeLog.log(
+                    "webview",
+                    "调试页面加载超时（"
+                            + DEBUG_LOAD_TIMEOUT_MS
+                            + "ms）url="
+                            + briefUrl(url)
+                            + " debugServer="
+                            + hasDebugServerUrl());
+            showLoadErrorDialog(url, "加载超时");
+        };
+        debugLoadTimeoutTask = task;
+        mainHandler.postDelayed(task, DEBUG_LOAD_TIMEOUT_MS);
+    }
+
+    private void cancelDebugLoadWatchdog() {
+        if (debugLoadTimeoutTask != null) {
+            mainHandler.removeCallbacks(debugLoadTimeoutTask);
+            debugLoadTimeoutTask = null;
+        }
+    }
+
+    private void dismissLoadErrorDialog(String source) {
+        if (loadErrorDialog == null) return;
+        NativeLog.log("webview", "页面已恢复，关闭加载失败提示，来源=" + source);
+        AlertDialog dialog = loadErrorDialog;
+        loadErrorDialog = null;
+        dialog.dismiss();
+    }
+
+    /** 加载失败提示：确认同一局域网 / 开发服务是否启动，并提供重试与恢复内置页面 */
+    private void showLoadErrorDialog(String url, String detail) {
+        cancelDebugLoadWatchdog();
+        if (isFinishing() || isDestroyed()) {
+            NativeLog.log("webview", "页面已销毁，跳过加载失败提示");
+            return;
+        }
+        if (loadErrorDialog != null && loadErrorDialog.isShowing()) {
+            NativeLog.log("webview", "加载失败提示已在显示，跳过重复弹窗");
+            return;
+        }
+        hideNativeSplash("load-error");
+        boolean debugServer = hasDebugServerUrl();
+        String serverUrl = getSharedPreferences(DEBUG_PREFS, Context.MODE_PRIVATE)
+                .getString(PREF_DEBUG_SERVER_URL, "");
+        String title = debugServer ? "无法加载调试页面" : "页面加载失败";
+        String message = debugServer
+                ? "无法连接到调试服务：\n"
+                        + serverUrl
+                        + "\n\n原因："
+                        + detail
+                        + "\n\n请确认手机与电脑处于同一局域网，且电脑上的开发服务已启动、地址填写正确。\n也可以恢复到内置页面。"
+                : "页面资源加载失败：" + detail + "\n请稍后重试。";
+        NativeLog.log(
+                "webview",
+                "弹出加载失败提示 title="
+                        + title
+                        + " url="
+                        + briefUrl(url)
+                        + " detail="
+                        + detail
+                        + " debugServer="
+                        + debugServer);
+        AlertDialog.Builder builder = new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setMessage(message)
+                .setPositiveButton("重试", (d, which) -> {
+                    NativeLog.log("webview", "用户选择重试，重新加载 url=" + briefUrl(url));
+                    recreate();
+                })
+                .setNegativeButton("关闭", (d, which) -> NativeLog.log("webview", "用户关闭加载失败提示"))
+                .setOnDismissListener(d -> {
+                    if (loadErrorDialog == d) loadErrorDialog = null;
+                });
+        if (debugServer) {
+            builder.setNeutralButton("恢复内置页面", (d, which) -> {
+                NativeLog.log("webview", "用户选择恢复内置页面，当前调试地址=" + serverUrl);
+                clearDebugServerUrlAndReload();
+            });
+        }
+        AlertDialog dialog = builder.create();
+        dialog.setCanceledOnTouchOutside(false);
+        loadErrorDialog = dialog;
+        dialog.show();
     }
 
     private void setupWebHostBridge() {
@@ -262,6 +467,12 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onDestroy() {
+        cancelDebugLoadWatchdog();
+        if (loadErrorDialog != null) {
+            NativeLog.log("webview", "Activity 销毁，关闭加载失败提示");
+            loadErrorDialog.dismiss();
+            loadErrorDialog = null;
+        }
         if (appUpdater != null) appUpdater.destroy();
         super.onDestroy();
     }
@@ -432,8 +643,10 @@ public class MainActivity extends BridgeActivity {
                 throw new IllegalStateException("调试配置解析失败");
             }
             config = debugConfig;
+            NativeLog.log("app", "调试 Web 资源地址生效：" + serverUrl);
         } catch (Exception e) {
             // 调试地址配置异常时回退内置资源，避免应用无法启动
+            NativeLog.log("app", "调试 Web 资源地址配置异常，回退内置页面：" + e);
             prefs.edit().remove(PREF_DEBUG_SERVER_URL).apply();
         }
     }
@@ -493,7 +706,9 @@ public class MainActivity extends BridgeActivity {
                         clearDebugServerUrlAndReload();
                         return;
                     }
-                    prefs.edit().putString(PREF_DEBUG_SERVER_URL, normalizeServerUrl(raw)).commit();
+                    String normalized = normalizeServerUrl(raw);
+                    NativeLog.log("app", "用户切换调试 Web 资源地址：" + normalized);
+                    prefs.edit().putString(PREF_DEBUG_SERVER_URL, normalized).commit();
                     recreate();
                 })
                 .setNeutralButton("恢复内置", (dialog, which) -> clearDebugServerUrlAndReload())
@@ -503,6 +718,7 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void clearDebugServerUrlAndReload() {
+        NativeLog.log("app", "恢复内置页面并移除调试 Web 资源地址");
         getSharedPreferences(DEBUG_PREFS, Context.MODE_PRIVATE).edit().remove(PREF_DEBUG_SERVER_URL).commit();
         recreate();
     }

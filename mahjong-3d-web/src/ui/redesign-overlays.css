@@ -102,10 +102,11 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  /* 左右统一取两侧安全区的最大值，挖孔屏单侧有安全区时弹窗仍保持左右对称 */
   padding: max(8px, var(--safe-area-inset-top, env(safe-area-inset-top)))
-    max(8px, var(--safe-area-inset-right, env(safe-area-inset-right)))
+    max(8px, var(--safe-area-inset-left, env(safe-area-inset-left)), var(--safe-area-inset-right, env(safe-area-inset-right)))
     max(8px, var(--safe-area-inset-bottom, env(safe-area-inset-bottom)))
-    max(8px, var(--safe-area-inset-left, env(safe-area-inset-left)));
+    max(8px, var(--safe-area-inset-left, env(safe-area-inset-left)), var(--safe-area-inset-right, env(safe-area-inset-right)));
   background: #030e0a99;
   backdrop-filter: blur(10px) saturate(1.1);
   -webkit-backdrop-filter: blur(10px) saturate(1.1);
@@ -2386,9 +2387,9 @@
 @container (max-height: 430px) {
   #ui .modal-backdrop {
     padding: max(5px, var(--safe-area-inset-top, env(safe-area-inset-top)))
-      max(5px, var(--safe-area-inset-right, env(safe-area-inset-right)))
+      max(5px, var(--safe-area-inset-left, env(safe-area-inset-left)), var(--safe-area-inset-right, env(safe-area-inset-right)))
       max(5px, var(--safe-area-inset-bottom, env(safe-area-inset-bottom)))
-      max(5px, var(--safe-area-inset-left, env(safe-area-inset-left)));
+      max(5px, var(--safe-area-inset-left, env(safe-area-inset-left)), var(--safe-area-inset-right, env(safe-area-inset-right)));
   }
 
   /* ---------- 创建房间 ---------- */

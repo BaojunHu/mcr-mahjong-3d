@@ -677,6 +677,16 @@ export class Hud {
 
     // 视角调整浮层：实时调整镜头倾角、手牌倾角、牌河/翻开牌大小与中央转盘大小
     this.viewDebugPanel = el('div', 'view-debug-panel panel hidden');
+    const viewDebugBar = el('div', 'view-debug-bar');
+    viewDebugBar.append(el('span', 'view-debug-title', '视角调整'));
+    const viewDebugClose = el('button', 'view-debug-close', '');
+    viewDebugClose.type = 'button';
+    viewDebugClose.title = '关闭视角调整';
+    viewDebugClose.setAttribute('aria-label', '关闭视角调整');
+    viewDebugClose.innerHTML =
+      '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+    viewDebugClose.addEventListener('click', () => this.closeViewDebug());
+    viewDebugBar.append(viewDebugClose);
     const viewDebugHead = el('div', 'view-debug-head');
     this.viewDebugValue = el('span', 'view-debug-value', '');
     viewDebugHead.append(el('span', 'view-debug-label', '视线 · 桌面倾角'), this.viewDebugValue);
@@ -772,6 +782,7 @@ export class Hud {
     });
     viewDebugFoot.append(viewDebugAuto);
     this.viewDebugPanel.append(
+      viewDebugBar,
       viewDebugHead,
       this.viewDebugSlider,
       handDebugHead,
@@ -1352,8 +1363,9 @@ export class Hud {
     compass.append(tableDecor, center);
     this.lobbyCompass = compass;
     this.lobbyCompass.addEventListener('click', () => this.triggerLobbyCenterAction());
-    leftCol.append(this.lobbySeats[2], this.lobbySeats[3]);
-    rightCol.append(this.lobbySeats[1], this.lobbySeats[0]);
+    // 东风位(0)在左上角，按顺时针依次为南(右上)、西(右下)、北(左下)
+    leftCol.append(this.lobbySeats[0], this.lobbySeats[3]);
+    rightCol.append(this.lobbySeats[1], this.lobbySeats[2]);
     arena.append(leftCol, compass, rightCol);
 
     const waitFooter = el('div', 'lobby-wait-footer');
@@ -1532,6 +1544,12 @@ export class Hud {
     this.viewDebugPanel.classList.toggle('hidden', !willShow);
     this.viewDebugToggleBtn.classList.toggle('active', willShow);
     if (willShow) this.syncViewDebugSliders();
+  }
+
+  private closeViewDebug(): void {
+    if (this.viewDebugPanel.classList.contains('hidden')) return;
+    this.viewDebugPanel.classList.add('hidden');
+    this.viewDebugToggleBtn.classList.remove('active');
   }
 
   private syncViewDebugSliders(): void {
