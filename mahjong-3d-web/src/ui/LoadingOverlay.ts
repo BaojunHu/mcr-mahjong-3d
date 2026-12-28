@@ -78,7 +78,6 @@ export class LoadingOverlay {
     card.append(brand);
     root.append(winds, card);
     parent.append(root);
-
     this.root = root;
     this.sub = sub;
     this.fill = fill;

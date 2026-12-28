@@ -61,12 +61,18 @@ export function clearDebugLogs(): void {
 export function debugLog(tag: string, data?: unknown): void {
   const list = loadLines();
   const detail = formatData(data);
-  list.push(`[${timestamp()}] ${tag}${detail ? ` ${detail}` : ''}`);
+  const line = `[${timestamp()}] ${tag}${detail ? ` ${detail}` : ''}`;
+  list.push(line);
   if (list.length > MAX_LINES) {
     list.splice(0, list.length - MAX_LINES);
   }
   lines = list;
   persist(list);
+  try {
+    window.MahjongHost?.log?.(line);
+  } catch {
+    // 原生桥仅 App 壳存在，Web / 浏览器环境忽略
+  }
 }
 
 export function getDebugLogs(): string[] {
@@ -81,6 +87,10 @@ export function getDebugLogsText(): string {
 declare global {
   interface Window {
     debugLog?: typeof debugLog;
+    MahjongHost?: {
+      log?: (message: string) => void;
+      splashReady?: () => void;
+    };
   }
 }
 

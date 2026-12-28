@@ -14,10 +14,13 @@ import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.text.InputType;
 import android.view.View;
 import android.view.WindowManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import android.widget.Button;
 import android.widget.EditText;
@@ -54,11 +57,14 @@ public class MainActivity extends BridgeActivity {
     private static final long SHAKE_PEAK_INTERVAL_MS = 250;
     private static final long SHAKE_WINDOW_MS = 1500;
     private static final long SHAKE_COOLDOWN_MS = 2500;
+    private static final long SPLASH_TIMEOUT_MS = 4000;
 
     private SensorManager sensorManager;
     private Sensor accelerometer;
     private AlertDialog debugDialog;
     private AppUpdater appUpdater;
+    private volatile boolean splashReady;
+    private boolean webHostBridgeAdded;
     private int shakePeakCount;
     private long shakeWindowStartAt;
     private long lastShakePeakAt;
@@ -98,22 +104,98 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        SplashScreen.installSplashScreen(this);
+        if (savedInstanceState == null) {
+            NativeLog.clear();
+        }
+        splashReady = false;
+        SplashScreen splashScreen = SplashScreen.installSplashScreen(this);
+        NativeLog.log("splash", "install: keep until web first frame ready");
         // 必须在 super.onCreate 之前处理：BridgeActivity 在 onCreate 里创建 Bridge 并读取 config
         applyDebugServerUrlFromIntent(getIntent());
         applyDebugServerConfig();
         super.onCreate(savedInstanceState);
+        splashScreen.setKeepOnScreenCondition(() -> !splashReady);
+        NativeLog.log("app", "super.onCreate done");
+        setupWebHostBridge();
+        setupWebViewLogging();
         EdgeToEdge.enable(this);
         setupEdgeToEdgeInsets();
         // 主机模式对局期间保持屏幕常亮，避免锁屏后内嵌服务端被系统挂起
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         requestLocalNetworkPermissionIfNeeded();
         appUpdater = new AppUpdater(this);
-        // 冷启动时清空本次会话日志，记录版本信息并检查更新（debug 包仅提示不安装）
+        // 冷启动时记录版本信息并检查更新（debug 包仅提示不安装）
         if (savedInstanceState == null) {
-            NativeLog.clear();
             logAppInfo();
             appUpdater.checkForUpdate();
+        }
+        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+            if (!splashReady) {
+                NativeLog.log("splash", "timeout " + SPLASH_TIMEOUT_MS + "ms, release splash");
+                markSplashReady("timeout");
+            }
+        }, SPLASH_TIMEOUT_MS);
+    }
+
+    private void setupWebHostBridge() {
+        if (webHostBridgeAdded || getBridge() == null) return;
+        WebView webView = getBridge().getWebView();
+        if (webView == null) return;
+        webView.addJavascriptInterface(new WebHostBridge(), "MahjongHost");
+        webHostBridgeAdded = true;
+        NativeLog.log("app", "MahjongHost bridge added");
+    }
+
+    private void setupWebViewLogging() {
+        if (getBridge() == null) return;
+        getBridge().addWebViewListener(new WebViewListener() {
+            @Override
+            public void onPageStarted(WebView webView) {
+                NativeLog.log("webview", "onPageStarted " + briefUrl(webView));
+            }
+
+            @Override
+            public void onPageCommitVisible(WebView webView, String url) {
+                NativeLog.log("webview", "onPageCommitVisible " + briefUrl(url));
+            }
+
+            @Override
+            public void onPageLoaded(WebView webView) {
+                NativeLog.log("webview", "onPageLoaded " + briefUrl(webView));
+            }
+
+            @Override
+            public void onReceivedError(WebView webView) {
+                NativeLog.log("webview", "onReceivedError " + briefUrl(webView));
+            }
+        });
+    }
+
+    private String briefUrl(WebView webView) {
+        return webView == null ? "" : briefUrl(webView.getUrl());
+    }
+
+    private String briefUrl(String url) {
+        if (url == null) return "";
+        return url.length() > 120 ? url.substring(0, 120) + "…" : url;
+    }
+
+    private void markSplashReady(String source) {
+        if (splashReady) return;
+        splashReady = true;
+        NativeLog.log("splash", "ready from " + source);
+    }
+
+    /** 暴露给 Web 的轻量桥：转发调试日志与首帧就绪信号（供原生启动屏无白屏退出） */
+    private final class WebHostBridge {
+        @JavascriptInterface
+        public void log(String message) {
+            if (message != null) NativeLog.log("web", message);
+        }
+
+        @JavascriptInterface
+        public void splashReady() {
+            markSplashReady("web");
         }
     }
 

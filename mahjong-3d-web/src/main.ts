@@ -4,7 +4,7 @@ import './ui/redesign-overlays.css';
 import './ui/ink-theme.css';
 import { AudioManager } from './audio/AudioManager';
 import { preloadVoiceClips } from './audio/voicePreloader';
-import { clearDebugLogs } from './debug/debugLog';
+import { clearDebugLogs, debugLog } from './debug/debugLog';
 import { initDebugViewport } from './debug/debugViewport';
 import { MahjongSession } from './game/MahjongSession';
 import { AppMode, ConnectionStatus, FeltTheme, RoundPhase, Wind } from './net/enums';
@@ -88,112 +88,141 @@ initDebugViewport();
 initMobileLandscape();
 initUiScale();
 initDisableZoom();
+debugLog('app', 'module loaded');
 
-const canvas = document.getElementById('scene') as HTMLCanvasElement | null;
-const uiRoot = document.getElementById('ui') as HTMLElement | null;
-if (!canvas || !uiRoot) {
-  throw new Error('页面缺少 #scene 或 #ui 容器');
-}
-
-let scene: GameScene;
-try {
-  scene = new GameScene(canvas);
-} catch (err) {
-  showFatal(
-    `无法初始化 WebGL 3D 场景：${err instanceof Error ? err.message : String(err)}。请使用支持 WebGL2 的现代浏览器。`,
-  );
-  throw err;
-}
-
-const audio = new AudioManager();
-const session = new MahjongSession(scene, audio, uiRoot);
-
-// 启动资源加载界面：预取全部语音，加载完成后自动进入
 const appRoot = document.getElementById('app');
 let loadingOverlay: LoadingOverlay | null = null;
 if (appRoot) {
   loadingOverlay = new LoadingOverlay(appRoot, {
     onEnter: () => loadingOverlay?.hide(),
   });
-  const overlay = loadingOverlay;
-  void preloadVoiceClips((progress) => overlay.setProgress(progress)).then((progress) => overlay.finish(progress));
+  debugLog('overlay', 'created');
+} else {
+  debugLog('overlay', 'missing #app');
 }
 
-window.addEventListener('pointerdown', (ev) => {
-  if (ev.isTrusted) session.unlockAudio();
-});
+let scene!: GameScene;
+let session!: MahjongSession;
 
-window.mahjongPort = {
-  protocolVersion: PROTOCOL_VERSION,
-  rulesVersion: RULES_VERSION,
-  mode: session.mode,
-  onSend: (callback) => session.port.onSend(callback),
-  getOutbox: () => session.port.getOutbox(),
-  getSnapshot: () => session.getSnapshot(),
-  newRound: (seed) => session.newRound(seed),
-  submitAction: (action) => session.debugSubmit(action),
-};
+function notifyNativeSplashReady(): void {
+  debugLog('splash', 'web first frame ready');
+  try {
+    window.MahjongHost?.splashReady?.();
+  } catch {
+    // 原生桥仅 App 壳存在
+  }
+}
 
-window.__mahjong = {
-  getSnapshot: () => session.getSnapshot(),
-  getOutbox: () => session.port.getOutbox(),
-  newRound: (seed) => session.newRound(seed),
-  advance: (seconds, fps) => scene.advance(seconds, fps),
-  render: () => scene.render(),
-  discardTile: (tileId) => session.debugDiscard(tileId),
-  getTileClientPosition: (tileId) => scene.getTileClientPosition(tileId),
-  getTileIds: () => scene.getTileIds(),
-  startRoom: (settings) => session.startRoom({ ...settings, feltTheme: settings.feltTheme ?? FeltTheme.Indigo }),
-  loadMock: (id) => session.loadMock(id),
-  setBotsPaused: (paused) => session.setBotsPaused(paused),
-  setCameraElevationDeg: (deg) => scene.setCameraElevationDeg(deg),
-  getCameraElevationDeg: () => scene.getCameraElevationDeg(),
-  setHandTiltDeg: (deg) => scene.setHandTiltDeg(deg),
-  getHandTiltDeg: () => scene.getHandTiltDeg(),
-  setRiverSizePercent: (percent) => scene.setRiverSizePercent(percent),
-  getRiverSizePercent: () => scene.getRiverSizePercent(),
-  setRevealSizePercent: (percent) => scene.setRevealSizePercent(percent),
-  getRevealSizePercent: () => scene.getRevealSizePercent(),
-  openMock: () => session.hud.openMockModal(),
-  openLobby: (options = {}) => {
-    if (options.playerName) session.hud.setPlayerName(options.playerName);
-    session.hud.openLobby();
-    session.hud.setLobbyConnection('已连接', ConnectionStatus.Connected);
-    session.hud.setLobbyRooms(options.rooms ?? []);
-  },
-  showLobbyRoom: (state) => session.hud.showLobbyRoom(state, state.hostPlayerId),
-  getHud: () => session.hud,
-  selectTile: (tileId) => {
-    const snap = session.getSnapshot();
-    const view = snap?.view;
-    if (!view) return;
-    const discardable = view.legalActions.discardTileIds;
-    if (view.phase === RoundPhase.Discard && view.activePlayerId === view.viewerId && discardable.includes(tileId)) {
-      const pos = scene.getTileClientPosition(tileId);
-      if (pos) {
-        canvas.dispatchEvent(
-          new PointerEvent('pointerdown', {
-            clientX: pos.x,
-            clientY: pos.y,
-            pointerId: 1,
-            bubbles: true,
-            button: 0,
-          }),
-        );
-        canvas.dispatchEvent(
-          new PointerEvent('pointerup', {
-            clientX: pos.x,
-            clientY: pos.y,
-            pointerId: 1,
-            bubbles: true,
-            button: 0,
-          }),
-        );
+function bootApp(): void {
+  const bootStartedAt = performance.now();
+  const canvas = document.getElementById('scene') as HTMLCanvasElement | null;
+  const uiRoot = document.getElementById('ui') as HTMLElement | null;
+  if (!canvas || !uiRoot) {
+    throw new Error('页面缺少 #scene 或 #ui 容器');
+  }
+
+  try {
+    scene = new GameScene(canvas);
+  } catch (err) {
+    showFatal(
+      `无法初始化 WebGL 3D 场景：${err instanceof Error ? err.message : String(err)}。请使用支持 WebGL2 的现代浏览器。`,
+    );
+    throw err;
+  }
+
+  const audio = new AudioManager();
+  session = new MahjongSession(scene, audio, uiRoot);
+
+  debugLog('boot', `scene & session ready in ${Math.round(performance.now() - bootStartedAt)}ms`);
+
+  window.addEventListener('pointerdown', (ev) => {
+    if (ev.isTrusted) session.unlockAudio();
+  });
+
+  window.mahjongPort = {
+    protocolVersion: PROTOCOL_VERSION,
+    rulesVersion: RULES_VERSION,
+    mode: session.mode,
+    onSend: (callback) => session.port.onSend(callback),
+    getOutbox: () => session.port.getOutbox(),
+    getSnapshot: () => session.getSnapshot(),
+    newRound: (seed) => session.newRound(seed),
+    submitAction: (action) => session.debugSubmit(action),
+  };
+
+  window.__mahjong = {
+    getSnapshot: () => session.getSnapshot(),
+    getOutbox: () => session.port.getOutbox(),
+    newRound: (seed) => session.newRound(seed),
+    advance: (seconds, fps) => scene.advance(seconds, fps),
+    render: () => scene.render(),
+    discardTile: (tileId) => session.debugDiscard(tileId),
+    getTileClientPosition: (tileId) => scene.getTileClientPosition(tileId),
+    getTileIds: () => scene.getTileIds(),
+    startRoom: (settings) => session.startRoom({ ...settings, feltTheme: settings.feltTheme ?? FeltTheme.Indigo }),
+    loadMock: (id) => session.loadMock(id),
+    setBotsPaused: (paused) => session.setBotsPaused(paused),
+    setCameraElevationDeg: (deg) => scene.setCameraElevationDeg(deg),
+    getCameraElevationDeg: () => scene.getCameraElevationDeg(),
+    setHandTiltDeg: (deg) => scene.setHandTiltDeg(deg),
+    getHandTiltDeg: () => scene.getHandTiltDeg(),
+    setRiverSizePercent: (percent) => scene.setRiverSizePercent(percent),
+    getRiverSizePercent: () => scene.getRiverSizePercent(),
+    setRevealSizePercent: (percent) => scene.setRevealSizePercent(percent),
+    getRevealSizePercent: () => scene.getRevealSizePercent(),
+    openMock: () => session.hud.openMockModal(),
+    openLobby: (options = {}) => {
+      if (options.playerName) session.hud.setPlayerName(options.playerName);
+      session.hud.openLobby();
+      session.hud.setLobbyConnection('已连接', ConnectionStatus.Connected);
+      session.hud.setLobbyRooms(options.rooms ?? []);
+    },
+    showLobbyRoom: (state) => session.hud.showLobbyRoom(state, state.hostPlayerId),
+    getHud: () => session.hud,
+    selectTile: (tileId) => {
+      const snap = session.getSnapshot();
+      const view = snap?.view;
+      if (!view) return;
+      const discardable = view.legalActions.discardTileIds;
+      if (view.phase === RoundPhase.Discard && view.activePlayerId === view.viewerId && discardable.includes(tileId)) {
+        const pos = scene.getTileClientPosition(tileId);
+        if (pos) {
+          canvas.dispatchEvent(
+            new PointerEvent('pointerdown', {
+              clientX: pos.x,
+              clientY: pos.y,
+              pointerId: 1,
+              bubbles: true,
+              button: 0,
+            }),
+          );
+          canvas.dispatchEvent(
+            new PointerEvent('pointerup', {
+              clientX: pos.x,
+              clientY: pos.y,
+              pointerId: 1,
+              bubbles: true,
+              button: 0,
+            }),
+          );
+        }
       }
-    }
-  },
-};
+    },
+  };
 
-void session.start();
+  if (loadingOverlay) {
+    const overlay = loadingOverlay;
+    void preloadVoiceClips((progress) => overlay.setProgress(progress)).then((progress) => overlay.finish(progress));
+  }
+
+  void session.start();
+}
+
+requestAnimationFrame(() => {
+  requestAnimationFrame(() => {
+    notifyNativeSplashReady();
+    window.setTimeout(bootApp, 0);
+  });
+});
 
 export { session, scene };
