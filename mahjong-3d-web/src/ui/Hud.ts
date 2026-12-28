@@ -5,6 +5,7 @@ import {
   WIND_CHARS,
 } from '../config';
 import { MOCK_SCENARIOS } from '../debug/mockScenarios';
+import { debugLog, getDebugLogs, getDebugLogsText } from '../debug/debugLog';
 import qrcode from 'qrcode-generator';
 import type { GameSnapshot, HandRecord, LobbyState, RoomSummary, ScoreboardState } from '../net/protocol';
 import {
@@ -1260,6 +1261,8 @@ export class Hud {
     );
     lobbyBrand.append(lobbyBrandText);
     this.lobbyStatus = el('div', 'lobby-status', '正在连接服务端…');
+    this.lobbyStatus.title = '点击复制调试日志';
+    this.lobbyStatus.addEventListener('click', () => void this.copyDebugLogs());
     this.lobbyShare = el('button', 'btn ghost small lobby-share hidden', '分享');
     this.lobbyShare.type = 'button';
     this.lobbyShare.title = '复制当前页面链接并显示二维码';
@@ -1861,6 +1864,7 @@ export class Hud {
     this.lobbyStatus.textContent = text;
     this.lobbyStatus.classList.toggle('connected', state === ConnectionStatus.Connected);
     this.lobbyStatus.classList.toggle('offline', state === ConnectionStatus.Offline);
+    debugLog('lobby-status', `${text} (${state})`);
   }
 
   setLobbyRooms(rooms: RoomSummary[]): void {
@@ -3116,31 +3120,7 @@ export class Hud {
 
   /** 复制分享链接到剪贴板（非安全上下文自动降级 execCommand），结果写入弹窗副标题 */
   private async copyUrl(url: string): Promise<boolean> {
-    let copied = false;
-    if (navigator.clipboard && window.isSecureContext) {
-      try {
-        await navigator.clipboard.writeText(url);
-        copied = true;
-      } catch {
-        copied = false;
-      }
-    }
-    if (!copied) {
-      try {
-        const area = document.createElement('textarea');
-        area.value = url;
-        area.setAttribute('readonly', '');
-        area.style.position = 'fixed';
-        area.style.top = '-1000px';
-        area.style.opacity = '0';
-        document.body.append(area);
-        area.select();
-        copied = document.execCommand('copy');
-        area.remove();
-      } catch {
-        copied = false;
-      }
-    }
+    const copied = await this.copyText(url);
     this.shareSub.textContent = copied
       ? '链接已复制到剪贴板，扫码即可打开当前页面'
       : '请使用手机扫描二维码，或点击下方「复制链接」';
@@ -3149,6 +3129,42 @@ export class Hud {
       copied ? ToastTone.Info : ToastTone.Error,
     );
     return copied;
+  }
+
+  /** 点击大厅连接状态胶囊：复制 localStorage 中保存的调试日志 */
+  private async copyDebugLogs(): Promise<void> {
+    const logs = getDebugLogs();
+    const copied = await this.copyText(getDebugLogsText());
+    this.showToast(
+      copied ? `调试日志已复制（${logs.length} 条）` : '复制日志失败',
+      copied ? ToastTone.Info : ToastTone.Error,
+    );
+  }
+
+  private async copyText(text: string): Promise<boolean> {
+    if (navigator.clipboard && window.isSecureContext) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch {
+        // 降级到 execCommand
+      }
+    }
+    try {
+      const area = document.createElement('textarea');
+      area.value = text;
+      area.setAttribute('readonly', '');
+      area.style.position = 'fixed';
+      area.style.top = '-1000px';
+      area.style.opacity = '0';
+      document.body.append(area);
+      area.select();
+      const copied = document.execCommand('copy');
+      area.remove();
+      return copied;
+    } catch {
+      return false;
+    }
   }
 
   /** 生成分享链接的二维码 */

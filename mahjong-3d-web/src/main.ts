@@ -4,6 +4,8 @@ import './ui/redesign-overlays.css';
 import './ui/ink-theme.css';
 import { AudioManager } from './audio/AudioManager';
 import { preloadVoiceClips } from './audio/voicePreloader';
+import { clearDebugLogs } from './debug/debugLog';
+import { initDebugViewport } from './debug/debugViewport';
 import { MahjongSession } from './game/MahjongSession';
 import { AppMode, ConnectionStatus, FeltTheme, RoundPhase, Wind } from './net/enums';
 import {
@@ -81,6 +83,8 @@ function showFatal(message: string): void {
   app.append(box);
 }
 
+clearDebugLogs();
+initDebugViewport();
 initMobileLandscape();
 initUiScale();
 initDisableZoom();

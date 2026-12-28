@@ -1,8 +1,13 @@
 import { DEFAULT_SERVER_PORT } from '../config';
 
+interface CapacitorPlugin {
+  hide?: (options?: { bar?: string }) => Promise<void>;
+}
+
 interface CapacitorGlobal {
   isNativePlatform?: () => boolean;
   getPlatform?: () => string;
+  Plugins?: Record<string, CapacitorPlugin>;
 }
 
 declare global {

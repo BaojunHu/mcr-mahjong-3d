@@ -120,7 +120,7 @@ html.ui-scaled #ui {
 /* ---------- 顶栏 ---------- */
 .topbar {
   position: absolute;
-  top: calc(14px + env(safe-area-inset-top));
+  top: calc(14px + var(--safe-area-inset-top, env(safe-area-inset-top)));
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -352,7 +352,7 @@ html.ui-scaled #ui {
 /* ---------- 左侧座位 ---------- */
 .players {
   position: absolute;
-  left: calc(18px + env(safe-area-inset-left));
+  left: calc(18px + var(--safe-area-inset-left, env(safe-area-inset-left)));
   top: 50%;
   transform: translateY(-50%);
   width: 196px;
@@ -451,8 +451,8 @@ html.ui-scaled #ui {
 /* ---------- 数据端口 ---------- */
 .port-panel {
   position: absolute;
-  right: calc(18px + env(safe-area-inset-right));
-  top: calc(86px + env(safe-area-inset-top));
+  right: calc(18px + var(--safe-area-inset-right, env(safe-area-inset-right)));
+  top: calc(86px + var(--safe-area-inset-top, env(safe-area-inset-top)));
   width: 318px;
   max-height: min(560px, calc(var(--app-height) - 190px));
   display: flex;
@@ -598,7 +598,7 @@ html.ui-scaled #ui {
 .bottom-bar {
   position: absolute;
   left: 50%;
-  bottom: calc(18px + env(safe-area-inset-bottom));
+  bottom: calc(18px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom)));
   transform: translateX(-50%);
   display: flex;
   flex-direction: column;
@@ -994,7 +994,7 @@ html.ui-scaled #ui {
 /* ---------- 听牌控制区（牌桌右侧：灯泡在上，听牌按钮在下） ---------- */
 .ting-dock {
   position: absolute;
-  right: calc(18px + env(safe-area-inset-right));
+  right: calc(18px + var(--safe-area-inset-right, env(safe-area-inset-right)));
   top: 50%;
   transform: translateY(-50%);
   z-index: 15;
@@ -1581,8 +1581,8 @@ html.compact-ui .seat-ting-mark {
   z-index: 45;
   pointer-events: auto;
   overflow-y: auto;
-  padding: max(26px, env(safe-area-inset-top)) max(22px, env(safe-area-inset-right))
-    max(26px, env(safe-area-inset-bottom)) max(22px, env(safe-area-inset-left));
+  padding: max(26px, var(--safe-area-inset-top, env(safe-area-inset-top))) max(22px, var(--safe-area-inset-right, env(safe-area-inset-right)))
+    max(26px, var(--safe-area-inset-bottom, env(safe-area-inset-bottom))) max(22px, var(--safe-area-inset-left, env(safe-area-inset-left)));
   background:
     radial-gradient(circle at 12% 8%, rgba(255, 248, 236, 0.95), transparent 42%),
     radial-gradient(circle at 88% 92%, rgba(201, 143, 90, 0.18), transparent 46%),
@@ -1980,7 +1980,7 @@ html.compact-ui .seat-ting-mark {
 
 @media (max-width: 760px) and (orientation: portrait) {
   html:not(.force-landscape) .lobby-page {
-    padding: max(16px, env(safe-area-inset-top)) 12px calc(16px + env(safe-area-inset-bottom));
+    padding: max(16px, var(--safe-area-inset-top, env(safe-area-inset-top))) 12px calc(16px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom)));
   }
 
   html:not(.force-landscape) .lobby-top {
@@ -2146,6 +2146,7 @@ html.compact-ui .seat-ting-mark {
   color: rgba(247, 239, 224, 0.9);
   background: rgba(7, 27, 23, 0.35);
   border: 1px solid rgba(247, 239, 224, 0.18);
+  cursor: pointer;
 }
 
 .lobby-status::before {
@@ -2905,7 +2906,7 @@ html.compact-ui .seat-ting-mark {
 
 @media (max-width: 640px) and (orientation: portrait) {
   html:not(.force-landscape) .lobby-page {
-    padding: max(14px, env(safe-area-inset-top)) 12px calc(18px + env(safe-area-inset-bottom));
+    padding: max(14px, var(--safe-area-inset-top, env(safe-area-inset-top))) 12px calc(18px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom)));
   }
 
   html:not(.force-landscape) .lobby-top {
@@ -3043,7 +3044,7 @@ html.compact-ui .seat-ting-mark {
 .score-fab {
   display: none;
   position: absolute;
-  left: calc(10px + env(safe-area-inset-left));
+  left: calc(10px + var(--safe-area-inset-left, env(safe-area-inset-left)));
   top: 50%;
   transform: translateY(-50%);
   z-index: 14;
@@ -3337,8 +3338,8 @@ html.compact-ui .seat-ting-mark {
 
 .pause-chip {
   position: absolute;
-  right: calc(18px + env(safe-area-inset-right));
-  bottom: calc(26px + env(safe-area-inset-bottom));
+  right: calc(18px + var(--safe-area-inset-right, env(safe-area-inset-right)));
+  bottom: calc(26px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom)));
   z-index: 16;
   pointer-events: auto;
   border: 1px solid rgba(227, 161, 63, 0.5);
@@ -4122,7 +4123,7 @@ html.compact-ui .seat-ting-mark {
 .toast {
   position: absolute;
   left: 50%;
-  bottom: calc(118px + env(safe-area-inset-bottom));
+  bottom: calc(118px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom)));
   transform: translateX(-50%) translateY(8px);
   opacity: 0;
   pointer-events: none;
@@ -4184,7 +4185,7 @@ html.compact-ui .seat-ting-mark {
 .turn-cue {
   position: absolute;
   left: 50%;
-  bottom: calc(14px + env(safe-area-inset-bottom));
+  bottom: calc(14px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom)));
   z-index: 46;
   display: flex;
   align-items: center;
@@ -4388,7 +4389,7 @@ html.compact-ui .seat-ting-mark {
 
 /* 移动端紧凑布局：提示牌整体收小 */
 html.compact-ui .turn-cue {
-  bottom: calc(6px + env(safe-area-inset-bottom));
+  bottom: calc(6px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom)));
 }
 
 html.compact-ui .turn-cue-card {
@@ -4444,7 +4445,7 @@ html.compact-ui .turn-cue-sub {
   }
 
   .port-panel {
-    top: calc(76px + env(safe-area-inset-top));
+    top: calc(76px + var(--safe-area-inset-top, env(safe-area-inset-top)));
     width: 290px;
     max-height: min(430px, calc(var(--app-height) - 190px));
   }
@@ -4496,7 +4497,7 @@ html.compact-ui .turn-cue-sub {
   .port-panel {
     right: 10px;
     width: min(292px, calc(var(--app-width) - 20px));
-    top: calc(68px + env(safe-area-inset-top));
+    top: calc(68px + var(--safe-area-inset-top, env(safe-area-inset-top)));
   }
 
   .ting-dock {
@@ -4574,7 +4575,7 @@ html.compact-ui .turn-cue-sub {
   }
 
   .bottom-bar {
-    bottom: calc(12px + env(safe-area-inset-bottom));
+    bottom: calc(12px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom)));
     gap: 6px;
   }
 
@@ -4619,7 +4620,7 @@ html.compact-ui .turn-cue-sub {
 
   .pause-chip {
     right: 10px;
-    bottom: calc(74px + env(safe-area-inset-bottom));
+    bottom: calc(74px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom)));
     font-size: 10.5px;
     padding: 8px 11px;
   }
@@ -4709,7 +4710,7 @@ html.compact-ui .turn-cue-sub {
 
 /* ---------- 顶栏：压成单行 ---------- */
 html.compact-ui .topbar {
-  top: calc(6px + env(safe-area-inset-top));
+  top: calc(6px + var(--safe-area-inset-top, env(safe-area-inset-top)));
   width: calc(var(--app-width) - 12px);
   max-width: calc(var(--app-width) - 12px);
   padding: 5px 8px;
@@ -4790,7 +4791,7 @@ html.compact-ui .btn.small {
 
 /* ---------- 底部提示条：贴底收薄，避开 3D 手牌 ---------- */
 html.compact-ui .bottom-bar {
-  bottom: calc(4px + env(safe-area-inset-bottom));
+  bottom: calc(4px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom)));
   gap: 4px;
   max-width: calc(var(--app-width) - 12px);
 }
@@ -4805,7 +4806,7 @@ html.compact-ui .hint-text {
 }
 
 html.compact-ui .toast {
-  bottom: calc(56px + env(safe-area-inset-bottom));
+  bottom: calc(56px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom)));
   font-size: 11px;
   padding: 7px 13px;
 }
@@ -4940,7 +4941,7 @@ html.compact-ui .score-fab {
 
 html.compact-ui .pause-chip {
   right: 8px;
-  bottom: calc(34px + env(safe-area-inset-bottom));
+  bottom: calc(34px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom)));
   padding: 6px 9px;
   font-size: 10.5px;
 }
@@ -5367,7 +5368,7 @@ html.compact-ui .score-empty {
 
 /* ---------- 联机大厅：列表视图（手机横屏一屏放完，说明文案让位给按钮） ---------- */
 html.compact-ui .lobby-page {
-  padding: 8px 10px calc(8px + env(safe-area-inset-bottom));
+  padding: 8px 10px calc(8px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom)));
 }
 
 html.compact-ui .lobby-shell {
@@ -5891,7 +5892,7 @@ html.compact-ui .lobby-ready-btn.btn.primary {
 .table-next-bar {
   position: fixed;
   left: 50%;
-  bottom: calc(120px + env(safe-area-inset-bottom, 0px));
+  bottom: calc(120px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
   transform: translateX(-50%);
   z-index: 60;
   display: flex;

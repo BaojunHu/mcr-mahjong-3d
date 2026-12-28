@@ -13,18 +13,25 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.text.InputType;
+import android.view.View;
 import android.view.WindowManager;
+import android.webkit.WebView;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import androidx.activity.EdgeToEdge;
 import androidx.appcompat.app.AlertDialog;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.CapConfig;
+import com.getcapacitor.WebViewListener;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
@@ -50,6 +57,10 @@ public class MainActivity extends BridgeActivity {
     private long shakeWindowStartAt;
     private long lastShakePeakAt;
     private long lastShakeTriggerAt;
+    private int safeInsetTopCss;
+    private int safeInsetRightCss;
+    private int safeInsetBottomCss;
+    private int safeInsetLeftCss;
 
     private final SensorEventListener shakeListener = new SensorEventListener() {
         @Override
@@ -86,6 +97,7 @@ public class MainActivity extends BridgeActivity {
         applyDebugServerConfig();
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
+        setupEdgeToEdgeInsets();
         // 主机模式对局期间保持屏幕常亮，避免锁屏后内嵌服务端被系统挂起
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         requestLocalNetworkPermissionIfNeeded();
@@ -132,6 +144,76 @@ public class MainActivity extends BridgeActivity {
         if (debugDialog != null && debugDialog.isShowing()) {
             debugDialog.dismiss();
         }
+    }
+
+    /**
+     * 接管窗口 Insets：WebView 铺满全屏（含刘海/状态栏区域），仅用下内边距避开输入法；
+     * 系统栏与刘海安全区以 CSS 变量 --safe-area-inset-* 注入页面，由 Web 侧自行避让。
+     * 旧版 WebView（<140）不支持 env(safe-area-inset-*)，必须由原生注入。
+     */
+    private void setupEdgeToEdgeInsets() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            WindowManager.LayoutParams params = getWindow().getAttributes();
+            params.layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            getWindow().setAttributes(params);
+        }
+        View decorView = getWindow().getDecorView();
+        ViewCompat.setOnApplyWindowInsetsListener(decorView, (v, insets) -> {
+            Insets bars = insets.getInsets(
+                    WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+            Insets ime = insets.getInsets(WindowInsetsCompat.Type.ime());
+            boolean keyboardVisible = insets.isVisible(WindowInsetsCompat.Type.ime());
+            float density = getResources().getDisplayMetrics().density;
+            safeInsetTopCss = toCssPx(bars.top, density);
+            safeInsetRightCss = toCssPx(bars.right, density);
+            safeInsetLeftCss = toCssPx(bars.left, density);
+            int bottomPx = keyboardVisible ? Math.max(0, bars.bottom - ime.bottom) : bars.bottom;
+            safeInsetBottomCss = toCssPx(bottomPx, density);
+            v.setPadding(0, 0, 0, keyboardVisible ? ime.bottom : 0);
+            injectSafeAreaCss();
+            return new WindowInsetsCompat.Builder(insets)
+                    .setInsets(
+                            WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout(),
+                            Insets.of(0, 0, 0, 0))
+                    .build();
+        });
+        if (getBridge() != null) {
+            getBridge().addWebViewListener(new WebViewListener() {
+                @Override
+                public void onPageCommitVisible(WebView view, String url) {
+                    injectSafeAreaCss();
+                }
+
+                @Override
+                public void onPageLoaded(WebView webView) {
+                    injectSafeAreaCss();
+                }
+            });
+        }
+        decorView.requestApplyInsets();
+    }
+
+    private void injectSafeAreaCss() {
+        if (getBridge() == null) return;
+        WebView webView = getBridge().getWebView();
+        if (webView == null) return;
+        String script = String.format(
+                Locale.US,
+                "try{var s=document.documentElement.style;"
+                        + "s.setProperty('--safe-area-inset-top','%dpx');"
+                        + "s.setProperty('--safe-area-inset-right','%dpx');"
+                        + "s.setProperty('--safe-area-inset-bottom','%dpx');"
+                        + "s.setProperty('--safe-area-inset-left','%dpx');}catch(e){}",
+                safeInsetTopCss,
+                safeInsetRightCss,
+                safeInsetBottomCss,
+                safeInsetLeftCss);
+        webView.evaluateJavascript(script, null);
+    }
+
+    private static int toCssPx(int px, float density) {
+        return (int) Math.ceil(px / density);
     }
 
     @Override

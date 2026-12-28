@@ -1265,8 +1265,8 @@
 
 #ui .lobby-status {
   position: absolute;
-  right: max(16px, env(safe-area-inset-right));
-  bottom: max(14px, env(safe-area-inset-bottom));
+  right: max(16px, var(--safe-area-inset-right, env(safe-area-inset-right)));
+  bottom: max(14px, var(--safe-area-inset-bottom, env(safe-area-inset-bottom)));
   z-index: 3;
   flex: none;
   display: inline-flex;

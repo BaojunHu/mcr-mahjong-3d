@@ -316,7 +316,7 @@
   display: flex;
   justify-content: flex-end;
   gap: 8px;
-  padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
+  padding: 10px 16px calc(10px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom)));
   border-top: 1px solid var(--g-line);
   background: rgba(0, 0, 0, 0.14);
 }
@@ -878,7 +878,7 @@
   display: flex;
   gap: 8px;
   margin: 0;
-  padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
+  padding: 10px 16px calc(10px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom)));
   border-top: 1px solid var(--g-line);
   background: rgba(0, 0, 0, 0.14);
 }
@@ -1300,7 +1300,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 8px 16px calc(10px + env(safe-area-inset-bottom));
+  padding: 8px 16px calc(10px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom)));
   border-top: 1px solid var(--g-line);
 }
 
@@ -1348,8 +1348,8 @@
   z-index: 45;
   pointer-events: auto;
   overflow: hidden;
-  padding: max(10px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
-    max(10px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  padding: max(10px, var(--safe-area-inset-top, env(safe-area-inset-top))) max(12px, var(--safe-area-inset-right, env(safe-area-inset-right)))
+    max(10px, var(--safe-area-inset-bottom, env(safe-area-inset-bottom))) max(12px, var(--safe-area-inset-left, env(safe-area-inset-left)));
   background: #0b1f1a;
   color: var(--g-text);
 }
@@ -1951,7 +1951,7 @@
   }
 
   #ui .room-actions {
-    padding: 8px 14px calc(8px + env(safe-area-inset-bottom));
+    padding: 8px 14px calc(8px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom)));
   }
 
   #ui .room-actions .btn:not(.action-btn):not(.table-next-btn) {
@@ -1964,7 +1964,7 @@
   }
 
   #ui .a-actions {
-    padding: 8px 14px calc(8px + env(safe-area-inset-bottom));
+    padding: 8px 14px calc(8px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom)));
   }
 
   #ui .lobby-page {
@@ -2098,7 +2098,7 @@
   }
 
   #ui .mock-foot {
-    padding: 6px 14px calc(6px + env(safe-area-inset-bottom));
+    padding: 6px 14px calc(6px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom)));
     background: var(--g-surface-solid);
     position: relative;
     z-index: 1;
@@ -2479,7 +2479,7 @@
   }
 
   #ui .room-modal .room-actions {
-    padding: 6px 14px calc(6px + env(safe-area-inset-bottom));
+    padding: 6px 14px calc(6px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom)));
   }
 
   #ui .room-modal .room-actions .btn:not(.action-btn):not(.table-next-btn) {
@@ -2544,7 +2544,7 @@
   }
 
   #ui .personal-modal .room-actions {
-    padding: 6px 14px calc(6px + env(safe-area-inset-bottom));
+    padding: 6px 14px calc(6px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom)));
   }
 
   #ui .personal-modal .room-actions .btn:not(.action-btn):not(.table-next-btn) {
@@ -2553,7 +2553,7 @@
   }
 
   #ui .confirm-card .room-actions {
-    padding: 4px 14px calc(10px + env(safe-area-inset-bottom));
+    padding: 4px 14px calc(10px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom)));
   }
 
   #ui .confirm-card .room-actions .btn:not(.action-btn):not(.table-next-btn) {
@@ -2590,7 +2590,7 @@
   }
 
   #ui .name-card .room-actions {
-    padding: 6px 14px calc(10px + env(safe-area-inset-bottom));
+    padding: 6px 14px calc(10px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom)));
   }
 
   #ui .name-card .room-actions .btn:not(.action-btn):not(.table-next-btn) {
@@ -2647,7 +2647,7 @@
   }
 
   #ui .mock-modal .mock-foot {
-    padding: 4px 14px calc(4px + env(safe-area-inset-bottom));
+    padding: 4px 14px calc(4px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom)));
     gap: 8px;
   }
 
@@ -2852,7 +2852,7 @@
   }
 
   #ui .score-modal .score-actions {
-    padding: 6px 14px calc(6px + env(safe-area-inset-bottom));
+    padding: 6px 14px calc(6px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom)));
   }
 
   #ui .score-modal .score-actions .btn:not(.action-btn):not(.table-next-btn) {
@@ -3016,7 +3016,7 @@
 
   #ui .a-actions {
     gap: 6px;
-    padding: 5px 12px calc(5px + env(safe-area-inset-bottom));
+    padding: 5px 12px calc(5px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom)));
   }
 
   #ui .rc-a .rc-btn {
