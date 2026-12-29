@@ -411,6 +411,16 @@ export enum SystemSound {
   Unknown = 'unknown',
 }
 
+/** 语音库语种（含通用音效） */
+export enum VoiceDialect {
+  Mandarin = 'mandarin',
+  Sichuan = 'sichuan',
+  Cantonese = 'cantonese',
+  Wuhan = 'wuhan',
+  Changsha = 'changsha',
+  Sfx = 'sfx',
+}
+
 export enum TileSuit {
   /** 万子 */
   Characters = 'm',

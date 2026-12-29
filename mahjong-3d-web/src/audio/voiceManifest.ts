@@ -2,7 +2,7 @@
  * 语音清单（人工确认后的最终映射，请勿手改）
  * 音频：/audio/voice/*.mp3，文件位于 mahjong-3d-web/public/audio/voice
  */
-import { SystemSound, VoiceAction, VoiceKind, VoiceLine } from '../net/enums';
+import { SystemSound, VoiceAction, VoiceDialect, VoiceKind, VoiceLine } from '../net/enums';
 import { STRUCTURE_KEYS } from '../rules/faces';
 
 /** 牌面键，与 STRUCTURE_KEYS 一致（1m~9m / 1p~9p / 1s~9s / E S W N C F P） */
@@ -25,6 +25,8 @@ export interface VoiceClip {
   readonly line?: VoiceLine;
   /** 系统音语义 */
   readonly sound?: SystemSound;
+  /** 语种（语音库清单使用） */
+  readonly dialect?: VoiceDialect;
   /** 人工备注 */
   readonly note?: string;
 }

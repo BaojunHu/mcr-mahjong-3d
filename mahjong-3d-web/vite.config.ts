@@ -13,6 +13,7 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: fileURLToPath(new URL('./index.html', import.meta.url)),
+        voiceLibraryDemo: fileURLToPath(new URL('./voice-library-demo.html', import.meta.url)),
       },
     },
   },
