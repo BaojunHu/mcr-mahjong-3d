@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { COLORS, TABLE, TILE } from '../config';
+import { debugLog } from '../debug/debugLog';
 import { FeltTheme, RoundPhase, TileSpecialFace, TileZone, Wind } from '../net/enums';
 import type { GameSnapshot } from '../net/protocol';
 import {
@@ -39,6 +40,7 @@ import {
   createFeltTexture,
   createGlowTexture,
   createMoteTexture,
+  createSceneryBirdTexture,
   createShadowTexture,
   createTileAtlas,
   createWoodTexture,
@@ -59,16 +61,6 @@ export interface SceneCallbacks {
 const SEAT_WINDS: readonly Wind[] = [Wind.East, Wind.South, Wind.West, Wind.North];
 const DEFAULT_CAMERA_ELEVATION_DEG = 40;
 const DEFAULT_CAMERA_ELEVATION = THREE.MathUtils.degToRad(DEFAULT_CAMERA_ELEVATION_DEG);
-
-/** 天幕配色：暖雾地平线 + 清透天青 + 流动云霞 */
-const SKY_PALETTE = {
-  top: '#5fb0d8',
-  horizon: '#f8eedf',
-  mist: '#cfe9e2',
-  glow: '#ffd7a3',
-  auroraA: '#8ef0d4',
-  auroraB: '#ffc9d6',
-} as const;
 
 /** 各桌布主题对应的动态氛围色 */
 interface SceneMood {
@@ -101,6 +93,42 @@ const SCENE_MOODS: Record<FeltTheme, SceneMood> = {
 
 const AMBIENT_MOTE_COUNT = 54;
 const AMBIENT_MOTE_HEIGHT = 5.2;
+
+const SCENERY_ASPECT = 16 / 9;
+const BIRD_ASPECT = 160 / 96;
+
+interface BackdropBird {
+  mesh: THREE.Mesh;
+  dir: 1 | -1;
+  y: number;
+  amp: number;
+  phase: number;
+  speed: number;
+  flapSpeed: number;
+  size: number;
+}
+
+/** 远景飞鸟编队：远近两层，部分在主峰之后、部分在山前，形成纵深 */
+const BACKDROP_BIRDS: ReadonlyArray<{
+  dir: 1 | -1;
+  y: number;
+  amp: number;
+  phase: number;
+  speed: number;
+  flapSpeed: number;
+  size: number;
+  opacity: number;
+  behind: boolean;
+}> = [
+  { dir: 1, y: 0.93, amp: 0.018, phase: 0.2, speed: 0.041, flapSpeed: 3.6, size: 0.05, opacity: 0.62, behind: true },
+  { dir: 1, y: 0.9, amp: 0.02, phase: 0.55, speed: 0.046, flapSpeed: 4.1, size: 0.04, opacity: 0.5, behind: true },
+  { dir: 1, y: 0.975, amp: 0.012, phase: 0.34, speed: 0.038, flapSpeed: 3.2, size: 0.032, opacity: 0.45, behind: true },
+  { dir: -1, y: 0.885, amp: 0.02, phase: 1.1, speed: 0.034, flapSpeed: 3.8, size: 0.048, opacity: 0.68, behind: false },
+  { dir: -1, y: 0.945, amp: 0.016, phase: 1.45, speed: 0.039, flapSpeed: 4.3, size: 0.038, opacity: 0.56, behind: false },
+  { dir: 1, y: 0.905, amp: 0.022, phase: 0.78, speed: 0.052, flapSpeed: 4.6, size: 0.062, opacity: 0.78, behind: false },
+  { dir: 1, y: 0.955, amp: 0.016, phase: 0.95, speed: 0.048, flapSpeed: 4.9, size: 0.046, opacity: 0.66, behind: false },
+  { dir: -1, y: 0.92, amp: 0.018, phase: 1.7, speed: 0.043, flapSpeed: 4.4, size: 0.055, opacity: 0.72, behind: false },
+];
 
 export class GameScene {
   readonly renderer: THREE.WebGLRenderer;
@@ -158,8 +186,20 @@ export class GameScene {
   private diceRoundKey = '';
   private diceShakeStart = -100;
 
-  private skyMat: THREE.ShaderMaterial | null = null;
   private floorMat: THREE.ShaderMaterial | null = null;
+
+  /** 牌桌后方的水墨山海背景：独立正交场景叠加在 3D 牌桌之后，便于分层视差与飞鸟 */
+  private backdropScene: THREE.Scene | null = null;
+  private backdropCamera: THREE.OrthographicCamera | null = null;
+  private backdropUnitGeo: THREE.PlaneGeometry | null = null;
+  private backdropSky: THREE.Mesh | null = null;
+  private backdropFarMountain: THREE.Mesh | null = null;
+  private backdropMountain: THREE.Mesh | null = null;
+  private backdropMountainTex: THREE.Texture | null = null;
+  private backdropMist: THREE.Mesh | null = null;
+  private backdropMistMat: THREE.ShaderMaterial | null = null;
+  private backdropBirds: BackdropBird[] = [];
+  private backdropAnchors = { skyX: 0, skyY: 0, mtnX: 0, mtnY: 0, farX: 0, farY: 0 };
   private feltSweepMat: THREE.ShaderMaterial | null = null;
   private tableAuraMat: THREE.MeshBasicMaterial | null = null;
   private ambientMotes: THREE.Points | null = null;
@@ -208,9 +248,9 @@ export class GameScene {
     this.renderer.toneMapping = THREE.NeutralToneMapping;
     this.renderer.toneMappingExposure = 1.02;
     this.renderer.setClearColor(COLORS.horizon, 1);
+    this.renderer.autoClear = false;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(COLORS.horizon);
     this.scene.fog = new THREE.Fog(COLORS.horizon, 15, 38);
 
     this.camera = new THREE.PerspectiveCamera(34, 1, 0.1, 90);
@@ -219,6 +259,7 @@ export class GameScene {
     this.scene.environment = env;
 
     this.buildLights();
+    this.buildSceneryBackdrop();
     this.buildSkyAndFloor();
     this.buildTable();
     this.buildDice();
@@ -376,92 +417,286 @@ export class GameScene {
     this.scene.add(fill);
   }
 
-  private buildSkyAndFloor(): void {
-    const skyGeo = new THREE.SphereGeometry(62, 32, 16);
-    const skyMat = new THREE.ShaderMaterial({
-      uniforms: {
-        uTime: { value: 0 },
-        uTop: { value: new THREE.Color(SKY_PALETTE.top) },
-        uHorizon: { value: new THREE.Color(SKY_PALETTE.horizon) },
-        uMist: { value: new THREE.Color(SKY_PALETTE.mist) },
-        uGlow: { value: new THREE.Color(SKY_PALETTE.glow) },
-        uAuroraA: { value: new THREE.Color(SKY_PALETTE.auroraA) },
-        uAuroraB: { value: new THREE.Color(SKY_PALETTE.auroraB) },
+  private buildSceneryBackdrop(): void {
+    const scene = new THREE.Scene();
+    const camera = new THREE.OrthographicCamera(-1.6, 1.6, 1, -1, 0, 10);
+    camera.position.z = 5;
+    this.backdropScene = scene;
+    this.backdropCamera = camera;
+
+    const geo = new THREE.PlaneGeometry(1, 1);
+    this.backdropUnitGeo = geo;
+    const loader = new THREE.TextureLoader();
+
+    // 远层底图：金色晨雾与远山剪影，铺满全屏并缓慢漂移
+    const skyMat = new THREE.MeshBasicMaterial({
+      color: '#f1e0ba',
+      depthTest: false,
+      depthWrite: false,
+      toneMapped: false,
+      fog: false,
+    });
+    const sky = new THREE.Mesh(geo, skyMat);
+    sky.renderOrder = 0;
+    scene.add(sky);
+    this.backdropSky = sky;
+    loader.load(
+      '/scenery/backdrop-sky.jpg',
+      (tex) => {
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = 4;
+        skyMat.map = tex;
+        skyMat.color.set('#ffffff');
+        skyMat.needsUpdate = true;
+        debugLog('scene', 'backdrop sky loaded');
       },
+      undefined,
+      () => debugLog('scene', 'backdrop sky load failed'),
+    );
+
+    // 远山层：复用山水图层并镜像淡化成雾气远山，叠在主峰之后
+    const farMat = new THREE.MeshBasicMaterial({
+      color: '#d7dcc9',
+      transparent: true,
+      opacity: 0.44,
+      depthTest: false,
+      depthWrite: false,
+      toneMapped: false,
+      fog: false,
+      side: THREE.DoubleSide,
+    });
+    const farMountain = new THREE.Mesh(geo, farMat);
+    farMountain.renderOrder = 1;
+    farMountain.visible = false;
+    scene.add(farMountain);
+    this.backdropFarMountain = farMountain;
+
+    // 近景主山峰：千里江山图透明图层
+    const mountainMat = new THREE.MeshBasicMaterial({
+      color: '#f8f6ec',
+      transparent: true,
+      depthTest: false,
+      depthWrite: false,
+      toneMapped: false,
+      fog: false,
+      side: THREE.DoubleSide,
+    });
+    const mountain = new THREE.Mesh(geo, mountainMat);
+    mountain.renderOrder = 3;
+    mountain.visible = false;
+    scene.add(mountain);
+    this.backdropMountain = mountain;
+    loader.load(
+      '/scenery/qianli-mountains.png',
+      (tex) => {
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = 4;
+        tex.wrapS = THREE.MirroredRepeatWrapping;
+        tex.wrapT = THREE.ClampToEdgeWrapping;
+        this.backdropMountainTex = tex;
+        mountainMat.map = tex;
+        mountainMat.needsUpdate = true;
+        farMat.map = tex;
+        farMat.needsUpdate = true;
+        mountain.visible = true;
+        farMountain.visible = true;
+        this.layoutBackdrop();
+        debugLog('scene', 'qianli mountains loaded');
+      },
+      undefined,
+      () => debugLog('scene', 'qianli mountains load failed'),
+    );
+
+    // 山间流动雾带：一条柔白雾气缓慢横向漂移
+    const mistMat = new THREE.ShaderMaterial({
+      uniforms: { uTime: { value: 0 } },
       vertexShader: `
-        varying vec3 vDir;
+        varying vec2 vUv;
         void main() {
-          vDir = position;
+          vUv = uv;
           gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
         }
       `,
       fragmentShader: `
         uniform float uTime;
-        uniform vec3 uTop;
-        uniform vec3 uHorizon;
-        uniform vec3 uMist;
-        uniform vec3 uGlow;
-        uniform vec3 uAuroraA;
-        uniform vec3 uAuroraB;
-        varying vec3 vDir;
+        varying vec2 vUv;
         void main() {
-          vec3 d = normalize(vDir);
-          float y = d.y;
-          float below = smoothstep(0.06, -0.62, y);
-          vec3 base = mix(uHorizon, uMist, below * 0.72);
-          float up = pow(max(y, 0.0), 0.62);
-          vec3 col = mix(base, uTop, up);
-
-          // 地平线暖光晕缓慢流转（上下两侧都可见）
-          float az = atan(d.z, d.x);
-          float horizonGlow = exp(-abs(y) * 3.4) * (0.55 + 0.45 * sin(az * 1.3 + uTime * 0.07 + 0.6));
-          col += uGlow * horizonGlow * 0.26;
-
-          float t = uTime * 0.055;
-
-          // 天空中漂浮的极光 / 云霞光带
-          float bandA = sin(d.x * 3.4 + t * 2.2 + sin(d.z * 2.1 - t * 1.4) * 1.6) * cos(d.z * 2.6 - t * 1.1);
-          bandA = smoothstep(0.42, 0.95, bandA) * smoothstep(0.02, 0.32, y) * (1.0 - smoothstep(0.55, 0.95, y));
-          float bandB = sin(d.z * 3.0 - t * 1.7 + sin(d.x * 2.4 + t * 1.2) * 1.3) * cos(d.x * 2.8 + t * 0.9);
-          bandB = smoothstep(0.5, 0.98, bandB) * smoothstep(0.05, 0.4, y) * (1.0 - smoothstep(0.6, 0.98, y));
-          col = mix(col, uAuroraA, bandA * 0.26);
-          col = mix(col, uAuroraB, bandB * 0.18);
-
-          // 相机俯视牌桌时主要看到的近地平线云海：缓慢流动的薄雾与霞光
-          float visBand = smoothstep(0.34, 0.02, y) * smoothstep(-1.0, -0.22, y);
-          float cloudA = sin(d.x * 7.0 + t * 2.0 + sin(d.z * 4.6 - t * 1.4) * 1.7) * cos(d.z * 5.4 - t * 1.2 + sin(d.x * 4.0 + t * 1.0) * 1.3);
-          cloudA = smoothstep(0.34, 0.92, cloudA) * visBand;
-          float cloudB = sin(d.x * 4.4 - t * 1.3 + d.z * 3.2) * cos(d.z * 4.0 + t * 0.9 - d.x * 2.6);
-          cloudB = smoothstep(0.42, 0.95, cloudB) * visBand;
-          col = mix(col, uAuroraA, cloudA * 0.22);
-          col = mix(col, uAuroraB, cloudB * 0.15);
-
-          // 高空细微星尘闪烁
-          float tw = sin(d.x * 70.0 + uTime * 0.7) * sin(d.y * 55.0 - uTime * 0.5) * sin(d.z * 64.0 + uTime * 0.4);
-          col += vec3(0.035, 0.04, 0.05) * smoothstep(0.55, 1.0, tw) * smoothstep(0.15, 0.5, y);
-
-          gl_FragColor = vec4(col, 1.0);
-          #include <tonemapping_fragment>
-          #include <colorspace_fragment>
+          vec2 p = vUv;
+          float t = uTime * 0.02;
+          float w1 = sin(p.x * 7.0 + t * 4.0 + sin(p.y * 5.0 - t * 2.2) * 1.4);
+          float w2 = sin(p.x * 13.0 - t * 2.6 + p.y * 4.0 + 1.7);
+          float cloud = smoothstep(0.05, 0.85, w1 * 0.55 + w2 * 0.35 + 0.25);
+          float band = smoothstep(0.5, 0.74, p.y) * smoothstep(0.98, 0.8, p.y);
+          float drift = smoothstep(0.3, 0.9, cloud) * band;          vec3 col = mix(vec3(0.99, 0.95, 0.86), vec3(1.0, 0.99, 0.94), cloud);
+          gl_FragColor = vec4(col, drift * 0.5);
         }
       `,
-      side: THREE.BackSide,
-      fog: false,
+      transparent: true,
+      depthTest: false,
       depthWrite: false,
+      toneMapped: false,
     });
-    this.skyMat = skyMat;
-    const sky = new THREE.Mesh(skyGeo, skyMat);
-    sky.renderOrder = -10;
-    this.scene.add(sky);
+    this.backdropMistMat = mistMat;
+    const mist = new THREE.Mesh(geo, mistMat);
+    mist.renderOrder = 4;
+    scene.add(mist);
+    this.backdropMist = mist;
 
+    // 远处飞鸟：纸质剪影，随雾气分层飞过
+    const birdTex = createSceneryBirdTexture();
+    BACKDROP_BIRDS.forEach((spec) => {
+      const mat = new THREE.MeshBasicMaterial({
+        map: birdTex,
+        color: '#3a342b',
+        transparent: true,
+        opacity: spec.opacity,
+        depthTest: false,
+        depthWrite: false,
+        toneMapped: false,
+        fog: false,
+        side: THREE.DoubleSide,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.renderOrder = spec.behind ? 2 : 5;
+      scene.add(mesh);
+      this.backdropBirds.push({
+        mesh,
+        dir: spec.dir,
+        y: spec.y,
+        amp: spec.amp,
+        phase: spec.phase,
+        speed: spec.speed,
+        flapSpeed: spec.flapSpeed,
+        size: spec.size,
+      });
+    });
+  }
+
+  /** 依据当前画幅比例摆放远景底图、山峦叠层与雾带 */
+  private layoutBackdrop(): void {
+    const cam = this.backdropCamera;
+    if (!cam) return;
+    const aspect = this.camera.aspect;
+    cam.left = -aspect;
+    cam.right = aspect;
+    cam.top = 1;
+    cam.bottom = -1;
+    cam.updateProjectionMatrix();
+
+    // 底图：cover 铺满并留出缓慢视差移动余量
+    const skyScale = 1.16;
+    let sw: number;
+    let sh: number;
+    if (aspect >= SCENERY_ASPECT) {
+      sw = 2 * aspect * skyScale;
+      sh = sw / SCENERY_ASPECT;
+    } else {
+      sh = 2 * skyScale;
+      sw = sh * SCENERY_ASPECT;
+    }
+    this.backdropSky?.scale.set(sw, sh, 1);
+    this.backdropAnchors.skyX = 0;
+    this.backdropAnchors.skyY = 0;
+
+    // 远山长卷：横向镜像平铺成绵延群山，缩小尺度并露出整条山脊，营造远景纵深
+    const landscape = aspect >= 0.95;
+    let mw: number;
+    let mh: number;
+    let bottom: number;
+    let repeats: number;
+    if (landscape) {
+      mw = 2 * aspect * 1.14;
+      repeats = Math.max(2, Math.round(mw / 1.85));
+      mh = mw / repeats / SCENERY_ASPECT;
+      // 宽屏时牌桌更贴近屏幕上沿，山脊略抬高一些，保证远景天际线露在桌后
+      const peakTarget = aspect > 1.45 ? 0.97 : 0.94;
+      bottom = peakTarget - mh * 0.8;
+    } else {
+      mw = 2 * aspect * 1.32;
+      repeats = 1;
+      mh = mw / SCENERY_ASPECT;
+      bottom = 0.9 - mh * 0.8;
+    }
+    if (this.backdropMountainTex) {
+      this.backdropMountainTex.repeat.set(repeats, 1);
+    }
+    const mtnY = bottom + mh / 2;
+    this.backdropMountain?.scale.set(mw, mh, 1);
+    this.backdropMountain?.position.set(0, mtnY, 0);
+    this.backdropAnchors.mtnX = 0;
+    this.backdropAnchors.mtnY = mtnY;
+
+    const fmw = mw * 0.8;
+    const fmh = fmw / repeats / SCENERY_ASPECT;
+    const fBottom = bottom + mh * 0.03;
+    const farY = fBottom + fmh / 2;
+    this.backdropFarMountain?.scale.set(-fmw, fmh, 1);
+    this.backdropFarMountain?.position.set(0, farY, 0);
+    this.backdropAnchors.farX = 0;
+    this.backdropAnchors.farY = farY;
+
+    this.backdropMist?.scale.set(2 * aspect, 2, 1);
+
+    // 地面边缘渐隐：竖屏相机更远，留出更宽的雾气过渡带，让牌桌柔和融入山水
+    if (this.floorMat) {
+      const wide = THREE.MathUtils.clamp((aspect - 0.75) / 0.7, 0, 1);
+      this.floorMat.uniforms.uFadeStart.value = THREE.MathUtils.lerp(8.5, 4.6, wide);
+      this.floorMat.uniforms.uFadeEnd.value = THREE.MathUtils.lerp(14.8, 8.2, wide);
+    }
+  }
+
+  /** 每帧推进远景视差、流动雾带与飞鸟 */
+  private updateBackdrop(t: number): void {
+    if (!this.backdropScene) return;
+    const aspect = this.camera.aspect;
+    const anchors = this.backdropAnchors;
+    const wide = Math.max(0.85, Math.min(aspect, 2));
+
+    if (this.backdropSky) {
+      this.backdropSky.position.x = anchors.skyX + Math.sin(t * 0.045) * 0.055 * wide;
+      this.backdropSky.position.y = anchors.skyY + Math.sin(t * 0.032 + 0.8) * 0.02;
+    }
+    if (this.backdropMountain) {
+      this.backdropMountain.position.x = anchors.mtnX + Math.sin(t * 0.07 + 0.4) * 0.09 * wide;
+      this.backdropMountain.position.y = anchors.mtnY + Math.sin(t * 0.05 + 1.7) * 0.016;
+    }
+    if (this.backdropFarMountain) {
+      this.backdropFarMountain.position.x = anchors.farX + Math.sin(t * 0.05 + 2.1) * 0.05 * wide;
+      this.backdropFarMountain.position.y = anchors.farY + Math.sin(t * 0.038 + 0.2) * 0.011;
+    }
+    if (this.backdropMistMat) this.backdropMistMat.uniforms.uTime.value = t;
+
+    for (const bird of this.backdropBirds) {
+      const range = 2.9;
+      const raw = (((t * bird.speed + bird.phase) % range) + range) % range;
+      const nx = raw - range / 2;
+      bird.mesh.position.x = nx * aspect;
+      bird.mesh.position.y = bird.y + Math.sin(t * bird.flapSpeed * 0.32 + bird.phase * 6.5) * bird.amp;
+      const flap = 0.58 + 0.42 * Math.sin(t * bird.flapSpeed + bird.phase * 9.0);
+      bird.mesh.scale.set(bird.dir * bird.size * BIRD_ASPECT, bird.size * flap, 1);
+    }
+  }
+
+  private renderFrame(): void {
+    this.renderer.clear();
+    if (this.backdropScene && this.backdropCamera) {
+      this.renderer.render(this.backdropScene, this.backdropCamera);
+      this.renderer.clearDepth();
+    }
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  private buildSkyAndFloor(): void {
     // 流动云海地面：柔和渐变 + 缓慢漂移的墨色/霞光晕染与涟漪
     const floorMat = new THREE.ShaderMaterial({
       uniforms: {
         uTime: { value: 0 },
-        uHorizon: { value: new THREE.Color(SKY_PALETTE.horizon) },
-        uMistA: { value: new THREE.Color('#cfe8df') },
-        uMistB: { value: new THREE.Color('#f5dccb') },
-        uAurora: { value: new THREE.Color('#9de8da') },
+        uHorizon: { value: new THREE.Color('#f2e3c2') },
+        uMistA: { value: new THREE.Color('#d6e8da') },
+        uMistB: { value: new THREE.Color('#f2ddbc') },
+        uAurora: { value: new THREE.Color('#96e0d0') },
+        uFadeStart: { value: 8.5 },
+        uFadeEnd: { value: 14.5 },
       },
       vertexShader: `
         varying vec2 vWorld;
@@ -477,6 +712,8 @@ export class GameScene {
         uniform vec3 uMistA;
         uniform vec3 uMistB;
         uniform vec3 uAurora;
+        uniform float uFadeStart;
+        uniform float uFadeEnd;
         varying vec2 vWorld;
         void main() {
           float r = length(vWorld);
@@ -501,20 +738,23 @@ export class GameScene {
           float ripple = sin(r * 1.15 - uTime * 0.85) * 0.5 + 0.5;
           col += vec3(1.0, 0.97, 0.9) * pow(ripple, 6.0) * 0.045 * smoothstep(18.0, 3.0, r);
 
-          // 远处融入地平线暖雾
+          // 远处融入地平线暖雾，并在牌桌外圈渐隐，露出后方的山水远景
           col = mix(col, uHorizon, smoothstep(20.0, 40.0, r));
+          float fade = 1.0 - smoothstep(uFadeStart, uFadeEnd, r);
 
-          gl_FragColor = vec4(col, 1.0);
+          gl_FragColor = vec4(col, fade);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
         }
       `,
-      depthWrite: true,
+      transparent: true,
+      depthWrite: false,
     });
     this.floorMat = floorMat;
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(90, 90), floorMat);
     floor.rotation.x = -Math.PI / 2;
     floor.position.y = -0.42;
+    floor.renderOrder = -2;
     this.scene.add(floor);
 
     // 桌底柔和接触阴影
@@ -803,7 +1043,6 @@ export class GameScene {
   private updateSceneAmbience(): void {
     const t = this.elapsed;
     this.updateDiceAnimation();
-    if (this.skyMat) this.skyMat.uniforms.uTime.value = t;
     if (this.floorMat) this.floorMat.uniforms.uTime.value = t;
     if (this.feltSweepMat) this.feltSweepMat.uniforms.uTime.value = t;
     const geom = this.ambientMoteGeom;
@@ -827,6 +1066,7 @@ export class GameScene {
     }
     if (this.keyLight) this.keyLight.intensity = 1.35 + Math.sin(t * 0.8) * 0.05;
     if (this.rimLight) this.rimLight.intensity = 0.45 + Math.sin(t * 1.1 + 1.2) * 0.08;
+    this.updateBackdrop(t);
   }
 
   private bindResize(): void {
@@ -851,7 +1091,8 @@ export class GameScene {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.fitCamera();
-    this.renderer.render(this.scene, this.camera);
+    this.layoutBackdrop();
+    this.renderFrame();
   };
 
   /** 调试：覆盖视线与桌面倾角（度）；传 null 恢复默认 40° */
@@ -1500,7 +1741,7 @@ export class GameScene {
     this.updateDiscardMarkerAnimation(dt);
     this.updateSceneAmbience();
 
-    this.renderer.render(this.scene, this.camera);
+    this.renderFrame();
   };
 
   private updateDiscardMarkerAnimation(dt: number): void {
@@ -1524,11 +1765,11 @@ export class GameScene {
       this.updateDiscardMarkerAnimation(1 / fps);
       this.updateSceneAmbience();
     }
-    this.renderer.render(this.scene, this.camera);
+    this.renderFrame();
   }
 
   render(): void {
-    this.renderer.render(this.scene, this.camera);
+    this.renderFrame();
   }
 
   getTileIds(): string[] {
@@ -1540,7 +1781,7 @@ export class GameScene {
   }
 
   takeScreenshotDataUrl(): string {
-    this.renderer.render(this.scene, this.camera);
+    this.renderFrame();
     return this.canvas.toDataURL('image/png');
   }
 
@@ -1652,6 +1893,7 @@ export class GameScene {
     for (const view of this.views.values()) view.dispose();
     this.views.clear();
     this.assets.dispose();
+    this.backdropUnitGeo?.dispose();
     this.renderer.dispose();
   }
 }

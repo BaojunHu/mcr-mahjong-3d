@@ -390,6 +390,285 @@
   font-weight: 900;
 }
 
+/* 超过 8 番的单个大番种：水墨纸笺 + 毛笔大字 + 朱印番数 */
+#ui .result-backdrop .a-topfan {
+  position: relative;
+  flex: none;
+  margin-top: 4px;
+  padding: 10px 12px 12px;
+  overflow: hidden;
+  border-radius: 3px 9px 4px 8px / 7px 4px 9px 5px;
+  background:
+    radial-gradient(130% 170% at 6% 0%, rgba(255, 253, 247, 0.98), transparent 56%),
+    linear-gradient(158deg, #fdf6e7 0%, #f4e8d0 56%, #e8d7b5 100%);
+  box-shadow:
+    0 12px 26px rgba(0, 0, 0, 0.4),
+    0 0 26px rgba(255, 213, 138, 0.26),
+    inset 0 1px 0 rgba(255, 255, 255, 0.8),
+    inset 0 0 0 1px rgba(120, 84, 42, 0.26);
+  transform: rotate(-1.4deg);
+  transform-origin: 28% 50%;
+  animation: aTopFanIn 0.72s cubic-bezier(0.18, 1.08, 0.32, 1) both 0.58s;
+}
+
+#ui .result-backdrop .a-topfan::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background: linear-gradient(108deg, transparent 32%, rgba(255, 255, 255, 0.7) 46%, transparent 60%);
+  transform: translateX(-140%);
+  animation: aTopFanSheen 1.05s cubic-bezier(0.3, 0.6, 0.3, 1) both 0.98s;
+}
+
+#ui .result-backdrop .a-topfan-brush {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+#ui .result-backdrop .a-topfan-wash {
+  fill: rgba(36, 33, 28, 0.1);
+  transform-origin: 30% 50%;
+  animation: aTopFanWash 0.8s cubic-bezier(0.22, 0.9, 0.3, 1) both 0.66s;
+}
+
+#ui .result-backdrop .a-topfan-stroke {
+  fill: none;
+  stroke: rgba(34, 29, 23, 0.86);
+  stroke-width: 2.8;
+  stroke-linecap: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: aTopFanStroke 0.82s cubic-bezier(0.3, 0.8, 0.3, 1) forwards 0.78s;
+}
+
+#ui .result-backdrop .a-topfan-drop {
+  fill: rgba(43, 38, 32, 0.78);
+  opacity: 0;
+  animation: aTopFanDrop 0.3s ease forwards 1.32s;
+}
+
+#ui .result-backdrop .a-topfan-drop:nth-of-type(2) {
+  animation-delay: 1.4s;
+}
+
+#ui .result-backdrop .a-topfan-inner {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+#ui .result-backdrop .a-topfan-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--k-display);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.24em;
+  color: var(--k-red-deep);
+  animation: aTopFanFade 0.45s ease both 0.76s;
+}
+
+#ui .result-backdrop .a-topfan-label::before {
+  content: "";
+  width: 12px;
+  height: 2px;
+  border-radius: 2px;
+  background: currentColor;
+}
+
+#ui .result-backdrop .a-topfan-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+#ui .result-backdrop .a-topfan-name {
+  min-width: 0;
+  font-family: "LiSu", "STLiti", "SimLi", "华文隶书", "隶书", "InkLiShu", "STKaiti", "KaiTi", var(--k-display);
+  font-size: clamp(27px, 2.35vw, 33px);
+  font-weight: 700;
+  line-height: 1.06;
+  letter-spacing: 0.03em;
+  color: #1e1914;
+  white-space: nowrap;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.55), 0 0 1px rgba(36, 33, 28, 0.55);
+  transform-origin: 12% 55%;
+  animation: aTopFanInk 0.85s cubic-bezier(0.16, 1, 0.3, 1) both 0.66s;
+}
+
+#ui .result-backdrop .a-topfan-pts {
+  flex: none;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 1px;
+  margin-left: auto;
+  padding: 2px 6px 3px;
+  border-radius: 4px 3px 5px 3px;
+  border: 1px solid rgba(255, 226, 200, 0.55);
+  background: linear-gradient(150deg, #c64a37, var(--k-red-deep));
+  color: #fff6e8;
+  font-family: var(--k-display);
+  box-shadow: 0 3px 9px rgba(143, 42, 30, 0.42), inset 0 0 0 1px rgba(255, 246, 228, 0.26);
+  transform: rotate(4deg);
+  animation: aTopFanSeal 0.56s cubic-bezier(0.2, 1.55, 0.38, 1) both 1.04s;
+}
+
+#ui .result-backdrop .a-topfan-pts b {
+  font-size: 21px;
+  font-weight: 900;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+#ui .result-backdrop .a-topfan-pts i {
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 700;
+  opacity: 0.92;
+}
+
+@keyframes aTopFanIn {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) rotate(-4deg) scale(0.9);
+    filter: blur(4px);
+  }
+  62% {
+    opacity: 1;
+    filter: blur(0);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) rotate(-1.4deg) scale(1);
+    filter: blur(0);
+  }
+}
+
+@keyframes aTopFanWash {
+  0% {
+    opacity: 0;
+    transform: scaleX(0.2);
+  }
+  100% {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+}
+
+@keyframes aTopFanStroke {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes aTopFanDrop {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes aTopFanFade {
+  from {
+    opacity: 0;
+    transform: translateX(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes aTopFanInk {
+  0% {
+    opacity: 0;
+    filter: blur(6px);
+    transform: translateY(3px) scale(1.22);
+    letter-spacing: 0.16em;
+  }
+  55% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+    filter: blur(0);
+    transform: none;
+    letter-spacing: 0.04em;
+  }
+}
+
+@keyframes aTopFanSeal {
+  0% {
+    opacity: 0;
+    transform: rotate(4deg) scale(1.7);
+  }
+  60% {
+    opacity: 1;
+    transform: rotate(4deg) scale(0.94);
+  }
+  100% {
+    opacity: 1;
+    transform: rotate(4deg) scale(1);
+  }
+}
+
+@keyframes aTopFanSheen {
+  0% {
+    transform: translateX(-140%);
+  }
+  100% {
+    transform: translateX(140%);
+  }
+}
+
+/* 窄屏 / 竖屏：顶部横向 hero 里改为小巧纸笺，收窄字号与内边距 */
+@container (min-height: 431px) and ((max-aspect-ratio: 1/1) or (max-width: 640px)) {
+  #ui .result-backdrop .a-topfan {
+    flex: 0 1 auto;
+    min-width: 0;
+    margin: 0;
+    padding: 5px 8px 6px;
+    border-radius: 3px 6px 3px 6px;
+  }
+
+  #ui .result-backdrop .a-topfan-label {
+    display: none;
+  }
+
+  #ui .result-backdrop .a-topfan-name {
+    overflow: hidden;
+    font-size: 18px;
+    text-overflow: ellipsis;
+  }
+
+  #ui .result-backdrop .a-topfan-pts {
+    padding: 1px 4px 2px;
+  }
+
+  #ui .result-backdrop .a-topfan-pts b {
+    font-size: 15px;
+  }
+
+  #ui .result-backdrop .a-topfan-pts i {
+    font-size: 8px;
+  }
+
+  #ui .result-backdrop .a-topfan {
+    order: 1;
+  }
+}
+
 #ui .result-backdrop .a-scroll {
   color: var(--k-ink);
 }

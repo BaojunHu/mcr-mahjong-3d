@@ -1784,4 +1784,63 @@ export function createDicePipTexture(value: number): THREE.CanvasTexture {
   return texture;
 }
 
+/** 远景飞鸟：水墨剪影（双翼上扬的远雁 / 飞燕），用于背景层动画 */
+export function createSceneryBirdTexture(): THREE.CanvasTexture {
+  const w = 160;
+  const h = 96;
+  const canvas = makeCanvas(w, h);
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, w, h);
+  ctx.save();
+  ctx.translate(w / 2, h / 2);
+  ctx.fillStyle = '#2b2822';
+  // 左翼
+  ctx.beginPath();
+  ctx.moveTo(-2, 3);
+  ctx.bezierCurveTo(-20, -13, -42, -27, -68, -25);
+  ctx.bezierCurveTo(-48, -17, -28, -4, -6, 14);
+  ctx.closePath();
+  ctx.fill();
+  // 右翼
+  ctx.beginPath();
+  ctx.moveTo(2, 3);
+  ctx.bezierCurveTo(20, -13, 42, -27, 68, -25);
+  ctx.bezierCurveTo(48, -17, 28, -4, 6, 14);
+  ctx.closePath();
+  ctx.fill();
+  // 身体与燕尾
+  ctx.beginPath();
+  ctx.ellipse(0, 6, 6.5, 11, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(-5, 14);
+  ctx.lineTo(-11, 30);
+  ctx.lineTo(-1, 21);
+  ctx.lineTo(0, 17);
+  ctx.closePath();
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(5, 14);
+  ctx.lineTo(11, 30);
+  ctx.lineTo(1, 21);
+  ctx.lineTo(0, 17);
+  ctx.closePath();
+  ctx.fill();
+  // 头与喙
+  ctx.beginPath();
+  ctx.ellipse(0, -5, 5, 4.6, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(4, -5);
+  ctx.lineTo(12, -4);
+  ctx.lineTo(4, -2);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  return texture;
+}
+
 export { FLOWER_KEYS };

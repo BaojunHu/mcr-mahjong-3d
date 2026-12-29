@@ -320,6 +320,9 @@ export class Hud {
   private readonly modalTitle: HTMLElement;
   private readonly modalTags: HTMLElement;
   private readonly modalBadgeValue: HTMLElement;
+  private readonly resultTopFan: HTMLElement;
+  private readonly resultTopFanName: HTMLElement;
+  private readonly resultTopFanPts: HTMLElement;
   private readonly resultHandSec: HTMLElement;
   private readonly resultHandSub: HTMLElement;
   private readonly resultHandGroups: HTMLElement;
@@ -984,7 +987,26 @@ export class Hud {
     this.modalBadgeValue = el('span', 'a-badge-value', '0');
     disc.append(el('span', 'a-badge-label', '总番数'), this.modalBadgeValue, el('span', 'a-badge-unit', '番'));
     badge.append(disc);
-    hero.append(modalHead, badge);
+
+    // 超过 8 番的单个大番种：水墨纸笺 + 毛笔大字，额外醒目展示在 hero 区域
+    this.resultTopFan = el('div', 'a-topfan hidden');
+    this.resultTopFan.innerHTML =
+      '<svg class="a-topfan-brush" viewBox="0 0 240 64" preserveAspectRatio="none" aria-hidden="true">' +
+      '<path class="a-topfan-wash" d="M6 33 C34 8 92 2 148 8 C192 13 224 24 236 36 C214 54 164 62 112 59 C62 57 20 49 6 33 Z"/>' +
+      '<path class="a-topfan-stroke" pathLength="1" d="M12 56 C46 51 92 52 136 55 C170 57 198 54 224 48"/>' +
+      '<circle class="a-topfan-drop" cx="224" cy="58" r="2.2"/>' +
+      '<circle class="a-topfan-drop" cx="232" cy="53" r="1.3"/>' +
+      '</svg>' +
+      '<div class="a-topfan-inner">' +
+      '<span class="a-topfan-label">最高番种</span>' +
+      '<div class="a-topfan-main">' +
+      '<strong class="a-topfan-name"></strong>' +
+      '<span class="a-topfan-pts"><b></b><i>番</i></span>' +
+      '</div>' +
+      '</div>';
+    this.resultTopFanName = this.resultTopFan.querySelector<HTMLElement>('.a-topfan-name')!;
+    this.resultTopFanPts = this.resultTopFan.querySelector<HTMLElement>('.a-topfan-pts b')!;
+    hero.append(modalHead, badge, this.resultTopFan);
 
     const body = el('div', 'a-body');
 
@@ -3477,6 +3499,7 @@ export class Hud {
     this.settleList.innerHTML = '';
     this.resultHandGroups.innerHTML = '';
     this.modalTags.innerHTML = '';
+    this.resultTopFan.classList.add('hidden');
 
     const order = view.playerOrder;
     this.modal.classList.toggle('is-draw', !win);
@@ -3504,6 +3527,20 @@ export class Hud {
       const totalFan = analysis.total ?? win.settlement.totalFan;
       const nonFlower = analysis.nonFlowerTotal;
       const deltas = win.settlement.deltas;
+
+      // 单个番种超过 8 番时，取番数最大的一个额外展示在水墨 hero 区域
+      let topFan: { name: string; points: number } | null = null;
+      for (const occ of analysis.occurrences ?? []) {
+        if (occ.points <= 8) continue;
+        if (!topFan || occ.points > topFan.points) {
+          topFan = { name: normalizeFanName(occ.name), points: occ.points };
+        }
+      }
+      if (topFan) {
+        this.resultTopFanName.textContent = topFan.name;
+        this.resultTopFanPts.textContent = String(topFan.points);
+        this.resultTopFan.classList.remove('hidden');
+      }
 
       // 顶部标签：和牌方式 / 牌型与花牌构成 / 付分说明
       this.modalTags.append(el('span', 'a-tag is-hot', methodLabel));
