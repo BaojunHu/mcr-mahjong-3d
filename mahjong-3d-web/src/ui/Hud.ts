@@ -8,6 +8,7 @@ import { MOCK_SCENARIOS } from '../debug/mockScenarios';
 import { debugLog, getDebugLogs, getDebugLogsText } from '../debug/debugLog';
 import qrcode from 'qrcode-generator';
 import type { GameSnapshot, LobbyState, RoomSummary, ScoreboardState } from '../net/protocol';
+import type { MatchHistoryPlayer, MatchHistoryRecord } from '../game/matchHistory';
 import {
   ActionSprite,
   ActionTone,
@@ -33,6 +34,9 @@ import { faceLabel, normalizeFanName } from '../rules/faces';
 
 /** 联机大厅每页房间数：矮屏 3 列 × 3 行正好一屏放下，房间再多也翻页而不是滚动 */
 const LOBBY_PAGE_SIZE = 9;
+/** 首次进入等待房间页时加载层的最短展示时长（ms）与淡出时长（ms） */
+const ROOM_LOADING_MIN_MS = 300;
+const ROOM_LOADING_FADE_MS = 180;
 
 export interface ActionTileIcon {
   src: string;
@@ -208,6 +212,10 @@ export interface HudCallbacks {
   getCenterPlateSizePercent: () => number;
   /** 界面音效（按钮点击 / 弹窗 / 记分板等） */
   onUiSound: (sound: SystemSound) => void;
+  /** 打开最外层个人中心（对局记录） */
+  onOpenPersonalCenter: () => void;
+  /** 取某张牌面的缩略图（个人中心展示和牌牌组） */
+  getTileThumbnail: (face: string) => string | undefined;
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -348,6 +356,7 @@ export class Hud {
   private readonly personalFeltButtons: HTMLButtonElement[] = [];
   private personalFeltTheme: FeltTheme = DEFAULT_FELT_THEME;
   private readonly lobbyModal: HTMLElement;
+  private readonly lobbyPersonal: HTMLButtonElement;
   private readonly lobbyClose: HTMLButtonElement;
   private readonly lobbyShare: HTMLButtonElement;
   private readonly lobbyLeave: HTMLButtonElement;
@@ -369,6 +378,15 @@ export class Hud {
   private readonly lobbyPagerNext: HTMLButtonElement;
   private lobbyRooms: RoomSummary[] = [];
   private lobbyPageIndex = 0;
+  private readonly roomLoadingOverlay: HTMLElement;
+  private readonly roomLoadingRoom: HTMLElement;
+  private lobbyRoomVisibleId: string | null = null;
+  private roomLoadingPendingRender = false;
+  private roomLoadingStartedAt = 0;
+  private roomLoadingSequence = 0;
+  private roomLoadingTimer: number | null = null;
+  private roomLoadingFadeTimer: number | null = null;
+  private roomPendingRender: { state: LobbyState; selfId: string | null } | null = null;
   private readonly lobbyRoomCode: HTMLElement;
   private readonly lobbyRoomName: HTMLElement;
   private readonly lobbyCenterEmblem: HTMLElement;
@@ -379,6 +397,31 @@ export class Hud {
   private readonly lobbyWaitSub: HTMLElement;
   private readonly lobbySeats: HTMLElement[] = [];
   private readonly lobbyRoomHint: HTMLElement;
+  private readonly personalCenterPage: HTMLElement;
+  private readonly pcAvatar: HTMLElement;
+  private readonly pcName: HTMLElement;
+  private readonly pcMeta: HTMLElement;
+  private readonly pcStatGames: HTMLElement;
+  private readonly pcStatWins: HTMLElement;
+  private readonly pcStatMaxFan: HTMLElement;
+  private readonly pcRecordCount: HTMLElement;
+  private readonly pcPager: HTMLElement;
+  private readonly pcPagerLabel: HTMLElement;
+  private readonly pcPagerPrev: HTMLButtonElement;
+  private readonly pcPagerNext: HTMLButtonElement;
+  private readonly pcListView: HTMLElement;
+  private readonly pcDetailView: HTMLElement;
+  private readonly pcRecordList: HTMLElement;
+  private readonly pcDetailStage: HTMLElement;
+  private pcRecords: MatchHistoryRecord[] = [];
+  private pcProfile: { playerName: string; playerGender: PlayerGender | null } = {
+    playerName: '',
+    playerGender: null,
+  };
+  private pcPageIndex = 0;
+  private pcSelectedRecordId: string | null = null;
+  private readonly hudClock: HTMLElement;
+  private hudClockTimer: number | null = null;
   private readonly scoreModal: HTMLElement;
   private readonly scorePanel: HTMLElement;
   private readonly scoreSubtitle: HTMLElement;
@@ -647,7 +690,12 @@ export class Hud {
     topbar.append(backBtn, brand, status);
     this.root.append(topbar);
     const topRight = el('div', 'hud-top-right');
-    topRight.append(this.menuBtn);
+    this.hudClock = el('span', 'pill hud-clock', '');
+    this.hudClock.title = '当前本地时间（24 小时制）';
+    this.hudClock.setAttribute('aria-label', '本地时间');
+    this.syncHudClock();
+    this.startHudClock();
+    topRight.append(this.hudClock, this.menuBtn);
     this.root.append(topRight);
 
     this.menuScrim = el('div', 'menu-scrim hidden');
@@ -1263,6 +1311,10 @@ export class Hud {
     this.lobbyStatus = el('div', 'lobby-status', '正在连接服务端…');
     this.lobbyStatus.title = '点击复制调试日志';
     this.lobbyStatus.addEventListener('click', () => void this.copyDebugLogs());
+    this.lobbyPersonal = el('button', 'btn ghost small lobby-personal', '个人中心');
+    this.lobbyPersonal.type = 'button';
+    this.lobbyPersonal.title = '查看个人资料与历史对局记录';
+    this.lobbyPersonal.addEventListener('click', () => this.callbacks.onOpenPersonalCenter());
     this.lobbyShare = el('button', 'btn ghost small lobby-share hidden', '分享');
     this.lobbyShare.type = 'button';
     this.lobbyShare.title = '复制当前页面链接并显示二维码';
@@ -1274,7 +1326,7 @@ export class Hud {
     this.lobbyClose = el('button', 'btn ghost small lobby-close hidden', '返回牌桌');
     this.lobbyClose.type = 'button';
     this.lobbyClose.addEventListener('click', () => this.callbacks.onCloseLobby());
-    lobbyTop.append(lobbyBrand, this.lobbyShare, this.lobbyLeave, this.lobbyClose);
+    lobbyTop.append(lobbyBrand, this.lobbyPersonal, this.lobbyShare, this.lobbyLeave, this.lobbyClose);
 
     // 列表视图：左侧开桌与身份，右侧开放牌桌
     const listView = el('div', 'lobby-grid');
@@ -1385,8 +1437,114 @@ export class Hud {
 
     lobbyShell.append(lobbyTop, this.lobbyListView, this.lobbyRoomView);
     // 连接状态胶囊放在大厅/等待房间页右下角
-    this.lobbyModal.append(lobbyShell, this.lobbyStatus);
+    // 进入等待房间页的轻量加载层：首次渲染房间页前先绘制，最短展示 300ms 后淡出
+    this.roomLoadingOverlay = el('div', 'room-loading-overlay hidden');
+    this.roomLoadingOverlay.setAttribute('role', 'status');
+    this.roomLoadingOverlay.setAttribute('aria-live', 'polite');
+    const roomLoadingCard = el('div', 'room-loading-card');
+    const roomLoadingSeal = el('span', 'room-loading-seal', '麻');
+    this.roomLoadingRoom = el('p', 'room-loading-room', '');
+    const roomLoadingBar = el('div', 'room-loading-bar');
+    roomLoadingBar.setAttribute('aria-hidden', 'true');
+    roomLoadingCard.append(
+      roomLoadingSeal,
+      el('h3', 'room-loading-title', '正在进入房间'),
+      this.roomLoadingRoom,
+      roomLoadingBar,
+      el('p', 'room-loading-hint', '正在布置牌桌与座位…'),
+    );
+    this.roomLoadingOverlay.append(roomLoadingCard);
+    this.lobbyModal.append(lobbyShell, this.lobbyStatus, this.roomLoadingOverlay);
     this.root.append(this.lobbyModal);
+
+    // 个人中心（最外层）：个人资料 + 对局记录列表 / 详情
+    this.personalCenterPage = el('div', 'lobby-page personal-page hidden');
+    this.startLobbyInkFx(this.personalCenterPage);
+    const pcShell = el('div', 'lobby-shell');
+    const pcTop = el('header', 'lobby-top');
+    const pcBrand = el('div', 'lobby-brand');
+    pcBrand.append(el('span', 'lobby-brand-mark', '录'));
+    const pcBrandText = el('div', 'lobby-brand-text');
+    pcBrandText.append(
+      el('h2', 'lobby-title', '个人中心'),
+      el('p', 'lobby-sub', 'PERSONAL CENTER · 对局记录'),
+    );
+    pcBrand.append(pcBrandText);
+    const pcBack = el('button', 'btn ghost small pc-back', '返回大厅');
+    pcBack.type = 'button';
+    pcBack.addEventListener('click', () => this.closePersonalCenter());
+    pcTop.append(pcBrand, pcBack);
+
+    const pcGrid = el('div', 'pc-grid');
+    const pcProfile = el('aside', 'lobby-side pc-profile');
+    this.pcAvatar = el('span', 'pc-avatar', '麻');
+    this.pcName = el('strong', 'pc-name', '未设置昵称');
+    this.pcMeta = el('span', 'pc-meta', '');
+    const pcIdentity = el('div', 'pc-identity');
+    pcIdentity.append(this.pcName, this.pcMeta);
+    const pcProfileHead = el('div', 'pc-profile-head');
+    pcProfileHead.append(this.pcAvatar, pcIdentity);
+    const pcStats = el('div', 'pc-stats');
+    const statGames = el('div', 'pc-stat');
+    this.pcStatGames = el('strong', 'pc-stat-value', '0');
+    statGames.append(this.pcStatGames, el('span', 'pc-stat-label', '对局'));
+    const statWins = el('div', 'pc-stat');
+    this.pcStatWins = el('strong', 'pc-stat-value', '0');
+    statWins.append(this.pcStatWins, el('span', 'pc-stat-label', '和牌'));
+    const statMaxFan = el('div', 'pc-stat');
+    this.pcStatMaxFan = el('strong', 'pc-stat-value', '0');
+    statMaxFan.append(this.pcStatMaxFan, el('span', 'pc-stat-label', '最高番'));
+    pcStats.append(statGames, statWins, statMaxFan);
+    const pcNote = el(
+      'p',
+      'pc-note',
+      '每局结算后自动记录开局时间、同桌玩家与和牌牌面；记录保存在本机，仅当前设备可见。',
+    );
+    pcProfile.append(pcProfileHead, pcStats, pcNote);
+
+    const pcMain = el('section', 'lobby-main pc-main');
+    this.pcListView = el('div', 'pc-list-view');
+    const pcListHead = el('div', 'lobby-list-head');
+    const pcTitleWrap = el('div', 'lobby-list-title-wrap');
+    pcTitleWrap.append(el('h3', 'lobby-list-title', '对局记录'));
+    this.pcRecordCount = el('span', 'lobby-list-count', '');
+    pcTitleWrap.append(this.pcRecordCount);
+    this.pcPager = el('div', 'lobby-pager hidden');
+    this.pcPagerPrev = el('button', 'btn ghost small lobby-pager-btn pc-pager-btn', '上一页');
+    this.pcPagerPrev.type = 'button';
+    this.pcPagerPrev.addEventListener('click', () => this.turnPersonalPage(-1));
+    this.pcPagerLabel = el('span', 'lobby-pager-label', '');
+    this.pcPagerNext = el('button', 'btn ghost small lobby-pager-btn pc-pager-btn', '下一页');
+    this.pcPagerNext.type = 'button';
+    this.pcPagerNext.addEventListener('click', () => this.turnPersonalPage(1));
+    this.pcPager.append(this.pcPagerPrev, this.pcPagerLabel, this.pcPagerNext);
+    pcListHead.append(
+      pcTitleWrap,
+      el('span', 'lobby-list-hint', '点击一条记录查看对局玩家与和牌牌面'),
+      this.pcPager,
+    );
+    this.pcRecordList = el('div', 'pc-record-list');
+    this.pcListView.append(pcListHead, this.pcRecordList);
+
+    this.pcDetailView = el('div', 'pc-detail-view hidden');
+    const pcDetailHead = el('div', 'lobby-list-head pc-detail-head');
+    pcDetailHead.append(el('h3', 'lobby-list-title', '对局详情'));
+    const pcDetailBack = el('button', 'btn ghost small pc-detail-back', '返回列表');
+    pcDetailBack.type = 'button';
+    pcDetailBack.addEventListener('click', () => {
+      this.pcSelectedRecordId = null;
+      this.pcDetailView.classList.add('hidden');
+      this.pcListView.classList.remove('hidden');
+    });
+    pcDetailHead.append(pcDetailBack);
+    this.pcDetailStage = el('div', 'pc-detail-stage');
+    this.pcDetailView.append(pcDetailHead, this.pcDetailStage);
+    pcMain.append(this.pcListView, this.pcDetailView);
+
+    pcGrid.append(pcProfile, pcMain);
+    pcShell.append(pcTop, pcGrid);
+    this.personalCenterPage.append(pcShell);
+    this.root.append(this.personalCenterPage);
 
     // 累计记分板弹窗：风盘战报（左 6 席位罗盘 / 右 4 宽松可滚动流水）
     this.scoreModal = el('div', 'modal-backdrop hidden score-modal');
@@ -1711,6 +1869,7 @@ export class Hud {
     }
     if (!this.scoreModal.classList.contains('hidden')) this.fitScoreboardPanel();
     if (!this.lobbyModal.classList.contains('hidden')) this.renderLobbyRooms();
+    if (this.isPersonalCenterOpen()) this.renderPersonalCenter();
   }
 
   openMockModal(): void {
@@ -2026,6 +2185,10 @@ export class Hud {
   }
 
   openLobby(): void {
+    this.cancelRoomLoading();
+    this.lobbyRoomVisibleId = null;
+    this.personalCenterPage.classList.add('hidden');
+    this.lobbyPersonal.classList.remove('hidden');
     this.lobbyClose.classList.add('hidden');
     this.lobbyLeave.classList.add('hidden');
     this.lobbyShare.classList.add('hidden');
@@ -2039,9 +2202,82 @@ export class Hud {
     this.callbacks.onUiSound(SystemSound.UiButton);
   }
 
+  private cancelRoomLoading(): void {
+    this.roomLoadingSequence += 1;
+    if (this.roomLoadingTimer !== null) {
+      window.clearTimeout(this.roomLoadingTimer);
+      this.roomLoadingTimer = null;
+    }
+    if (this.roomLoadingFadeTimer !== null) {
+      window.clearTimeout(this.roomLoadingFadeTimer);
+      this.roomLoadingFadeTimer = null;
+    }
+    this.roomLoadingPendingRender = false;
+    this.roomPendingRender = null;
+    this.roomLoadingOverlay.classList.add('hidden');
+    this.roomLoadingOverlay.classList.remove('leaving');
+  }
+
+  private roomLoadingLabel(state: LobbyState): string {
+    return state.name ? `${state.name} · 房间号 ${state.roomId}` : `房间号 ${state.roomId}`;
+  }
+
+  /** 首次进入等待房间：先绘制加载层，下一帧再渲染房间内容，并至少展示 300ms 遮住首帧卡顿 */
+  private beginRoomLoading(state: LobbyState, selfId: string | null): void {
+    this.cancelRoomLoading();
+    this.lobbyRoomVisibleId = null;
+    this.roomLoadingPendingRender = true;
+    this.roomPendingRender = { state, selfId };
+    this.roomLoadingRoom.textContent = this.roomLoadingLabel(state);
+    this.roomLoadingStartedAt = performance.now();
+    this.lobbyModal.classList.remove('hidden');
+    this.roomLoadingOverlay.classList.remove('hidden', 'leaving');
+    const sequence = ++this.roomLoadingSequence;
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        if (sequence !== this.roomLoadingSequence) return;
+        const pending = this.roomPendingRender;
+        if (!pending) return;
+        this.renderLobbyRoom(pending.state, pending.selfId);
+        this.roomLoadingPendingRender = false;
+        const elapsed = performance.now() - this.roomLoadingStartedAt;
+        const wait = Math.max(0, ROOM_LOADING_MIN_MS - elapsed);
+        this.roomLoadingTimer = window.setTimeout(() => {
+          this.roomLoadingTimer = null;
+          if (sequence !== this.roomLoadingSequence) return;
+          this.roomLoadingOverlay.classList.add('leaving');
+          this.roomLoadingFadeTimer = window.setTimeout(() => {
+            this.roomLoadingFadeTimer = null;
+            if (sequence !== this.roomLoadingSequence) return;
+            this.roomLoadingOverlay.classList.add('hidden');
+            this.roomLoadingOverlay.classList.remove('leaving');
+          }, ROOM_LOADING_FADE_MS);
+        }, wait);
+      });
+    });
+  }
+
   showLobbyRoom(state: LobbyState, selfId: string | null): void {
+    // 房间页已渲染过：玩家加入/准备等后续状态更新直接刷新，不再重复闪加载层
+    if (this.lobbyRoomVisibleId === state.roomId) {
+      this.renderLobbyRoom(state, selfId);
+      return;
+    }
+    // 首次渲染尚未执行：记录最新状态，等加载层绘制后再渲染
+    if (this.roomLoadingPendingRender) {
+      this.roomPendingRender = { state, selfId };
+      this.roomLoadingRoom.textContent = this.roomLoadingLabel(state);
+      return;
+    }
+    this.beginRoomLoading(state, selfId);
+  }
+
+  private renderLobbyRoom(state: LobbyState, selfId: string | null): void {
+    this.lobbyRoomVisibleId = state.roomId;
     // 仅对局进行中可「返回牌桌」；其余状态（等待/本局结束/换风）显示「离开房间」
     const playing = state.status === RoomStatus.Playing;
+    this.personalCenterPage.classList.add('hidden');
+    this.lobbyPersonal.classList.add('hidden');
     this.lobbyClose.classList.toggle('hidden', !playing);
     this.lobbyLeave.classList.remove('hidden');
     this.lobbyShare.classList.remove('hidden');
@@ -2163,11 +2399,337 @@ export class Hud {
   }
 
   hideLobby(): void {
+    this.cancelRoomLoading();
+    this.lobbyRoomVisibleId = null;
     this.lobbyModal.classList.add('hidden');
+    this.personalCenterPage.classList.add('hidden');
+    this.pcSelectedRecordId = null;
   }
 
   isLobbyOpen(): boolean {
     return !this.lobbyModal.classList.contains('hidden');
+  }
+
+  private syncHudClock(): void {
+    const now = new Date();
+    this.hudClock.textContent = `${this.pad2(now.getHours())}:${this.pad2(now.getMinutes())}:${this.pad2(now.getSeconds())}`;
+  }
+
+  private startHudClock(): void {
+    if (this.hudClockTimer !== null) return;
+    const tick = (): void => {
+      this.syncHudClock();
+      this.hudClockTimer = window.setTimeout(tick, Math.max(50, 1000 - (Date.now() % 1000)));
+    };
+    this.hudClockTimer = window.setTimeout(tick, Math.max(50, 1000 - (Date.now() % 1000)));
+  }
+
+  private pad2(value: number): string {
+    return String(value).padStart(2, '0');
+  }
+
+  private formatPcTime(ts: number): string {
+    const d = new Date(ts);
+    return `${this.pad2(d.getHours())}:${this.pad2(d.getMinutes())}`;
+  }
+
+  private formatPcDate(ts: number): string {
+    const d = new Date(ts);
+    return `${this.pad2(d.getMonth() + 1)}-${this.pad2(d.getDate())}`;
+  }
+
+  private formatPcFullDateTime(ts: number): string {
+    const d = new Date(ts);
+    return `${d.getFullYear()}-${this.pad2(d.getMonth() + 1)}-${this.pad2(d.getDate())} ${this.pad2(d.getHours())}:${this.pad2(d.getMinutes())}:${this.pad2(d.getSeconds())}`;
+  }
+
+  openPersonalCenter(data: {
+    records: MatchHistoryRecord[];
+    playerName: string;
+    playerGender: PlayerGender | null;
+  }): void {
+    this.pcRecords = data.records;
+    this.pcProfile = { playerName: data.playerName, playerGender: data.playerGender };
+    this.pcPageIndex = 0;
+    this.pcSelectedRecordId = null;
+    this.pcDetailView.classList.add('hidden');
+    this.pcListView.classList.remove('hidden');
+    this.personalCenterPage.classList.remove('hidden');
+    this.renderPersonalCenter();
+    this.callbacks.onUiSound(SystemSound.UiButton);
+  }
+
+  closePersonalCenter(): void {
+    if (this.personalCenterPage.classList.contains('hidden')) return;
+    this.personalCenterPage.classList.add('hidden');
+    this.pcSelectedRecordId = null;
+  }
+
+  isPersonalCenterOpen(): boolean {
+    return !this.personalCenterPage.classList.contains('hidden');
+  }
+
+  private personalPageSize(): number {
+    const width = this.root.clientWidth || window.innerWidth;
+    const height = this.root.clientHeight || window.innerHeight;
+    if (width <= 1000 || height <= 660) return height <= 480 ? 4 : 6;
+    return 6;
+  }
+
+  private updatePersonalProfile(): void {
+    const name = this.pcProfile.playerName.trim();
+    this.pcAvatar.textContent = name ? name.charAt(0).toUpperCase() : '麻';
+    this.pcName.textContent = name || '未设置昵称';
+    this.pcName.title = name || '未设置昵称';
+    const genderLabel =
+      this.pcProfile.playerGender === PlayerGender.Female
+        ? '女生'
+        : this.pcProfile.playerGender === PlayerGender.Male
+          ? '男生'
+          : '未选择性别';
+    this.pcMeta.textContent = `本地玩家 · ${genderLabel}`;
+    let wins = 0;
+    let maxFan = 0;
+    for (const record of this.pcRecords) {
+      if (record.outcome !== HandOutcome.Win) continue;
+      const self = record.players.find((player) => player.isSelf);
+      if (self && record.winnerId === self.id) {
+        wins += 1;
+        if (record.totalFan > maxFan) maxFan = record.totalFan;
+      }
+    }
+    this.pcStatGames.textContent = String(this.pcRecords.length);
+    this.pcStatWins.textContent = String(wins);
+    this.pcStatMaxFan.textContent = String(maxFan);
+  }
+
+  private renderPersonalCenter(): void {
+    if (this.personalCenterPage.classList.contains('hidden')) return;
+    this.updatePersonalProfile();
+    const records = this.pcRecords;
+    const pageSize = this.personalPageSize();
+    const pageCount = Math.max(1, Math.ceil(records.length / pageSize));
+    this.pcPageIndex = Math.min(Math.max(0, this.pcPageIndex), pageCount - 1);
+    this.pcRecordCount.textContent = records.length > 0 ? `${records.length} 局` : '';
+    this.pcPager.classList.toggle('hidden', pageCount <= 1);
+    this.pcPagerLabel.textContent = `${this.pcPageIndex + 1}/${pageCount}`;
+    this.pcPagerPrev.disabled = this.pcPageIndex <= 0;
+    this.pcPagerNext.disabled = this.pcPageIndex >= pageCount - 1;
+    this.renderPersonalRecords();
+    const selected = this.pcSelectedRecordId
+      ? records.find((record) => record.id === this.pcSelectedRecordId) ?? null
+      : null;
+    if (selected) {
+      this.pcSelectedRecordId = selected.id;
+      this.pcListView.classList.add('hidden');
+      this.pcDetailView.classList.remove('hidden');
+      this.renderPersonalDetail(selected);
+    } else {
+      this.pcSelectedRecordId = null;
+      this.pcDetailView.classList.add('hidden');
+      this.pcListView.classList.remove('hidden');
+      this.fitPersonalDetail();
+    }
+  }
+
+  private turnPersonalPage(delta: number): void {
+    const pageSize = this.personalPageSize();
+    const pageCount = Math.max(1, Math.ceil(this.pcRecords.length / pageSize));
+    const next = Math.min(Math.max(0, this.pcPageIndex + delta), pageCount - 1);
+    if (next === this.pcPageIndex) return;
+    this.pcPageIndex = next;
+    this.renderPersonalRecords();
+    this.callbacks.onUiSound(SystemSound.UiButton);
+  }
+
+  private renderPersonalRecords(): void {
+    const list = this.pcRecordList;
+    list.replaceChildren();
+    if (this.pcRecords.length === 0) {
+      const empty = el('div', 'pc-empty');
+      empty.append(
+        el('strong', 'pc-empty-title', '还没有对局记录'),
+        el('span', 'pc-empty-desc', '完成任意一局麻将对战后，这里会自动记录开局时间、同桌玩家与和牌牌面。'),
+      );
+      list.append(empty);
+      return;
+    }
+    const pageSize = this.personalPageSize();
+    const pageRecords = this.pcRecords.slice(
+      this.pcPageIndex * pageSize,
+      (this.pcPageIndex + 1) * pageSize,
+    );
+    pageRecords.forEach((record, index) => {
+      const card = el('button', 'pc-record');
+      card.type = 'button';
+      card.style.setProperty('--i', String(index));
+      const isDraw = record.outcome === HandOutcome.Draw;
+      card.append(el('span', `pc-rec-seal ${isDraw ? 'draw' : 'win'}`, isDraw ? '流' : '和'));
+      const main = el('span', 'pc-rec-main');
+      const top = el('span', 'pc-rec-top');
+      top.append(
+        el('b', 'pc-rec-time', this.formatPcTime(record.startedAt)),
+        el('span', 'pc-rec-date', this.formatPcDate(record.startedAt)),
+        el('span', 'pc-rec-tag', `${WIND_CHARS[record.roundWind] ?? '东'}圈 · 第 ${record.handNumber} 局`),
+      );
+      const playerNames = record.players.map((player) => player.name).join('、');
+      const method = record.winMethod === WinMethod.SelfDraw ? '自摸' : '点和';
+      const resultText = isDraw
+        ? '荒牌流局'
+        : `${record.winnerName ?? '玩家'} ${method} · ${record.totalFan} 番`;
+      main.append(
+        top,
+        el('span', 'pc-rec-players', `同桌：${playerNames}`),
+        el('span', `pc-rec-result${isDraw ? ' is-draw' : ''}`, resultText),
+      );
+      card.append(main, el('span', 'pc-rec-arrow', '›'));
+      card.title = `开局 ${this.formatPcFullDateTime(record.startedAt)} · 点击查看详情`;
+      card.addEventListener('click', () => {
+        this.pcSelectedRecordId = record.id;
+        this.pcListView.classList.add('hidden');
+        this.pcDetailView.classList.remove('hidden');
+        this.renderPersonalDetail(record);
+        this.callbacks.onUiSound(SystemSound.UiButton);
+      });
+      list.append(card);
+    });
+  }
+
+  private renderPersonalDetail(record: MatchHistoryRecord): void {
+    const isDraw = record.outcome === HandOutcome.Draw;
+    const card = el('div', 'pc-detail-card');
+    const head = el('div', 'pc-d-head');
+    head.append(el('span', `pc-d-seal ${isDraw ? 'draw' : 'win'}`, isDraw ? '流' : '和'));
+    const headMain = el('div', 'pc-d-head-main');
+    const titleRow = el('div', 'pc-d-title-row');
+    titleRow.append(
+      el('strong', 'pc-d-title', `${this.formatPcTime(record.startedAt)} 开局`),
+      el('span', 'pc-d-date', this.formatPcDate(record.startedAt)),
+    );
+    const tags = el('div', 'pc-d-tags');
+    tags.append(
+      el('span', 'pc-d-tag', `${WIND_CHARS[record.roundWind] ?? '东'}风圈 · 第 ${record.handNumber} 局`),
+      el(
+        'span',
+        `pc-d-tag${isDraw ? '' : ' is-hot'}`,
+        isDraw
+          ? '荒牌流局'
+          : `${record.winMethod === WinMethod.SelfDraw ? '自摸' : '点和'} · ${record.totalFan} 番`,
+      ),
+    );
+    if (record.roomName) tags.append(el('span', 'pc-d-tag', record.roomName));
+    if (record.matchEnded) tags.append(el('span', 'pc-d-tag is-hot', '整盘结束'));
+    headMain.append(titleRow, tags);
+    head.append(headMain, el('span', 'pc-d-time-note', `结束 ${this.formatPcTime(record.endedAt)}`));
+    card.append(head);
+
+    const body = el('div', 'pc-d-body');
+    const playersSec = el('section', 'pc-d-sec pc-d-players');
+    playersSec.append(el('h4', 'pc-d-sec-title', '对局玩家'));
+    const playersBox = el('div', 'pc-d-player-list');
+    record.players.forEach((player) => {
+      playersBox.append(this.buildPersonalPlayerRow(record, player));
+    });
+    playersSec.append(playersBox);
+    body.append(playersSec);
+
+    const handSec = el('section', 'pc-d-sec pc-d-hand');
+    const handTotal = record.handGroups.reduce((sum, group) => sum + group.tiles.length, 0);
+    const handHead = el('div', 'pc-d-sec-head');
+    handHead.append(
+      el('h4', 'pc-d-sec-title', isDraw ? '本局结果' : '胡的什么牌'),
+      el('span', 'pc-d-sec-sub', isDraw ? '' : `共 ${handTotal} 张`),
+    );
+    handSec.append(handHead);
+    if (isDraw) {
+      handSec.append(el('div', 'pc-d-draw', '牌墙摸完，本局无人和牌，四家不输不赢。'));
+    } else {
+      const groupsBox = el('div', 'pc-d-hgroups');
+      record.handGroups.forEach((group) => {
+        const row = el('div', 'pc-d-hgroup');
+        row.append(el('span', 'pc-d-hlabel', group.label));
+        const tiles = el('div', 'pc-d-htiles');
+        group.tiles.forEach((tile) => {
+          const wrap = el('span', `pc-d-tile${tile.highlight ? ' win' : ''}`);
+          const src = this.callbacks.getTileThumbnail(tile.face);
+          if (src) {
+            const img = new Image();
+            img.src = src;
+            img.alt = faceLabel(tile.face);
+            img.className = 'pc-d-tile-img';
+            img.draggable = false;
+            wrap.append(img);
+          } else {
+            wrap.append(el('span', 'pc-d-tile-fallback', faceLabel(tile.face)));
+          }
+          wrap.title = tile.highlight ? `${faceLabel(tile.face)}（和牌张）` : faceLabel(tile.face);
+          if (tile.highlight) wrap.append(el('i', 'pc-d-winmark', '和'));
+          tiles.append(wrap);
+        });
+        row.append(tiles);
+        groupsBox.append(row);
+      });
+      handSec.append(groupsBox);
+      if (record.fans.length > 0) {
+        const fanBox = el('div', 'pc-d-fans');
+        fanBox.append(el('span', 'pc-d-fans-title', '番种'));
+        const chips = el('div', 'pc-d-fan-chips');
+        record.fans.forEach((fan) => {
+          const chip = el('span', `pc-d-fan${fan.points >= 4 ? ' hi' : ''}`);
+          chip.append(fan.name);
+          if (fan.count > 1) chip.append(el('em', '', `×${fan.count}`));
+          chip.append(el('b', '', `${fan.points * fan.count}番`));
+          chips.append(chip);
+        });
+        fanBox.append(chips);
+        handSec.append(fanBox);
+      }
+    }
+    body.append(handSec);
+    card.append(body);
+
+    const foot = el('div', 'pc-d-foot');
+    const resultText = isDraw
+      ? '流局 · 无人和牌'
+      : record.winMethod === WinMethod.Discard && record.discarderName
+        ? `${record.discarderName} 放炮 · ${record.winnerName ?? '玩家'} 点和`
+        : `${record.winnerName ?? '玩家'} 自摸`;
+    foot.append(el('span', 'pc-d-foot-result', resultText));
+    if (!isDraw && record.winMethod === WinMethod.SelfDraw) {
+      foot.append(el('span', 'pc-d-foot-note', '三家共付'));
+    }
+    foot.append(
+      el('span', 'pc-d-foot-time', `开局 ${this.formatPcFullDateTime(record.startedAt)}`),
+    );
+    card.append(foot);
+
+    this.pcDetailStage.replaceChildren(card);
+    this.fitPersonalDetail();
+  }
+
+  private buildPersonalPlayerRow(record: MatchHistoryRecord, player: MatchHistoryPlayer): HTMLElement {
+    const row = el(
+      'div',
+      `pc-d-player${record.winnerId === player.id ? ' is-winner' : ''}${player.isSelf ? ' is-self' : ''}`,
+    );
+    row.append(el('span', 'pc-d-wind', WIND_CHARS[player.wind] ?? '东'));
+    const nameWrap = el('span', 'pc-d-pname');
+    nameWrap.append(player.name);
+    if (player.isSelf) nameWrap.append(el('i', 'pc-d-ptag you', '你'));
+    if (player.isBot) nameWrap.append(el('i', 'pc-d-ptag bot', '电脑'));
+    if (record.winnerId === player.id) nameWrap.append(el('i', 'pc-d-ptag win', '和'));
+    const deltaTone = player.delta > 0 ? 'plus' : player.delta < 0 ? 'minus' : 'zero';
+    const deltaText =
+      player.delta === 0 ? '±0' : player.delta > 0 ? `+${player.delta}` : `${player.delta}`;
+    row.append(nameWrap, el('span', `pc-d-delta ${deltaTone}`, deltaText));
+    return row;
+  }
+
+  private fitPersonalDetail(): void {
+    if (this.pcDetailView.classList.contains('hidden')) return;
+    const card = this.pcDetailStage.querySelector<HTMLElement>('.pc-detail-card');
+    if (!card) return;
+    this.applyFitScale(card, this.pcDetailStage.clientWidth, this.pcDetailStage.clientHeight);
   }
 
   openScoreboard(): void {

@@ -15,6 +15,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.os.SystemClock;
 import android.view.View;
+import android.view.animation.DecelerateInterpolator;
 import android.view.animation.LinearInterpolator;
 
 /**
@@ -39,6 +40,9 @@ class NativeSplashView extends View {
     private static final long WIND_DURATION_MS = 500;
     private static final long[] WIND_DELAYS = { 220, 300, 380, 460 };
     private static final String[] WINDS = { "東", "南", "西", "北" };
+    /** 原生启动层只展示前一半进度；Web 加载层在套壳场景从 50% 接续剩余进度 */
+    private static final float PROGRESS_BEFORE_HIDE = 50f;
+    private static final long PROGRESS_DURATION_MS = 1800;
 
     private final float density;
     private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -54,8 +58,11 @@ class NativeSplashView extends View {
     private final Rect sealBounds = new Rect();
     private final RectF rectF = new RectF();
     private final ValueAnimator loopAnimator;
+    private final ValueAnimator progressAnimator;
 
     private float shimmer;
+    private float progress;
+    private boolean progressDoneLogged;
     private long animStartAt;
     private int safeLeftPx;
     private int safeRightPx;
@@ -77,6 +84,42 @@ class NativeSplashView extends View {
             shimmer = (float) animation.getAnimatedValue();
             invalidate();
         });
+        progressAnimator = ValueAnimator.ofFloat(0f, PROGRESS_BEFORE_HIDE);
+        progressAnimator.setDuration(PROGRESS_DURATION_MS);
+        progressAnimator.setInterpolator(new DecelerateInterpolator());
+        progressAnimator.addUpdateListener(animation -> {
+            progress = (float) animation.getAnimatedValue();
+            if (!progressDoneLogged && progress >= PROGRESS_BEFORE_HIDE - 0.01f) {
+                progressDoneLogged = true;
+                NativeLog.log("splash", "native progress animation reached 50%");
+            }
+            invalidate();
+        });
+    }
+
+    /** 当前原生启动层进度（0~50） */
+    float getProgressPercent() {
+        return progress;
+    }
+
+    /** 隐藏前把进度直接补到 50%，保证原生页面消失前进度条停在 50%，与 Web 加载层默认 50% 衔接 */
+    void completeProgressBeforeHide() {
+        progressAnimator.cancel();
+        if (progress < PROGRESS_BEFORE_HIDE) {
+            float from = progress;
+            progress = PROGRESS_BEFORE_HIDE;
+            NativeLog.log(
+                    "splash",
+                    "native progress snapped " + Math.round(from) + "% -> " + Math.round(PROGRESS_BEFORE_HIDE) + "%");
+            invalidate();
+        }
+    }
+
+    private void startProgressAnimation() {
+        progressAnimator.cancel();
+        progress = 0f;
+        progressDoneLogged = false;
+        progressAnimator.start();
     }
 
     void setSafeInsets(int leftPx, int rightPx) {
@@ -91,11 +134,13 @@ class NativeSplashView extends View {
         super.onAttachedToWindow();
         animStartAt = SystemClock.uptimeMillis();
         if (!loopAnimator.isStarted()) loopAnimator.start();
+        startProgressAnimation();
     }
 
     @Override
     protected void onDetachedFromWindow() {
         loopAnimator.cancel();
+        progressAnimator.cancel();
         super.onDetachedFromWindow();
     }
 
@@ -161,7 +206,7 @@ class NativeSplashView extends View {
         textPaint.setTypeface(sans);
         textPaint.setTextSize(countSize);
         textPaint.setLetterSpacing(0f);
-        float countWidth = Math.max(textPaint.measureText("0%"), countSize * 2.8f);
+        float countWidth = Math.max(textPaint.measureText("100%"), countSize * 2.9f);
         float barWidth = Math.max(0f, progressWidth - progressGap - countWidth);
 
         float titleLineH = titleSize * 1.08f;
@@ -227,25 +272,39 @@ class NativeSplashView extends View {
         canvas.drawText("国标四人牌桌 · 东南西北", copyX, tagBaseline, textPaint);
         y = (int) (y + tagLineH + itemGap);
 
-        // 进度条（等待阶段用流光提示加载中）
+        // 进度条：填充随原生启动进度走到 50%，流光只扫过已填充区域
         float barTop = y + (progressLineH - dp(3f)) / 2f;
         float barH = dp(3f);
         rectF.set(copyX, barTop, copyX + barWidth, barTop + barH);
         fillPaint.setShader(null);
         fillPaint.setColor(withAlpha(COLOR_INK, (int) (0.14f * alphaInt)));
         canvas.drawRoundRect(rectF, barH / 2f, barH / 2f, fillPaint);
-        float sweep = (shimmer * 1.4f - 0.2f) * barWidth;
-        float sweepW = Math.max(barWidth * 0.28f, dp(18f));
-        float sweepLeft = Math.max(copyX, Math.min(copyX + barWidth - sweepW, copyX + sweep - sweepW / 2f));
-        if (barWidth > 1f) {
-            rectF.set(sweepLeft, barTop, sweepLeft + sweepW, barTop + barH);
+        float progressRatio = clamp01(progress / 100f);
+        float fillW = barWidth * progressRatio;
+        if (fillW > 0f) {
+            rectF.set(copyX, barTop, copyX + fillW, barTop + barH);
             fillPaint.setShader(new LinearGradient(
-                    sweepLeft, barTop, sweepLeft + sweepW, barTop,
-                    withAlpha(Color.parseColor("#D4664F"), 0),
-                    withAlpha(Color.parseColor("#D4664F"), (int) (0.85f * alphaInt)),
+                    copyX, barTop, copyX + barWidth, barTop,
+                    withAlpha(Color.parseColor("#C94B38"), alphaInt),
+                    withAlpha(Color.parseColor("#E2A85A"), alphaInt),
                     Shader.TileMode.CLAMP));
             canvas.drawRoundRect(rectF, barH / 2f, barH / 2f, fillPaint);
             fillPaint.setShader(null);
+            if (fillW > dp(10f)) {
+                float sweepW = Math.max(dp(12f), Math.min(fillW, barWidth * 0.26f));
+                float sweep = (shimmer * 1.4f - 0.2f) * (fillW + sweepW);
+                float sweepLeft = Math.max(copyX, Math.min(copyX + fillW - sweepW, copyX + sweep - sweepW / 2f));
+                if (sweepLeft < copyX + fillW - 1f) {
+                    rectF.set(sweepLeft, barTop, Math.min(copyX + fillW, sweepLeft + sweepW), barTop + barH);
+                    fillPaint.setShader(new LinearGradient(
+                            sweepLeft, barTop, rectF.right, barTop,
+                            withAlpha(Color.WHITE, (int) (0.42f * alphaInt)),
+                            withAlpha(Color.WHITE, 0),
+                            Shader.TileMode.CLAMP));
+                    canvas.drawRoundRect(rectF, barH / 2f, barH / 2f, fillPaint);
+                    fillPaint.setShader(null);
+                }
+            }
         }
         textPaint.setTypeface(sans);
         textPaint.setTextSize(countSize);
@@ -253,7 +312,8 @@ class NativeSplashView extends View {
         textPaint.setColor(withAlpha(COLOR_INK_SOFT, alphaInt));
         Paint.Align oldAlign = textPaint.getTextAlign();
         textPaint.setTextAlign(Paint.Align.RIGHT);
-        canvas.drawText("0%", copyX + progressWidth, y + centerTextBaseline(progressLineH, countSize, sans), textPaint);
+        String progressText = Math.round(progress) + "%";
+        canvas.drawText(progressText, copyX + progressWidth, y + centerTextBaseline(progressLineH, countSize, sans), textPaint);
         textPaint.setTextAlign(oldAlign);
         y = (int) (y + progressLineH + itemGap);
 

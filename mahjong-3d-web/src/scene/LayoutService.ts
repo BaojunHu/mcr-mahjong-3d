@@ -115,20 +115,30 @@ const FLOWER_INSET = 0.008;
 const FLOWER_HALF_W = (TILE.w / 2) * FLOWER_SCALE;
 const FLOWER_HALF_H = (TILE.h / 2) * FLOWER_SCALE;
 const FLOWER_STEP = TILE.w * FLOWER_SCALE + 0.02;
+/** 自家花牌区：摆在自己手牌右侧、镜头取景范围内的桌面空位（每列 2 张，向上叠排） */
+const OWN_FLOWER_X_START = 3.3;
+const OWN_FLOWER_COLUMNS = 2;
+const OWN_FLOWER_ROW_STEP = TILE.h * FLOWER_SCALE + 0.02;
 // 牌墙放大 1.2 倍并外移到牌河与手牌之间（靠近各家手牌）；牌长边指向桌心（竖放），
 // 同时与手牌留出一段可见的间隔
 const WALL_SCALE = 0.62 * CENTER_TILE_BOOST;
-const WALL_SPACING = TILE.w * WALL_SCALE + 0.012;
 const WALL_RADIAL_DEPTH = TILE.h * WALL_SCALE;
 const HAND_INNER_Z_REF = OTHER_HAND_Z - (TILE.h / 2) * OTHER_HAND_SCALE;
 const WALL_HAND_GAP = 0.215;
 const WALL_OUTER_Z = HAND_INNER_Z_REF - WALL_HAND_GAP;
 const WALL_INNER_Z = WALL_OUTER_Z - WALL_RADIAL_DEPTH;
 const WALL_RING_Z = (WALL_INNER_Z + WALL_OUTER_Z) / 2;
+// 整副麻将 144 张（含 8 张花牌）垒成围合牌桌的方形牌墙：每边 18 墩、每墩上下两层。
+// 牌墙从骰子决定的缺口处开始，沿摸牌方向连续收进，不再按四家各自堆一摞。
 const WALL_SIDES = 4;
-const WALL_PER_SIDE = 7;
+const WALL_STACKS_PER_SIDE = 18;
+const WALL_STACKS = WALL_SIDES * WALL_STACKS_PER_SIDE;
 const WALL_LAYERS = 2;
-const WALL_VISUAL_SLOTS = WALL_SIDES * WALL_PER_SIDE * WALL_LAYERS;
+const WALL_CAPACITY = WALL_STACKS * WALL_LAYERS;
+const WALL_TILE_WIDTH = TILE.w * WALL_SCALE;
+// 牌墙沿桌边铺到转角外沿，四角相邻两边的端牌轻微相抵，围合成连续一圈
+const WALL_SIDE_HALF = WALL_RING_Z - WALL_TILE_WIDTH / 2;
+const WALL_STACK_STEP = (WALL_SIDE_HALF * 2) / WALL_STACKS_PER_SIDE;
 
 // 牌河：固定 3 排等宽槽位，每排至少 9 张（容量 ≥ 27 = 单家理论上限，含极端吃碰情况）。
 // 100% 是“每排 9 张 × 3 排”刚好贴到牌墙允许位置时的最大牌面；牌缩小时每排可放的张数自动变多。
@@ -240,23 +250,42 @@ export function getRevealSizePercent(): number {
   return Math.round(revealSizePercent);
 }
 
-interface WallSlot {
-  layer: number;
-  side: number;
-  index: number;
+export interface WallDiceRoll {
+  /** 两颗骰子的点数（各 1~6） */
+  dice: [number, number];
+  /** 两颗骰子的点数和（2~12） */
+  sum: number;
+  /**
+   * 牌墙缺口所在起点（0..71 的墩序号，按四边连续编号）：
+   * 从庄家那一侧的起点沿摸牌方向数骰子点数和墩，数到哪一墩就从那里破墙；
+   * 缺口之后按 direction 的方向依次摸牌，摸走的牌从缺口端连续收进。
+   */
+  breakStack: number;
+  /** 摸牌方向：+1 表示沿牌墙连续编号方向依次前进 */
+  direction: 1 | -1;
 }
 
-// 牌墙按“层 → 中段向两端 → 四边”排列：剩余牌减少时四家牌墙同步向中间收缩，不会只少某一边
-const WALL_INDEX_ORDER = [3, 2, 4, 1, 5, 0, 6];
-const WALL_SLOTS: WallSlot[] = (() => {
-  const slots: WallSlot[] = [];
-  for (let layer = 0; layer < WALL_LAYERS; layer++) {
-    for (const index of WALL_INDEX_ORDER) {
-      for (let side = 0; side < WALL_SIDES; side++) slots.push({ layer, side, index });
-    }
+function hashString(input: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
   }
-  return slots;
-})();
+  return hash >>> 0;
+}
+
+/** 由局号确定性地摇出两颗骰子并决定牌墙缺口：同一局所有端一致，重连或刷新不会跳变 */
+export function rollWallDice(snapshot: GameSnapshot): WallDiceRoll {
+  const hash = hashString(`${snapshot.roundId}:${snapshot.view.dealerId}`);
+  const dice: [number, number] = [1 + (hash % 6), 1 + (Math.floor(hash / 6) % 6)];
+  const sum = dice[0] + dice[1];
+  const order = snapshot.view.playerOrder;
+  const viewerIdx = Math.max(0, order.indexOf(snapshot.viewerId));
+  const dealerIdx = Math.max(0, order.indexOf(snapshot.view.dealerId));
+  const dealerSeat = (dealerIdx - viewerIdx + 4) % 4;
+  const breakStack = (dealerSeat * WALL_STACKS_PER_SIDE + sum) % WALL_STACKS;
+  return { dice, sum, breakStack, direction: 1 };
+}
 
 function flattenY(): THREE.Quaternion {
   return new THREE.Quaternion().setFromAxisAngle(X_AXIS, -Math.PI / 2);
@@ -446,16 +475,22 @@ export function buildRenderModel(snapshot: GameSnapshot, selectedTileId: string 
       }
     }
 
-    // 花牌区：水平平放在各家桌角，花色正对当前观看玩家，沿横桌沿横向排列
-    const [cornerXDir, cornerZDir] = localToWorld(yaw, -1, 1);
-    const flowerX = (i: number): number =>
-      cornerXDir * (TABLE.feltSize / 2 - FLOWER_HALF_W - FLOWER_INSET - i * FLOWER_STEP);
-    const flowerZ = cornerZDir * (TABLE.feltSize / 2 - FLOWER_HALF_H - FLOWER_INSET);
+    // 花牌区：水平平放；自家花牌摆在自己手牌外侧并正对自己，
+    // 其他家花牌放在各自桌角并随座位方向朝向自己那一方，不再统一正对当前玩家
+    const flowerLocalZ = TABLE.feltSize / 2 - FLOWER_HALF_H - FLOWER_INSET;
+    const otherFlowerLocalX = (i: number): number =>
+      -(TABLE.feltSize / 2 - FLOWER_HALF_W - FLOWER_INSET - i * FLOWER_STEP);
     const flatY = flatFaceUpY(FLOWER_SCALE);
     const flowerOrder = Object.values(FlowerFace);
     const sortFlowers = <T extends { face: string }>(flowers: readonly T[]): T[] =>
       [...flowers].sort((a, b) => flowerOrder.indexOf(a.face as FlowerFace) - flowerOrder.indexOf(b.face as FlowerFace));
     if (isViewer) {
+      // 自家花牌摆在自己手牌左侧的桌面空位上（靠近自己一侧），
+      // 避开被视口裁切的桌角，各种横屏比例下都能完整看到
+      const ownFlowerX = (i: number): number =>
+        -(OWN_FLOWER_X_START - (i % OWN_FLOWER_COLUMNS) * FLOWER_STEP);
+      const ownFlowerZ = (i: number): number =>
+        flowerLocalZ - Math.floor(i / OWN_FLOWER_COLUMNS) * OWN_FLOWER_ROW_STEP;
       sortFlowers(view.ownFlowers).forEach((flower, i) => {
         placements.push(
           placement(
@@ -465,9 +500,9 @@ export function buildRenderModel(snapshot: GameSnapshot, selectedTileId: string 
             TileZone.Flower,
             playerId,
             0,
-            flowerX(i),
+            ownFlowerX(i),
             flatY,
-            flowerZ,
+            ownFlowerZ(i),
             FLOWER_SCALE,
             -Math.PI / 2,
           ),
@@ -490,10 +525,10 @@ export function buildRenderModel(snapshot: GameSnapshot, selectedTileId: string 
             faceUp,
             TileZone.Flower,
             playerId,
-            0,
-            flowerX(i),
+            yaw,
+            otherFlowerLocalX(i),
             flatY,
-            flowerZ,
+            flowerLocalZ,
             FLOWER_SCALE,
             faceUp ? -Math.PI / 2 : Math.PI / 2,
           ),
@@ -602,34 +637,42 @@ export function buildRenderModel(snapshot: GameSnapshot, selectedTileId: string 
       });
     }
   } else {
-    const wallRatio =
-      snapshot.initialWallCount > 0
-        ? THREE.MathUtils.clamp(view.wallCount / snapshot.initialWallCount, 0, 1)
-        : 0;
-    const visibleWallCount = Math.ceil(wallRatio * WALL_VISUAL_SLOTS);
-    const wallBaseY = (TILE.d / 2) * WALL_SCALE + 0.008;
-    const wallLayerStep = TILE.d * WALL_SCALE + 0.002;
-    for (let s = 0; s < Math.min(visibleWallCount, WALL_SLOTS.length); s++) {
-      const slot = WALL_SLOTS[s];
-      const yaw = slot.side * (Math.PI / 2);
-      const localX = (slot.index - 3) * WALL_SPACING;
-      const localZ = WALL_RING_Z;
-      const y = wallBaseY + slot.layer * wallLayerStep;
-      placements.push(
-        placement(
-          `wall:${s}`,
-          TileSpecialFace.Back,
-          false,
-          TileZone.Wall,
-          'wall',
-          yaw,
-          localX,
-          y,
-          localZ,
-          WALL_SCALE,
-          Math.PI / 2,
-        ),
-      );
+    // 对局中牌墙：围合牌桌的连续方形牌墙，骰子决定的缺口之后依次码放剩余牌；
+    // 每次摸牌都从缺口一侧收进（t 从 gapTiles 开始），剩下的牌保持原有位置不动
+    const remaining = THREE.MathUtils.clamp(Math.round(view.wallCount), 0, WALL_CAPACITY);
+    if (remaining > 0) {
+      const roll = rollWallDice(snapshot);
+      const gapTiles = WALL_CAPACITY - remaining;
+      const wallBaseY = (TILE.d / 2) * WALL_SCALE + 0.008;
+      const wallLayerStep = TILE.d * WALL_SCALE + 0.002;
+      for (let t = gapTiles; t < WALL_CAPACITY; t += 1) {
+        const stack = Math.floor(t / WALL_LAYERS);
+        // 每一墩先被摸走顶层的牌、再摸走底层的牌：t 偶数剩顶层，t 奇数剩底层
+        const isTop = t % WALL_LAYERS === 0;
+        const layer = isTop ? 1 : 0;
+        const ring =
+          (((roll.breakStack + roll.direction * stack) % WALL_STACKS) + WALL_STACKS) % WALL_STACKS;
+        const side = Math.floor(ring / WALL_STACKS_PER_SIDE);
+        const index = ring % WALL_STACKS_PER_SIDE;
+        const yaw = side * (Math.PI / 2);
+        const localX = -WALL_SIDE_HALF + WALL_STACK_STEP * (index + 0.5);
+        const y = wallBaseY + layer * wallLayerStep;
+        placements.push(
+          placement(
+            `wall:${ring}:${isTop ? 't' : 'b'}`,
+            TileSpecialFace.Back,
+            false,
+            TileZone.Wall,
+            'wall',
+            yaw,
+            localX,
+            y,
+            WALL_RING_Z,
+            WALL_SCALE,
+            Math.PI / 2,
+          ),
+        );
+      }
     }
   }
 
@@ -665,8 +708,24 @@ export function viewerTableRightEdge(): THREE.Vector3 {
   return new THREE.Vector3(TABLE.half + 0.16, 0.02, HAND_Z);
 }
 
-export function wallDrawOrigin(): THREE.Vector3 {
-  return new THREE.Vector3(0, 0.55, 1.25);
+export function wallDrawOrigin(snapshot?: GameSnapshot): THREE.Vector3 {
+  if (!snapshot) return new THREE.Vector3(0, 0.55, 1.25);
+  const roll = rollWallDice(snapshot);
+  const remaining = THREE.MathUtils.clamp(Math.round(snapshot.view.wallCount), 0, WALL_CAPACITY);
+  const gapTiles = WALL_CAPACITY - remaining;
+  // 刚摸走的那张牌位于缺口前沿（gapTiles - 1），摸牌动画从该墩位置飞出
+  const stack = THREE.MathUtils.clamp(
+    Math.floor(Math.max(0, gapTiles - 1) / WALL_LAYERS),
+    0,
+    WALL_STACKS - 1,
+  );
+  const ring = (((roll.breakStack + roll.direction * stack) % WALL_STACKS) + WALL_STACKS) % WALL_STACKS;
+  const side = Math.floor(ring / WALL_STACKS_PER_SIDE);
+  const index = ring % WALL_STACKS_PER_SIDE;
+  const yaw = side * (Math.PI / 2);
+  const localX = -WALL_SIDE_HALF + WALL_STACK_STEP * (index + 0.5);
+  const [wx, wz] = localToWorld(yaw, localX, WALL_RING_Z);
+  return new THREE.Vector3(wx, 0.5, wz);
 }
 
 /** 镜头取景用的可玩区域边界点：只框住四家手牌，让桌子近端/远端边留在视口外 */

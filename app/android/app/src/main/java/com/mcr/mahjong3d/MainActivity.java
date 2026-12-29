@@ -182,6 +182,16 @@ public class MainActivity extends BridgeActivity {
                 NativeLog.log("splash", "native overlay already removed");
                 return;
             }
+            float beforePercent = overlay.getProgressPercent();
+            overlay.completeProgressBeforeHide();
+            NativeLog.log(
+                    "splash",
+                    "native overlay progress "
+                            + Math.round(beforePercent)
+                            + "% -> "
+                            + Math.round(overlay.getProgressPercent())
+                            + "% before fade, source="
+                            + source);
             overlay.animate()
                     .alpha(0f)
                     .setDuration(280)

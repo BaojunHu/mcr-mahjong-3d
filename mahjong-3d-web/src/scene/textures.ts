@@ -1740,4 +1740,48 @@ export function buildEnvironment(renderer: THREE.WebGLRenderer): THREE.Texture {
   return envRT.texture;
 }
 
+const DICE_PIP_LAYOUTS: Record<number, ReadonlyArray<readonly [number, number]>> = {
+  1: [[64, 64]],
+  2: [[37, 37], [91, 91]],
+  3: [[35, 35], [64, 64], [93, 93]],
+  4: [[37, 37], [91, 37], [37, 91], [91, 91]],
+  5: [[35, 35], [93, 35], [64, 64], [35, 93], [93, 93]],
+  6: [[37, 30], [91, 30], [37, 64], [91, 64], [37, 98], [91, 98]],
+};
+
+/** 骰子单面贴图：象牙底 + 墨点（一点与四点为朱红，贴合中式骰子） */
+export function createDicePipTexture(value: number): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = makeCanvas(size, size);
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, size, size);
+  const face = ctx.createLinearGradient(0, 0, size, size);
+  face.addColorStop(0, '#fffaf0');
+  face.addColorStop(0.55, '#f4e8d2');
+  face.addColorStop(1, '#e4d2b3');
+  roundRectPath(ctx, 3, 3, size - 6, size - 6, 22);
+  ctx.fillStyle = face;
+  ctx.fill();
+  ctx.lineWidth = 5;
+  ctx.strokeStyle = 'rgba(108, 84, 58, 0.55)';
+  ctx.stroke();
+  const pips = DICE_PIP_LAYOUTS[value] ?? [];
+  const ink = value === 1 || value === 4 ? '#b22a1c' : '#2b251e';
+  const radius = value === 1 ? 17 : 13;
+  for (const [x, y] of pips) {
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.fillStyle = ink;
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(x - radius * 0.3, y - radius * 0.3, radius * 0.26, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.3)';
+    ctx.fill();
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  return texture;
+}
+
 export { FLOWER_KEYS };

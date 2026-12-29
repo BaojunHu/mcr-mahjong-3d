@@ -4,6 +4,8 @@ import { debugLog } from '../debug/debugLog';
 export interface LoadingOverlayOptions {
   /** 资源加载完成后自动进入时回调（用于隐藏界面） */
   onEnter: () => void;
+  /** 初始进度百分比：原生壳启动层已展示前 50%，Web 加载层从该进度接续 */
+  initialPercent?: number;
 }
 
 /**
@@ -15,6 +17,7 @@ export class LoadingOverlay {
   private readonly sub: HTMLDivElement;
   private readonly fill: HTMLDivElement;
   private readonly percentText: HTMLDivElement;
+  private readonly basePercent: number;
   private readonly enter: () => void;
   private hiding = false;
   private entered = false;
@@ -83,6 +86,8 @@ export class LoadingOverlay {
     this.sub = sub;
     this.fill = fill;
     this.percentText = percentText;
+    this.basePercent = Math.min(50, Math.max(0, Math.round(options.initialPercent ?? 0)));
+    this.renderPercent(this.basePercent);
 
     this.enter = () => {
       if (this.entered) return;
@@ -91,11 +96,17 @@ export class LoadingOverlay {
     };
   }
 
-  setProgress(progress: VoicePreloadProgress): void {
-    const percent = progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 100;
-    const clamped = Math.min(100, Math.max(0, percent));
+  private renderPercent(percent: number): void {
+    const clamped = Math.min(100, Math.max(0, Math.round(percent)));
     this.fill.style.width = `${clamped}%`;
     this.percentText.textContent = `${clamped}%`;
+  }
+
+  setProgress(progress: VoicePreloadProgress): void {
+    const rawPercent = progress.total > 0 ? (progress.done / progress.total) * 100 : 100;
+    const clampedRaw = Math.min(100, Math.max(0, rawPercent));
+    // 原生壳场景下前 50% 已由原生启动层展示，Web 侧只推进剩余 50% 进度
+    this.renderPercent(this.basePercent + ((100 - this.basePercent) * clampedRaw) / 100);
   }
 
   /** 预取结束：展示结果并自动进入游戏 */

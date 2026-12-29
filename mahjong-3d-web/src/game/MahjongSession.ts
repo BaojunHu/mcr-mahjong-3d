@@ -34,6 +34,7 @@ import {
   ConnectionStatus,
   ErrorCode,
   FeltTheme,
+  HandOutcome,
   MeldKind,
   PlayerGender,
   PlayerPresence,
@@ -46,6 +47,7 @@ import {
   VoiceAction,
   VoiceLine,
   WinEventSource,
+  WinMethod,
   Wind,
   isBotLevel,
   isWind,
@@ -62,11 +64,19 @@ import {
   type RuleEvent,
 } from '../net/protocol';
 import { decideBotClaim, decideBotTurn, describeDecision } from '../rules/bot';
-import { describeClaimOption, faceLabel, isFlowerFace, parseTileId, sortTiles } from '../rules/faces';
+import { describeClaimOption, faceLabel, isFlowerFace, normalizeFanName, parseTileId, sortTiles } from '../rules/faces';
 import { applyFanGate } from '../rules/ruleGate';
 import { isTingPhaseAllowed, TING_BONUS_FAN, toDeclaredMelds } from '../rules/ting';
 import { GameScene } from '../scene/GameScene';
 import { MockScenarioId, buildMockScenario, findMockScenario } from '../debug/mockScenarios';
+import {
+  appendMatchHistory,
+  loadMatchHistory,
+  type MatchHistoryFan,
+  type MatchHistoryHandGroup,
+  type MatchHistoryPlayer,
+  type MatchHistoryRecord,
+} from './matchHistory';
 import {
   Hud,
   type ActionButton,
@@ -245,6 +255,12 @@ export class MahjongSession {
   /** 进入房间后玩家个人的本地覆盖（不写回房间、不影响他人）；离开房间时清空 */
   private soundOverride: boolean | null = null;
   private feltOverride: FeltTheme | null = null;
+  /** 每一局首次见到快照时的本地时间，用于个人中心「对局记录」展示开局时间 */
+  private roundStartedAt = new Map<string, number>();
+  /** 已经写入个人中心历史的本局 roundId，避免终局后重复写入 */
+  private recordedHistoryRoundIds = new Set<string>();
+  /** 已宣言听牌后保留的听牌提示：对局结束前灯泡与提示始终可见 */
+  private declaredTingHints: TingHintView[] = [];
 
   constructor(scene: GameScene, audio: AudioManager, hudRoot: HTMLElement) {
     this.scene = scene;
@@ -310,6 +326,8 @@ export class MahjongSession {
       onCenterPlateSizeChange: (percent) => this.scene.setCenterPlateSizePercent(percent),
       getCenterPlateSizePercent: () => this.scene.getCenterPlateSizePercent(),
       onUiSound: (sound) => this.voice.playSystem(sound),
+      onOpenPersonalCenter: () => this.openPersonalCenter(),
+      getTileThumbnail: (face) => this.scene.getFaceThumbnail(face),
     });
     this.hud.configureRoomModal(this.mode);
     this.hud.setPlayerName(this.playerName);
@@ -1256,6 +1274,8 @@ export class MahjongSession {
       this.requiredSnapshotEventSeq = 0;
       this.roundAborted = false;
       this.tableResultConfirmedRoundId = null;
+      this.declaredTingHints = [];
+      this.markRoundStarted(snap.roundId);
     }
     this.lastSnapshotRoundId = snap.roundId;
     if (roundChanged && this.mode === AppMode.Remote) {
@@ -1286,6 +1306,7 @@ export class MahjongSession {
       }
     }
     const view = snap.view;
+    if (view.winResult || view.drawResult) this.recordMatchHistory(snap);
     const declaredTing = snap.declaredTing ?? [];
     if (roundChanged) {
       this.seenTingPlayers = new Set(declaredTing);
@@ -1324,6 +1345,117 @@ export class MahjongSession {
     } else if (!this.pending) {
       this.queuePump();
     }
+  }
+
+  private markRoundStarted(roundId: string): void {
+    if (!this.roundStartedAt.has(roundId)) this.roundStartedAt.set(roundId, Date.now());
+    while (this.roundStartedAt.size > 32) {
+      const oldest = this.roundStartedAt.keys().next().value;
+      if (oldest === undefined) break;
+      this.roundStartedAt.delete(oldest);
+    }
+  }
+
+  private historyPlayerName(snap: GameSnapshot, pid: string): string {
+    const view = snap.view;
+    const fromScoreboard = snap.scoreboard?.names[pid]?.trim();
+    if (fromScoreboard) return fromScoreboard;
+    if (pid === view.viewerId) return this.playerName.trim() || '你';
+    const index = view.playerOrder.indexOf(pid);
+    if (this.mode === AppMode.Local) return `电脑${Math.max(1, index)}`;
+    const viewerIdx = Math.max(0, view.playerOrder.indexOf(view.viewerId));
+    const rel = ((index >= 0 ? index : 0) - viewerIdx + 4) % 4;
+    return ROLE_BY_REL[rel] ?? pid;
+  }
+
+  /** 一局结算时把对局摘要写入本机历史，供大厅「个人中心」查看 */
+  private recordMatchHistory(snap: GameSnapshot): void {
+    if (this.recordedHistoryRoundIds.has(snap.roundId)) return;
+    const view = snap.view;
+    const win = view.winResult;
+    const draw = view.drawResult;
+    if (!win && !draw) return;
+    this.recordedHistoryRoundIds.add(snap.roundId);
+    const endedAt = Date.now();
+    const startedAt = this.roundStartedAt.get(snap.roundId) ?? endedAt;
+    const order = view.playerOrder;
+    const winds: readonly Wind[] = [Wind.East, Wind.South, Wind.West, Wind.North];
+    const bots = new Set(snap.scoreboard?.bots ?? []);
+    const names: Record<string, string> = {};
+    for (const pid of order) names[pid] = this.historyPlayerName(snap, pid);
+    const deltas = win?.settlement.deltas ?? {};
+    const players: MatchHistoryPlayer[] = order.map((pid, index) => ({
+      id: pid,
+      name: names[pid] ?? pid,
+      isSelf: pid === view.viewerId,
+      isBot: bots.has(pid) || (this.mode === AppMode.Local && pid !== view.viewerId),
+      wind: winds[index % winds.length] ?? Wind.East,
+      delta: deltas[pid] ?? 0,
+    }));
+
+    const handGroups: MatchHistoryHandGroup[] = [];
+    const hand = snap.winningHand;
+    if (win && hand) {
+      const concealed = sortTiles(hand.concealed).map((tile) => ({
+        face: tile.face,
+        ...(tile.id === hand.winningTileId ? { highlight: true } : {}),
+      }));
+      if (concealed.length > 0) handGroups.push({ label: '暗手', tiles: concealed });
+      hand.melds.forEach((meld, index) => {
+        const kindLabel = meld.kind === MeldKind.Kong ? '杠' : meld.kind === MeldKind.Pung ? '碰' : '吃';
+        handGroups.push({
+          label: `副露 ${index + 1} · ${kindLabel}`,
+          tiles: sortTiles(meld.tiles).map((tile) => ({ face: tile.face })),
+        });
+      });
+      if (hand.flowers?.length) {
+        handGroups.push({ label: '花牌', tiles: hand.flowers.map((tile) => ({ face: tile.face })) });
+      }
+    }
+
+    const analysis = win?.analysis as unknown as
+      | { total?: number; occurrences?: Array<{ fanCode?: string; name: string; points: number }> }
+      | undefined;
+    const groupedFans = new Map<string, MatchHistoryFan>();
+    for (const occ of analysis?.occurrences ?? []) {
+      const key = `${occ.fanCode ?? occ.name}:${occ.name}`;
+      const existing = groupedFans.get(key);
+      if (existing) existing.count += 1;
+      else groupedFans.set(key, { name: normalizeFanName(occ.name), points: occ.points, count: 1 });
+    }
+    const fans = [...groupedFans.values()].sort((a, b) => b.points * b.count - a.points * a.count);
+
+    const record: MatchHistoryRecord = {
+      id: snap.roundId,
+      roundId: snap.roundId,
+      mode: this.mode,
+      ...(this.lobbyState?.name ? { roomName: this.lobbyState.name } : {}),
+      roundWind: view.roundWind as Wind,
+      handNumber: snap.scoreboard?.handNumber ?? 1,
+      startedAt,
+      endedAt,
+      outcome: win ? HandOutcome.Win : HandOutcome.Draw,
+      winnerId: win?.winnerId ?? null,
+      winnerName: win ? names[win.winnerId] ?? win.winnerId : null,
+      winMethod: win ? (win.winMethod as WinMethod) : null,
+      discarderId: win?.discarderId ?? null,
+      discarderName: win?.discarderId ? names[win.discarderId] ?? win.discarderId : null,
+      totalFan: analysis?.total ?? win?.settlement.totalFan ?? 0,
+      players,
+      handGroups,
+      fans,
+      ...(snap.matchEnded ? { matchEnded: true } : {}),
+    };
+    appendMatchHistory(record);
+  }
+
+  /** 打开最外层大厅的个人中心，读取本机保存的对局记录 */
+  openPersonalCenter(): void {
+    this.hud.openPersonalCenter({
+      records: loadMatchHistory(),
+      playerName: this.playerName.trim() || this.hud.getPlayerName().trim(),
+      playerGender: this.playerGender,
+    });
   }
 
   private scheduleResult(snap: GameSnapshot): void {
@@ -2244,12 +2376,21 @@ export class MahjongSession {
   private getTingHints(snap: GameSnapshot): TingHintView[] {
     const view = snap.view;
     if (this.roundAborted || view.phase === RoundPhase.Finished || view.winResult || view.drawResult) {
+      this.declaredTingHints = [];
       return [];
     }
     const key = `${snap.roundId}:${snap.lastEventSeq}:${snap.declaredTing?.join(',') ?? ''}:${view.ownHand.map((t) => t.id).join(',')}:${view.ownFlowers.length}`;
-    if (key === this.tingCacheKey) return this.tingCache;
-    this.tingCacheKey = key;
-    this.tingCache = this.computeTingHints(snap);
+    if (key !== this.tingCacheKey) {
+      this.tingCacheKey = key;
+      this.tingCache = this.computeTingHints(snap);
+    }
+    const selfDeclared = Boolean(snap.declaredTing?.includes(this.selfId()));
+    if (selfDeclared) {
+      // 已宣言听牌：手牌固定不再变化，即使摸牌后短暂变成 14 张也要保留灯泡与听牌提示直到本局结束
+      if (this.tingCache.length > 0) this.declaredTingHints = this.tingCache;
+      return this.tingCache.length > 0 ? this.tingCache : this.declaredTingHints;
+    }
+    this.declaredTingHints = [];
     return this.tingCache;
   }
 
@@ -2260,8 +2401,15 @@ export class MahjongSession {
     const selfDeclared = Boolean(snap.declaredTing?.includes(this.selfId()));
     const humanMelds = toDeclaredMelds(view, this.selfId());
     if (!humanMelds) return [];
-    const concealed = view.ownHand;
     const expected = 13 - 3 * humanMelds.length;
+    const concealed = [...view.ownHand];
+    if (selfDeclared && concealed.length === expected + 1) {
+      // 已听牌后摸入的牌会被自动打出，计算听牌提示时按未摸牌前的 13 张手牌判断
+      const drawnIdx = view.lastDrawnTileId
+        ? concealed.findIndex((tile) => tile.id === view.lastDrawnTileId)
+        : -1;
+      if (drawnIdx >= 0) concealed.splice(drawnIdx, 1);
+    }
     if (concealed.length !== expected) return [];
 
     const visible: McrStructureTile[] = [];

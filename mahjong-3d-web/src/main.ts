@@ -7,6 +7,7 @@ import { preloadVoiceClips } from './audio/voicePreloader';
 import { clearDebugLogs, debugLog } from './debug/debugLog';
 import { initDebugViewport } from './debug/debugViewport';
 import { MahjongSession } from './game/MahjongSession';
+import { isNativeHostApp } from './net/nativeHost';
 import { AppMode, ConnectionStatus, FeltTheme, RoundPhase, Wind } from './net/enums';
 import {
   PROTOCOL_VERSION,
@@ -67,6 +68,7 @@ interface MahjongDebugApi {
   openLobby: (options?: { playerName?: string; rooms?: RoomSummary[] }) => void;
   showLobbyRoom: (state: LobbyState) => void;
   getHud: () => Hud;
+  openPersonalCenter: () => void;
 }
 
 declare global {
@@ -94,12 +96,17 @@ initDisableZoom();
 debugLog('app', 'module loaded');
 
 const appRoot = document.getElementById('app');
+/** 原生套壳（含旧版 Capacitor 注入时序差异）通过原生桥判断，Web 加载层默认从 50% 接续原生启动层 */
+const nativeShell =
+  isNativeHostApp() || typeof window.MahjongHost !== 'undefined';
+const initialOverlayPercent = nativeShell ? 50 : 0;
 let loadingOverlay: LoadingOverlay | null = null;
 if (appRoot) {
   loadingOverlay = new LoadingOverlay(appRoot, {
+    initialPercent: initialOverlayPercent,
     onEnter: () => loadingOverlay?.hide(),
   });
-  debugLog('overlay', 'created');
+  debugLog('overlay', `created initial=${initialOverlayPercent}% nativeShell=${nativeShell}`);
 } else {
   debugLog('overlay', 'missing #app');
 }
@@ -204,6 +211,7 @@ function bootApp(): void {
     },
     showLobbyRoom: (state) => session.hud.showLobbyRoom(state, state.hostPlayerId),
     getHud: () => session.hud,
+    openPersonalCenter: () => session.openPersonalCenter(),
     selectTile: (tileId) => {
       const snap = session.getSnapshot();
       const view = snap?.view;

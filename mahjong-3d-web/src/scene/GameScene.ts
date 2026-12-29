@@ -11,6 +11,7 @@ import {
   getViewerHandTiltDeg,
   playAreaFramePoints,
   playerYaw,
+  rollWallDice,
   seatHandOrigin,
   seatSideTagAnchor,
   setCenterPlateSizePercent,
@@ -33,6 +34,7 @@ import {
 import {
   buildEnvironment,
   createCenterPlateTexture,
+  createDicePipTexture,
   createDropZoneTexture,
   createFeltTexture,
   createGlowTexture,
@@ -149,6 +151,13 @@ export class GameScene {
   private feltKey = '';
   private feltLabels: Array<string | null> = [null, null, null, null];
 
+  /** 桌面骰子：由局号确定性摇出的两颗骰子，决定牌墙缺口并展示给玩家 */
+  private diceGroup: THREE.Group | null = null;
+  private readonly diceMeshes: THREE.Mesh[] = [];
+  private diceFaceMats: Array<THREE.MeshStandardMaterial | null> = [];
+  private diceRoundKey = '';
+  private diceShakeStart = -100;
+
   private skyMat: THREE.ShaderMaterial | null = null;
   private floorMat: THREE.ShaderMaterial | null = null;
   private feltSweepMat: THREE.ShaderMaterial | null = null;
@@ -212,6 +221,7 @@ export class GameScene {
     this.buildLights();
     this.buildSkyAndFloor();
     this.buildTable();
+    this.buildDice();
 
     const atlas = createTileAtlas();
     const shadowTexture = createShadowTexture();
@@ -597,6 +607,89 @@ export class GameScene {
     }
   }
 
+  /** 两颗象牙骰子摆在中央转盘靠近自己一侧的桌布上，开局时先摇晃再定住点数 */
+  private buildDice(): void {
+    const pipTextures = new Map<number, THREE.Texture>();
+    for (let value = 1; value <= 6; value += 1) pipTextures.set(value, createDicePipTexture(value));
+    this.diceFaceMats = Array.from({ length: 7 }, (_, value) => {
+      if (value < 1) return null;
+      return new THREE.MeshStandardMaterial({
+        map: pipTextures.get(value) ?? null,
+        roughness: 0.58,
+        metalness: 0.02,
+        envMapIntensity: 0.38,
+      });
+    });
+    const group = new THREE.Group();
+    group.name = 'dice';
+    const size = 0.22;
+    const geometry = new THREE.BoxGeometry(size, size, size);
+    const positions: Array<[number, number, number]> = [
+      [-1.08, 1.2, 0.32],
+      [1.02, 1.34, -0.24],
+    ];
+    positions.forEach(([x, z, yaw]) => {
+      const mesh = new THREE.Mesh(geometry, this.diceMaterials(1));
+      mesh.position.set(x, size / 2 + 0.018, z);
+      mesh.rotation.y = yaw;
+      mesh.visible = false;
+      group.add(mesh);
+      this.diceMeshes.push(mesh);
+    });
+    group.visible = false;
+    this.scene.add(group);
+    this.diceGroup = group;
+  }
+
+  /** BoxGeometry 面顺序 +x/-x/+y/-y/+z/-z：顶面显示 value，对面点数和为 7 */
+  private diceMaterials(value: number): THREE.Material[] {
+    const mat = (v: number): THREE.Material =>
+      this.diceFaceMats[v] ?? new THREE.MeshStandardMaterial({ color: '#f4e8d2' });
+    return [mat(3), mat(4), mat(value), mat(7 - value), mat(2), mat(5)];
+  }
+
+  private updateDice(snapshot: GameSnapshot, revealMode: boolean): void {
+    const group = this.diceGroup;
+    if (!group) return;
+    if (revealMode) {
+      group.visible = false;
+      return;
+    }
+    group.visible = true;
+    if (this.diceRoundKey === snapshot.roundId) return;
+    this.diceRoundKey = snapshot.roundId;
+    const roll = rollWallDice(snapshot);
+    this.diceShakeStart = this.elapsed;
+    this.diceMeshes.forEach((mesh, index) => {
+      mesh.material = this.diceMaterials(roll.dice[index] ?? 1);
+      mesh.visible = true;
+    });
+  }
+
+  /** 骰子摇晃：开局短暂跳动翻滚后定住，静止时顶面稳定显示点数 */
+  private updateDiceAnimation(): void {
+    const group = this.diceGroup;
+    if (!group || !group.visible) return;
+    const elapsed = this.elapsed - this.diceShakeStart;
+    const shakeDuration = 0.9;
+    const baseYaw = [0.32, -0.24];
+    this.diceMeshes.forEach((mesh, index) => {
+      const yaw = baseYaw[index] ?? 0;
+      if (elapsed >= 0 && elapsed < shakeDuration) {
+        const decay = 1 - elapsed / shakeDuration;
+        mesh.rotation.set(
+          Math.sin(elapsed * 17 + index * 1.7) * 0.9 * decay,
+          yaw + Math.sin(elapsed * 13 + index) * 1.3 * decay,
+          Math.cos(elapsed * 15 + index * 0.9) * 0.9 * decay,
+        );
+        mesh.position.y = 0.128 + Math.abs(Math.sin(elapsed * 16 + index)) * 0.16 * decay;
+      } else {
+        mesh.rotation.set(0, yaw, 0);
+        mesh.position.y = 0.128;
+      }
+    });
+  }
+
   /** 桌布表面流光：低透明度加色光带缓慢扫过，像阳光/水波掠过绒面 */
   private buildFeltSweep(): void {
     const sweepMat = new THREE.ShaderMaterial({
@@ -709,6 +802,7 @@ export class GameScene {
   /** 每帧更新天幕云霞、桌布流光、光尘与呼吸光晕 */
   private updateSceneAmbience(): void {
     const t = this.elapsed;
+    this.updateDiceAnimation();
     if (this.skyMat) this.skyMat.uniforms.uTime.value = t;
     if (this.floorMat) this.floorMat.uniforms.uTime.value = t;
     if (this.feltSweepMat) this.feltSweepMat.uniforms.uTime.value = t;
@@ -1060,6 +1154,7 @@ export class GameScene {
 
     this.updateFelt(snapshot);
     this.updateCenter(snapshot);
+    this.updateDice(snapshot, revealMode);
     this.updateDiscardMarker(snapshot);
     this.updateSelectionAndHint();
   }
@@ -1120,9 +1215,9 @@ export class GameScene {
   }
 
   private originFor(p: TilePlacement): THREE.Vector3 {
-    if (p.zone === TileZone.Hand) return wallDrawOrigin();
-    if (p.zone === TileZone.OtherHand) return wallDrawOrigin();
-    if (p.zone === TileZone.Flower) return wallDrawOrigin();
+    if (p.zone === TileZone.Hand) return wallDrawOrigin(this.snapshot ?? undefined);
+    if (p.zone === TileZone.OtherHand) return wallDrawOrigin(this.snapshot ?? undefined);
+    if (p.zone === TileZone.Flower) return wallDrawOrigin(this.snapshot ?? undefined);
     if (p.zone === TileZone.River && this.snapshot) {
       return seatHandOrigin(this.snapshot, p.ownerId);
     }

@@ -134,7 +134,7 @@
 #ui .pill {
   display: inline-flex;
   align-items: center;
-  height: 26px;
+  height: 28px;
   padding: 0 10px;
   border-radius: var(--g-r-full);
   border: 1px solid var(--g-line);
@@ -353,14 +353,14 @@
 #ui .score-fab {
   position: static;
   transform: none;
-  height: 40px;
+  height: 28px;
   width: auto;
   min-width: 40px;
-  padding: 0 12px 0 10px;
+  padding: 0 10px 0 8px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: 4px;
   border-radius: var(--g-r-md);
   border: 1px solid var(--g-line);
   background: var(--g-surface);
@@ -386,27 +386,41 @@
 
 #ui .score-fab svg {
   flex: none;
+  width: 16px;
+  height: 16px;
   color: var(--g-gold-strong);
 }
 
 /* 桌面端（非紧凑）：顶栏位置与尺寸同样生效，顶栏按钮略大一点 */
 html:not(.compact-ui) #ui .hud-fab,
-html:not(.compact-ui) #ui .score-fab {
-  height: 44px;
+html:not(.compact-ui) #ui .score-fab,
+html:not(.compact-ui) #ui .pill {
+  height: 30px;
 }
 
-/* 返回按钮与旁边状态胶囊高度协调：垂直方向收窄 */
-#ui .hud-fab.back-fab {
+/* 返回按钮 / 菜单按钮与旁边状态胶囊、右侧时间保持一致高度 */
+#ui .hud-fab.back-fab,
+#ui .hud-fab.menu-fab {
   height: 28px;
   border-radius: var(--g-r-full);
 }
 
-html:not(.compact-ui) #ui .hud-fab.back-fab {
+html:not(.compact-ui) #ui .hud-fab.back-fab,
+html:not(.compact-ui) #ui .hud-fab.menu-fab {
   height: 30px;
 }
 
 html:not(.compact-ui) #ui .score-fab {
-  padding: 0 14px 0 12px;
+  padding: 0 12px 0 10px;
+}
+
+/* 右上角本地时间（24 小时制）：沿用状态胶囊外观，数字等宽 */
+#ui .hud-clock {
+  min-width: 68px;
+  justify-content: center;
+  padding: 0 9px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
 }
 
 html:not(.compact-ui) #ui .player-row {
