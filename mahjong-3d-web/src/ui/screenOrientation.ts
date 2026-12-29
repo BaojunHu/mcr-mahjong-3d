@@ -1,6 +1,10 @@
 import { isNativeHostApp } from '../net/nativeHost';
 
 const FORCE_LANDSCAPE_CLASS = 'force-landscape';
+/** 页面被缩小（visualViewport.scale < 1）时的补偿标记，见 styles.css 中 html.page-zoom-comp #ui */
+const PAGE_ZOOM_COMP_CLASS = 'page-zoom-comp';
+/** 认为页面处于 1:1 未缩放状态的容差 */
+const PAGE_SCALE_TOLERANCE = 0.02;
 /** 移动端矮屏（手机横屏 / 竖屏旋转后短边 ≤ 480）时挂在 html 上的紧凑 UI 标记 */
 const COMPACT_UI_CLASS = 'compact-ui';
 /** 触发紧凑 UI 的短边阈值（px）：覆盖 360~430 高的主流手机横屏，不影响平板/桌面 */
@@ -39,6 +43,26 @@ function isIosDevice(): boolean {
 
 function isPortrait(): boolean {
   return window.innerHeight >= window.innerWidth;
+}
+
+/** 当前页面缩放系数：iOS Safari 网页缩放 / 自动缩小时 visualViewport.scale 会小于 1 */
+function getPageScale(): number {
+  const scale = window.visualViewport?.scale;
+  if (typeof scale !== 'number' || !Number.isFinite(scale) || scale <= 0) return 1;
+  return scale;
+}
+
+/** 页面被整体缩小时的补偿倍数（1 表示无需补偿）；只补偿缩小，放大属于用户临时手势 */
+function getZoomCompensation(): number {
+  const scale = getPageScale();
+  if (scale >= 1 - PAGE_SCALE_TOLERANCE) return 1;
+  return Math.min(UI_SCALE_MAX, 1 / scale);
+}
+
+/** 真实可视视口尺寸（CSS px）：页面被缩小时 innerWidth/Height 是被放大的布局视口，需乘以缩放系数还原 */
+export function getEffectiveViewport(): { width: number; height: number } {
+  const scale = Math.min(1, getPageScale());
+  return { width: window.innerWidth * scale, height: window.innerHeight * scale };
 }
 
 type OrientationLockFn = (orientation: 'landscape') => Promise<void>;
@@ -87,18 +111,29 @@ function computeUiScale(): number {
   const w = window.innerWidth;
   const h = window.innerHeight;
   if (!w || !h) return 1;
-  return Math.min(UI_SCALE_MAX, Math.max(1, Math.min(w / DESIGN_VIEW_WIDTH, h / DESIGN_VIEW_HEIGHT)));
+  const { width: effW, height: effH } = getEffectiveViewport();
+  const designScale = Math.min(
+    UI_SCALE_MAX,
+    Math.max(1, Math.min(effW / DESIGN_VIEW_WIDTH, effH / DESIGN_VIEW_HEIGHT)),
+  );
+  return designScale * getZoomCompensation();
 }
 
-/** 同步 UI 缩放：以 1440×810 为基准，分辨率越高界面与字号整体等比放大。 */
+/** 同步 UI 缩放：以 1440×810 为基准，分辨率越高界面与字号整体等比放大；页面被缩小时按比例补偿。 */
 function syncUiScale(dispatchOnChange = true): void {
   const next = computeUiScale();
   const root = document.documentElement;
-  const wasScaled = root.classList.contains('ui-scaled');
-  const changed = Math.abs(next - uiScale) > 0.001 || wasScaled !== next > 1.001;
+  const compensated = getZoomCompensation() > 1 + 0.001;
+  // page-zoom-comp 用 transform 补偿页面缩小，与桌面端 ui-scaled（zoom）互斥
+  const uiScaled = !compensated && next > 1.001;
+  const changed =
+    Math.abs(next - uiScale) > 0.001 ||
+    root.classList.contains('ui-scaled') !== uiScaled ||
+    root.classList.contains(PAGE_ZOOM_COMP_CLASS) !== compensated;
   uiScale = next;
   root.style.setProperty('--ui-scale', next.toFixed(4));
-  root.classList.toggle('ui-scaled', next > 1.001);
+  root.classList.toggle('ui-scaled', uiScaled);
+  root.classList.toggle(PAGE_ZOOM_COMP_CLASS, compensated);
   if (changed && dispatchOnChange) {
     window.requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
   }
@@ -110,11 +145,13 @@ export function initUiScale(): void {
   syncUiScale();
   window.addEventListener('resize', () => syncUiScale());
   window.addEventListener('orientationchange', () => syncUiScale());
+  window.visualViewport?.addEventListener('resize', () => syncUiScale());
 }
 
 /** 同步移动端紧凑 UI 标记：手机竖屏（CSS 旋转兜底）与手机横屏都按短边判定。 */
 function syncCompactUi(): void {
-  const shortSide = Math.min(window.innerWidth, window.innerHeight);
+  const { width, height } = getEffectiveViewport();
+  const shortSide = Math.min(width, height);
   const compact = isMobileDevice() && shortSide <= COMPACT_SHORT_SIDE_LIMIT;
   const root = document.documentElement;
   const changed = root.classList.contains(COMPACT_UI_CLASS) !== compact;
@@ -285,10 +322,12 @@ function bindForceLandscapeScroll(): void {
     ev.preventDefault();
     const now = performance.now();
     const elapsed = Math.max(1, now - active.lastTime);
-    active.velocity = ((touch.clientX - active.lastX) / elapsed) * 16;
+    // 页面缩小补偿（ui-scale）下，手指位移是布局 px，需要换算成滚动容器的逻辑 px
+    const uiScale = getUiScale();
+    active.velocity = (((touch.clientX - active.lastX) / elapsed) * 16) / uiScale;
     active.lastX = touch.clientX;
     active.lastTime = now;
-    active.scroller.scrollTop = active.startTop + deltaX;
+    active.scroller.scrollTop = active.startTop + deltaX / uiScale;
   };
 
   const onTouchEnd = (): void => {
@@ -339,6 +378,7 @@ export function initMobileLandscape(): void {
   syncCompactUi();
   window.addEventListener('resize', syncCompactUi);
   window.addEventListener('orientationchange', syncCompactUi);
+  window.visualViewport?.addEventListener('resize', syncCompactUi);
   if (!isMobileDevice()) return;
   bindForceLandscapeScroll();
 

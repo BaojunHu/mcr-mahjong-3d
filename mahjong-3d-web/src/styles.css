@@ -96,6 +96,8 @@ html.force-landscape #app {
   inset: 0;
   pointer-events: none;
   z-index: 5;
+  /* 作为尺寸容器：弹窗 @container 查询以 UI 逻辑尺寸为准（页面缩小补偿时 #ui 逻辑尺寸小于 #app 布局尺寸） */
+  container-type: size;
 }
 
 /* 高分屏（2K / 4K）：按 1440×810 设计基准整体缩放 HUD / 大厅 / 弹窗，字号随分辨率等比放大 */
@@ -106,6 +108,27 @@ html.ui-scaled #ui {
   width: calc(var(--app-width) / var(--ui-scale));
   height: calc(var(--app-height) / var(--ui-scale));
   zoom: var(--ui-scale);
+}
+
+/* 页面被整体缩小（iOS Safari 网页缩放 / 自动缩放，visualViewport.scale < 1）：
+   布局视口与视口单位被放大，这里把 #ui 逻辑尺寸还原为真实可视尺寸并用 transform 等比放大，
+   使 compact-ui 与 @container 判定、弹窗/界面大小和未缩放的手机保持一致 */
+html.page-zoom-comp #ui {
+  inset: auto;
+  top: 0;
+  left: 0;
+  width: calc(var(--app-width) / var(--ui-scale));
+  height: calc(var(--app-height) / var(--ui-scale));
+  transform: scale(var(--ui-scale));
+  transform-origin: top left;
+}
+
+/* 启动加载层不在 #ui 内，页面被缩小时同样按逻辑尺寸放大，避免启动页与后续界面大小不一致 */
+html.page-zoom-comp .loading-overlay {
+  width: calc(var(--app-width) / var(--ui-scale));
+  height: calc(var(--app-height) / var(--ui-scale));
+  transform: scale(var(--ui-scale));
+  transform-origin: top left;
 }
 
 .panel {
