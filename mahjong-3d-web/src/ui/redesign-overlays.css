@@ -371,6 +371,25 @@
   gap: 6px;
 }
 
+#ui .lobby-voice-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+#ui .lobby-voice-field .voice-seg {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+#ui .lobby-voice-field .voice-seg .gender-chip {
+  flex: 1 1 calc(33.333% - 4px);
+  min-height: 32px;
+  padding: 0 6px;
+  font-size: 12px;
+}
+
 #ui .lobby-field-label,
 #ui .name-card .lobby-field-label {
   font-size: 12px;
@@ -2063,6 +2082,10 @@
   #ui .room-modal .room-settings > .setting-row:nth-child(2) { order: 3; }
   #ui .room-modal .room-settings > .setting-row:nth-child(3) { order: 4; }
   #ui .room-modal .room-settings > .setting-row:nth-child(4) { order: 5; }
+  #ui .room-modal .room-settings > .setting-row.voice-row {
+    order: 6;
+    grid-column: 1 / -1;
+  }
 
   #ui .room-modal .room-settings > .setting-row {
     min-width: 0;
@@ -2444,6 +2467,17 @@
   #ui .room-modal .room-settings > .setting-row:nth-child(4) {
     order: 5;
     grid-column: 1 / -1;
+  }
+  #ui .room-modal .room-settings > .setting-row.voice-row {
+    order: 6;
+    grid-column: 1 / -1;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'name' 'desc' 'ctrl';
+  }
+  #ui .room-modal .room-settings > .setting-row.voice-row > .segmented {
+    justify-content: flex-start;
+    flex-wrap: wrap;
+    margin-top: 3px;
   }
 
   #ui .room-modal .setting-info {
@@ -3103,7 +3137,8 @@
   }
 
   #ui .lobby-name-field,
-  #ui .lobby-gender-field {
+  #ui .lobby-gender-field,
+  #ui .lobby-voice-field {
     gap: 3px;
   }
 

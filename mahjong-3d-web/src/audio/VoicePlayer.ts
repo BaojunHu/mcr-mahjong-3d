@@ -1,31 +1,57 @@
-import { AudioContextState, PlayerGender, SystemSound, VoiceAction, VoiceKind, VoiceLine } from '../net/enums';
+import {
+  AudioContextState,
+  PlayerGender,
+  SystemSound,
+  VoiceAction,
+  VoiceDialect,
+  VoiceKind,
+  VoiceLine,
+  WinMethod,
+} from '../net/enums';
 import type { AudioManager } from './AudioManager';
 import { getPreloadedVoiceBuffer } from './voicePreloader';
 import {
   VOICE_CLIPS,
   pickVoice,
+  voiceCandidates,
   voiceUrl,
   type VoiceClip,
   type VoiceFace,
   type VoiceFilter,
-} from './voiceManifest';
+} from './voiceLibrary';
+import { debugLog } from '../debug/debugLog';
 
-/** 进入房间后随机播放的背景音乐（玩游戏中 / 玩） */
-const AMBIENCE_CLIP_IDS: readonly string[] = ['p1_07_玩游戏中', 'p1_15_玩'];
+/** 进入房间后循环播放的背景音乐（玩游戏中） */
+const AMBIENCE_CLIP_IDS: readonly string[] = ['05050'];
 
 /** 清单里语义无法归入 SystemSound / VoiceAction 的单条音效 */
 const EXTRA_CLIP_IDS = {
   /** 牌落桌面的轻响 */
-  tileDrop: 'p1_05_给',
+  tileDrop: '05210',
   /** 和牌时的胜利音乐 */
-  winJingle: 'p1_03_win',
+  winJingle: '05580',
   /** 和牌后展示牌组的滑动声 */
-  winningHandSlide: 'p1_12_向下',
+  winningHandSlide: '05130',
   /** 表情「一闷棍」：非法操作提示 */
-  bonk: 'p1_55_蓝',
-  /** 男生胡牌台词（男声，清单中归类为 MaleLine） */
-  maleWin: 'p1_13_hu',
+  bonk: '05250',
 } as const;
+
+/** 旧系统音语义在新语音库中的兜底音效编号 */
+const SYSTEM_FALLBACK_IDS: Partial<Record<SystemSound, string>> = {
+  [SystemSound.Achievement]: '05580',
+  [SystemSound.Penalty]: '05220',
+  [SystemSound.Badge]: '05430',
+  [SystemSound.Rank]: '06050',
+  [SystemSound.Ranking]: '06050',
+  [SystemSound.Trade]: '05350',
+  [SystemSound.Score]: '05350',
+  [SystemSound.UiButton]: '05560',
+};
+
+/** 行动语音（自摸/胡）与胜利台词之间的停顿 */
+const WIN_LINE_GAP_MS = 80;
+/** 同一语种判定长语音为胜利台词所需的最小时长差 */
+const WIN_LINE_MIN_GAP_MS = 400;
 
 /** 同时最多混音的音轨数，避免快速出牌时堆叠过多实例 */
 const MAX_CONCURRENT = 8;
@@ -64,8 +90,16 @@ export class VoicePlayer {
   private readonly legacyLive = new Set<HTMLAudioElement>();
   private readonly legacyTimers = new Set<number>();
   private readonly clipById = new Map<string, VoiceClip>(VOICE_CLIPS.map((clip) => [clip.id, clip]));
+  private dialect: VoiceDialect = VoiceDialect.Mandarin;
 
   constructor(private readonly audio: AudioManager) {}
+
+  /** 切换选用的语种（仅影响之后的播放） */
+  setDialect(dialect: VoiceDialect): void {
+    if (this.dialect === dialect) return;
+    this.dialect = dialect;
+    debugLog('voice.dialect', { dialect });
+  }
 
   /** 是否可以立即出声（已交互且未静音） */
   get ready(): boolean {
@@ -118,7 +152,8 @@ export class VoicePlayer {
   }
 
   playSystem(sound: SystemSound, options: VoicePlayOptions = {}): void {
-    this.playClip(pickVoice({ sound }), options);
+    const clip = pickVoice({ sound }) ?? this.extraClip(SYSTEM_FALLBACK_IDS[sound]);
+    this.playClip(clip, options);
   }
 
   /** 出牌时喊牌面（男/女声叫牌） */
@@ -128,19 +163,51 @@ export class VoicePlayer {
 
   /** 吃 / 碰 / 杠 / 胡 / 听 / 补花 */
   playAction(action: VoiceAction, gender: PlayerGender, options: VoicePlayOptions = {}): void {
-    // 和牌喊话清单里只有女声（p1_02_g 胡），男声使用男生胡牌台词，避免男角色听到女声
-    if (action === VoiceAction.Win && gender === PlayerGender.Male) {
-      const maleWin = this.extraClip(EXTRA_CLIP_IDS.maleWin) ?? this.pickCall({ action }, gender);
-      this.playClip(maleWin, options);
+    this.playClip(this.pickCall({ action }, gender), options);
+  }
+
+  /**
+   * 和牌宣言：先喊行动语音（自摸 / 胡），再播「不好意思我胡了」等长胜利台词
+   */
+  playWinDeclare(method: WinMethod, gender: PlayerGender, options: VoicePlayOptions = {}): void {
+    const kind = gender === PlayerGender.Male ? VoiceKind.MaleCall : VoiceKind.FemaleCall;
+    const callAction = method === WinMethod.SelfDraw ? VoiceAction.SelfDraw : VoiceAction.Win;
+    const callCandidates = this.candidatesFromTiers({ action: callAction }, kind);
+    const line = this.pickWinLine(kind);
+
+    let call: VoiceClip | null = null;
+    if (callCandidates.length > 0) {
+      if (method === WinMethod.SelfDraw) {
+        call = callCandidates[Math.floor(Math.random() * callCandidates.length)] ?? null;
+      } else {
+        // 胡：优先喊短促的行动语音，长语音作为随后播放的胜利台词
+        call = [...callCandidates].sort((a, b) => a.durationMs - b.durationMs)[0] ?? null;
+      }
+    }
+
+    if (!call) {
+      this.playClip(line, options);
       return;
     }
-    this.playClip(this.pickCall({ action }, gender), options);
+
+    this.playClip(call, options);
+    if (line && line.id !== call.id) {
+      const delayMs = (options.delayMs ?? 0) + call.durationMs + WIN_LINE_GAP_MS;
+      this.playClip(line, { ...options, delayMs });
+    }
+    debugLog('voice.winDeclare', {
+      method,
+      gender,
+      dialect: this.dialect,
+      callId: call.id,
+      lineId: line && line.id !== call.id ? line.id : null,
+    });
   }
 
   /** 闲聊 / 催促 / 再来一局 / 告别 / 招呼 / 夸赞 / 断线吐槽 */
   playLine(line: VoiceLine, gender: PlayerGender, options: VoicePlayOptions = {}): void {
     const preferred = gender === PlayerGender.Male ? VoiceKind.MaleLine : VoiceKind.FemaleLine;
-    this.playClip(pickVoice({ line, kind: preferred }) ?? pickVoice({ line }), options);
+    this.playClip(this.pickByDialect({ line }, preferred), options);
   }
 
   playTileDrop(options: VoicePlayOptions = {}): void {
@@ -171,13 +238,58 @@ export class VoicePlayer {
     this.decoding.clear();
   }
 
-  private extraClip(id: string): VoiceClip | null {
+  private extraClip(id: string | undefined): VoiceClip | null {
+    if (!id) return null;
     return this.clipById.get(id) ?? null;
+  }
+
+  /** 按 当前语种 → 普通话 → 任意语种 的优先级生成候选分层 */
+  private candidateTiers(filter: VoiceFilter, preferredKind?: VoiceKind): readonly (readonly VoiceClip[])[] {
+    const dialects =
+      this.dialect === VoiceDialect.Mandarin
+        ? [this.dialect]
+        : [this.dialect, VoiceDialect.Mandarin];
+    const tiers: VoiceFilter[] = [];
+    for (const dialect of dialects) {
+      if (preferredKind) tiers.push({ ...filter, kind: preferredKind, dialect });
+      tiers.push({ ...filter, dialect });
+    }
+    if (preferredKind) tiers.push({ ...filter, kind: preferredKind });
+    tiers.push(filter);
+    return tiers.map((item) => voiceCandidates(item));
+  }
+
+  private pickByDialect(filter: VoiceFilter, preferredKind?: VoiceKind): VoiceClip | null {
+    for (const list of this.candidateTiers(filter, preferredKind)) {
+      if (list.length > 0) {
+        return list[Math.floor(Math.random() * list.length)] ?? null;
+      }
+    }
+    return null;
+  }
+
+  private candidatesFromTiers(filter: VoiceFilter, preferredKind?: VoiceKind): readonly VoiceClip[] {
+    for (const list of this.candidateTiers(filter, preferredKind)) {
+      if (list.length > 0) return list;
+    }
+    return [];
   }
 
   private pickCall(filter: VoiceFilter, gender: PlayerGender): VoiceClip | null {
     const kind = gender === PlayerGender.Male ? VoiceKind.MaleCall : VoiceKind.FemaleCall;
-    return pickVoice({ ...filter, kind }) ?? pickVoice(filter);
+    return this.pickByDialect(filter, kind) ?? this.pickByDialect(filter);
+  }
+
+  /** 从当前语种的「胡」语音里取较长的一条作为胜利台词（普通话为「不好意思我胡了」） */
+  private pickWinLine(kind: VoiceKind): VoiceClip | null {
+    const candidates = this.candidatesFromTiers({ action: VoiceAction.Win }, kind);
+    if (candidates.length <= 1) return null;
+    const sorted = [...candidates].sort((a, b) => a.durationMs - b.durationMs);
+    const shortest = sorted[0];
+    const longest = sorted[sorted.length - 1];
+    if (!shortest || !longest) return null;
+    if (this.dialect === VoiceDialect.Mandarin) return longest;
+    return longest.durationMs - shortest.durationMs >= WIN_LINE_MIN_GAP_MS ? longest : null;
   }
 
   private ensureVoiceGain(ctx: AudioContext): GainNode {

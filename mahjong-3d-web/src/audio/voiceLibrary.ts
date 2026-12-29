@@ -1,13 +1,39 @@
 /**
  * 语音库清单（885 条，经文件名与人工确认整理，请勿手改）
- * 复用 voiceManifest.ts 的 VoiceClip 类型（仅新增 dialect 语种字段）
  * 音频：/audio/voice-library/*.mp3，文件位于 mahjong-3d-web/public/audio/voice-library
  */
 import { SystemSound, VoiceAction, VoiceDialect, VoiceKind, VoiceLine } from '../net/enums';
-import type { VoiceClip } from './voiceManifest';
+import { STRUCTURE_KEYS } from '../rules/faces';
+
+/** 牌面键，与 STRUCTURE_KEYS 一致（1m~9m / 1p~9p / 1s~9s / E S W N C F P） */
+export type VoiceFace = (typeof STRUCTURE_KEYS)[number];
+
+export interface VoiceClip {
+  /** 文件名编号（原 # 后的 5 位数字） */
+  readonly id: string;
+  /** 原始文件名（已去除空格与 #） */
+  readonly file: string;
+  /** 声音类型（男女叫牌 / 男女台词 / 系统 / 音效 / 其他 / 未分类） */
+  readonly kind: VoiceKind;
+  /** 时长（毫秒） */
+  readonly durationMs: number;
+  /** 语种 */
+  readonly dialect: VoiceDialect;
+  /** 牌面喊话 */
+  readonly face?: VoiceFace;
+  /** 动作喊话 */
+  readonly action?: VoiceAction;
+  /** 台词子类 */
+  readonly line?: VoiceLine;
+  /** 系统音语义 */
+  readonly sound?: SystemSound;
+  /** 人工备注（中文含义） */
+  readonly note?: string;
+}
 
 /** 语音库音频目录（vite public 下） */
 export const VOICE_LIBRARY_AUDIO_BASE = '/audio/voice-library/';
+export const VOICE_AUDIO_BASE = VOICE_LIBRARY_AUDIO_BASE;
 
 export const VOICE_LIBRARY_CLIPS: readonly VoiceClip[] = [
   { id: '05240', file: 'guohu_05240.mp3', kind: VoiceKind.MaleCall, durationMs: 480, dialect: VoiceDialect.Mandarin, note: '过胡' },
@@ -897,6 +923,39 @@ export const VOICE_LIBRARY_CLIPS: readonly VoiceClip[] = [
   { id: '05180', file: 'g_cup_05180.mp3', kind: VoiceKind.Sfx, durationMs: 2194, dialect: VoiceDialect.Sfx, sound: SystemSound.Unknown, note: '杯子音效' },
 ];
 
-export function voiceLibraryUrl(clip: VoiceClip): string {
+/** 兼容原 voiceManifest.ts 的导出名 */
+export const VOICE_CLIPS: readonly VoiceClip[] = VOICE_LIBRARY_CLIPS;
+
+export interface VoiceFilter {
+  readonly kind?: VoiceKind;
+  readonly dialect?: VoiceDialect;
+  readonly face?: VoiceFace;
+  readonly action?: VoiceAction;
+  readonly line?: VoiceLine;
+  readonly sound?: SystemSound;
+}
+
+export function voiceCandidates(filter: VoiceFilter): readonly VoiceClip[] {
+  return VOICE_LIBRARY_CLIPS.filter(
+    (clip) =>
+      (filter.kind === undefined || clip.kind === filter.kind) &&
+      (filter.dialect === undefined || clip.dialect === filter.dialect) &&
+      (filter.face === undefined || clip.face === filter.face) &&
+      (filter.action === undefined || clip.action === filter.action) &&
+      (filter.line === undefined || clip.line === filter.line) &&
+      (filter.sound === undefined || clip.sound === filter.sound),
+  );
+}
+
+/** 随机取一条，保证同一目标多次播放不总是同一条（可用 random 注入固定序列） */
+export function pickVoice(filter: VoiceFilter, random: () => number = Math.random): VoiceClip | null {
+  const list = voiceCandidates(filter);
+  if (list.length === 0) return null;
+  return list[Math.min(list.length - 1, Math.floor(random() * list.length))] ?? null;
+}
+
+export function voiceUrl(clip: VoiceClip): string {
   return `${VOICE_LIBRARY_AUDIO_BASE}${encodeURIComponent(clip.file)}`;
 }
+
+export const voiceLibraryUrl = voiceUrl;
