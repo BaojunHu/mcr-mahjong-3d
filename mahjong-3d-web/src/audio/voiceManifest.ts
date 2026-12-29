@@ -1,6 +1,5 @@
 /**
- * 语音清单（由 scripts/audio-audit/build-manifest.mjs 生成，请勿手改）
- * 数据源：audio-audit/voice-groups.json（人工确认后的最终映射）
+ * 语音清单（人工确认后的最终映射，请勿手改）
  * 音频：/audio/voice/*.mp3，文件位于 mahjong-3d-web/public/audio/voice
  */
 import { SystemSound, VoiceAction, VoiceKind, VoiceLine } from '../net/enums';

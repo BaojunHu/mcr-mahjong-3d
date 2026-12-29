@@ -652,11 +652,6 @@ export class Hud {
       this.closeMenu();
       this.toggleViewDebug();
     });
-    const debugLink = el('a', 'menu-item', '牌面检查');
-    debugLink.href = './debug.html';
-    debugLink.target = '_blank';
-    debugLink.rel = 'noopener';
-    debugLink.title = '打开全部牌面渲染检查页';
     this.btnMute = el('button', 'menu-item', '音效 开');
     this.btnMute.type = 'button';
     this.btnMute.title = '开关音效';
@@ -728,7 +723,6 @@ export class Hud {
       mockBtn,
       this.viewDebugToggleBtn,
       this.btnPort,
-      debugLink,
     );
     menuBody.append(groupPlay, groupSystem);
     this.menuDrawer.append(menuHead, menuBody);

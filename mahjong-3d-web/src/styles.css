@@ -4785,7 +4785,7 @@ html.compact-ui .top-actions {
   gap: 4px;
 }
 
-/* 牌面检查 / 数据端口等调试入口不在手机顶栏占位（桌面端仍可见）；快捷测试在移动端保留入口 */
+/* 数据端口等调试入口不在手机顶栏占位（桌面端仍可见）；快捷测试在移动端保留入口 */
 html.compact-ui .top-actions a.btn,
 html.compact-ui .top-actions .port-toggle {
   display: none;
