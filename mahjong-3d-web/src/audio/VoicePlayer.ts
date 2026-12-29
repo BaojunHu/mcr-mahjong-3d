@@ -21,8 +21,20 @@ import {
 } from './voiceLibrary';
 import { debugLog } from '../debug/debugLog';
 
-/** 进入房间后循环播放的背景音乐（玩游戏中） */
-const AMBIENCE_CLIP_IDS: readonly string[] = ['05050'];
+interface AmbienceTrack {
+  readonly id: string;
+  readonly url: string;
+}
+
+/** 语音库中当前背景音乐的编号（玩游戏中） */
+const AMBIENCE_CLIP_ID = '05050';
+/** 旧版语音资源目录：旧背景音乐已不在语音库清单中，文件仍保留在 public/audio/voice */
+const LEGACY_VOICE_AUDIO_BASE = '/audio/voice/';
+/** 修改前的两首背景音乐（玩游戏中 / 玩），文件名已改为英文 */
+const LEGACY_AMBIENCE_FILES: ReadonlyArray<readonly [string, string]> = [
+  ['p1_07_playingInGame', 'p1_07_playingInGame.mp3'],
+  ['p1_15_play', 'p1_15_play.mp3'],
+];
 
 /** 清单里语义无法归入 SystemSound / VoiceAction 的单条音效 */
 const EXTRA_CLIP_IDS = {
@@ -81,7 +93,7 @@ export class VoicePlayer {
   private readonly decoded = new Map<string, AudioBuffer>();
   private readonly decoding = new Map<string, Promise<AudioBuffer | null>>();
   private readonly liveSources = new Set<AudioBufferSourceNode>();
-  private ambienceClip: VoiceClip | null = null;
+  private ambienceTrack: AmbienceTrack | null = null;
   private ambienceSource: AudioBufferSourceNode | null = null;
   private ambienceGain: GainNode | null = null;
   private ambienceRun = 0;
@@ -90,9 +102,23 @@ export class VoicePlayer {
   private readonly legacyLive = new Set<HTMLAudioElement>();
   private readonly legacyTimers = new Set<number>();
   private readonly clipById = new Map<string, VoiceClip>(VOICE_CLIPS.map((clip) => [clip.id, clip]));
+  private readonly ambienceTracks: readonly AmbienceTrack[];
   private dialect: VoiceDialect = VoiceDialect.Mandarin;
 
-  constructor(private readonly audio: AudioManager) {}
+  constructor(private readonly audio: AudioManager) {
+    this.ambienceTracks = this.resolveAmbienceTracks();
+  }
+
+  /** 背景音乐候选：当前语音库「玩游戏中」+ 旧版两首「玩游戏中」「玩」，进入房间随机选一首循环 */
+  private resolveAmbienceTracks(): AmbienceTrack[] {
+    const tracks: AmbienceTrack[] = [];
+    const current = this.clipById.get(AMBIENCE_CLIP_ID);
+    if (current) tracks.push({ id: current.id, url: voiceUrl(current) });
+    for (const [id, file] of LEGACY_AMBIENCE_FILES) {
+      tracks.push({ id, url: `${LEGACY_VOICE_AUDIO_BASE}${encodeURIComponent(file)}` });
+    }
+    return tracks;
+  }
 
   /** 切换选用的语种（仅影响之后的播放） */
   setDialect(dialect: VoiceDialect): void {
@@ -112,7 +138,7 @@ export class VoicePlayer {
     this.unlocked = true;
     if (!first) return;
     this.syncGain();
-    if (this.ambienceClip && !this.ambienceSource) void this.startAmbiencePlayback(this.ambienceClip);
+    if (this.ambienceTrack && !this.ambienceSource) void this.startAmbiencePlayback(this.ambienceTrack);
   }
 
   setMuted(muted: boolean): void {
@@ -125,24 +151,21 @@ export class VoicePlayer {
       this.legacyAmbience?.pause();
       return;
     }
-    if (this.ambienceClip && this.unlocked) void this.startAmbiencePlayback(this.ambienceClip);
+    if (this.ambienceTrack && this.unlocked) void this.startAmbiencePlayback(this.ambienceTrack);
   }
 
-  /** 进入房间：随机挑一条背景音乐循环播放 */
+  /** 进入房间：从三首背景音乐中随机挑一首循环播放 */
   startAmbience(): void {
-    if (this.ambienceClip) return;
-    const candidates = AMBIENCE_CLIP_IDS.map((id) => this.clipById.get(id)).filter(
-      (clip): clip is VoiceClip => Boolean(clip),
-    );
-    if (candidates.length === 0) return;
-    const clip = candidates[Math.floor(Math.random() * candidates.length)];
-    if (!clip) return;
-    this.ambienceClip = clip;
-    if (this.unlocked && !this.muted) void this.startAmbiencePlayback(clip);
+    if (this.ambienceTrack) return;
+    if (this.ambienceTracks.length === 0) return;
+    const track = this.ambienceTracks[Math.floor(Math.random() * this.ambienceTracks.length)];
+    if (!track) return;
+    this.ambienceTrack = track;
+    if (this.unlocked && !this.muted) void this.startAmbiencePlayback(track);
   }
 
   stopAmbience(): void {
-    this.ambienceClip = null;
+    this.ambienceTrack = null;
     this.ambienceRun += 1;
     this.stopAmbienceSource();
     if (this.legacyAmbience) {
@@ -323,24 +346,23 @@ export class VoicePlayer {
   }
 
   /** 读取/解码语音缓冲：短语音解码后常驻缓存；背景音乐不缓存以减少内存占用 */
-  private loadBuffer(ctx: AudioContext, clip: VoiceClip, cache: boolean): Promise<AudioBuffer | null> {
+  private loadBuffer(ctx: AudioContext, id: string, url: string, cache: boolean): Promise<AudioBuffer | null> {
     if (cache) {
-      const cached = this.decoded.get(clip.id);
+      const cached = this.decoded.get(id);
       if (cached) return Promise.resolve(cached);
     }
-    const pending = this.decoding.get(clip.id);
+    const pending = this.decoding.get(id);
     if (pending) return pending;
-    const task = this.decodeClip(ctx, clip, cache).finally(() => {
-      this.decoding.delete(clip.id);
+    const task = this.decodeClip(ctx, id, url, cache).finally(() => {
+      this.decoding.delete(id);
     });
-    this.decoding.set(clip.id, task);
+    this.decoding.set(id, task);
     return task;
   }
 
-  private async decodeClip(ctx: AudioContext, clip: VoiceClip, cache: boolean): Promise<AudioBuffer | null> {
-    const url = voiceUrl(clip);
+  private async decodeClip(ctx: AudioContext, id: string, url: string, cache: boolean): Promise<AudioBuffer | null> {
     try {
-      const preloaded = getPreloadedVoiceBuffer(clip.id);
+      const preloaded = getPreloadedVoiceBuffer(id);
       let raw = preloaded;
       if (!raw) {
         const res = await fetch(url);
@@ -349,28 +371,28 @@ export class VoicePlayer {
       }
       // decodeAudioData 会 detach 传入的 ArrayBuffer，这里复制一份，保留预取原件供后续复用
       const buffer = await ctx.decodeAudioData(raw.slice(0));
-      if (cache) this.decoded.set(clip.id, buffer);
+      if (cache) this.decoded.set(id, buffer);
       return buffer;
     } catch {
       return null;
     }
   }
 
-  private async startAmbiencePlayback(clip: VoiceClip): Promise<void> {
+  private async startAmbiencePlayback(track: AmbienceTrack): Promise<void> {
     const ctx = this.audio.getContext();
     if (!ctx) {
-      this.startLegacyAmbience(clip);
+      this.startLegacyAmbience(track);
       return;
     }
     if (this.ambienceSource) return;
     const run = ++this.ambienceRun;
-    const buffer = await this.loadBuffer(ctx, clip, false);
+    const buffer = await this.loadBuffer(ctx, track.id, track.url, false);
     if (
       !buffer ||
       this.disposed ||
       this.muted ||
       run !== this.ambienceRun ||
-      this.ambienceClip?.id !== clip.id
+      this.ambienceTrack?.id !== track.id
     ) {
       return;
     }
@@ -403,9 +425,9 @@ export class VoicePlayer {
     }
   }
 
-  private startLegacyAmbience(clip: VoiceClip): void {
+  private startLegacyAmbience(track: AmbienceTrack): void {
     if (this.legacyAmbience) return;
-    const audio = new Audio(voiceUrl(clip));
+    const audio = new Audio(track.url);
     audio.loop = true;
     audio.volume = this.muted ? 0 : AMBIENCE_VOLUME;
     this.legacyAmbience = audio;
@@ -433,7 +455,7 @@ export class VoicePlayer {
     delayMs: number,
     callTime: number,
   ): Promise<void> {
-    const buffer = await this.loadBuffer(ctx, clip, true);
+    const buffer = await this.loadBuffer(ctx, clip.id, voiceUrl(clip), true);
     if (!buffer) {
       this.playClipLegacy(clip, volume, delayMs);
       return;
