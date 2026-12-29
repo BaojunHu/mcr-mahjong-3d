@@ -932,6 +932,10 @@ export class Hud {
     const portTitleWrap = el('div');
     portTitleWrap.append(el('h2', 'panel-h2', '数据端口'), el('p', 'panel-sub', '前端动作上送（无服务端）'));
     const portActions = el('div', 'panel-head-actions');
+    const btnCopyPort = el('button', 'btn ghost tiny', '复制');
+    btnCopyPort.type = 'button';
+    btnCopyPort.title = '复制当前数据端口消息';
+    btnCopyPort.addEventListener('click', () => void this.copyPortEntries());
     const btnClearPort = el('button', 'btn ghost tiny', '清空');
     btnClearPort.type = 'button';
     btnClearPort.addEventListener('click', () => this.callbacks.onClearPort());
@@ -939,7 +943,7 @@ export class Hud {
     btnClosePort.type = 'button';
     btnClosePort.title = '关闭数据端口';
     btnClosePort.addEventListener('click', () => this.setPortOpen(false));
-    portActions.append(btnClearPort, btnClosePort);
+    portActions.append(btnCopyPort, btnClearPort, btnClosePort);
     portHead.append(portTitleWrap, portActions);
     this.portStatus = el('div', 'port-status', '本地规则引擎 · 已连接');
     this.portLog = el('div', 'port-log');
@@ -3523,6 +3527,29 @@ export class Hud {
 
   clearPort(): void {
     this.portLog.innerHTML = '';
+  }
+
+  /** 复制数据端口当前展示的全部消息（按界面顺序：最新在前） */
+  private async copyPortEntries(): Promise<void> {
+    const entries = Array.from(this.portLog.querySelectorAll<HTMLElement>('.port-entry'));
+    if (entries.length === 0) {
+      this.showToast('数据端口暂无消息可复制', ToastTone.Info);
+      return;
+    }
+    const text = entries
+      .map((item) => {
+        const seq = item.querySelector('.port-badge')?.textContent ?? '';
+        const type = item.querySelector('.port-type')?.textContent ?? '';
+        const summary = item.querySelector('.port-summary')?.textContent ?? '';
+        const json = item.querySelector('.port-json')?.textContent ?? '';
+        return `${seq} ${type} ${summary}\n${json}`.trim();
+      })
+      .join('\n\n');
+    const copied = await this.copyText(text);
+    this.showToast(
+      copied ? `已复制 ${entries.length} 条端口消息` : '复制端口消息失败',
+      copied ? ToastTone.Info : ToastTone.Error,
+    );
   }
 
   private togglePort(): void {
