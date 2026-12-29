@@ -1847,7 +1847,6 @@ export class Hud {
   toggleMenu(): void {
     this.menuOpen = !this.menuOpen;
     this.syncMenu();
-    this.callbacks.onUiSound(SystemSound.UiButton);
   }
 
   closeMenu(): void {
@@ -1951,7 +1950,6 @@ export class Hud {
   openMockModal(): void {
     this.mockModal.classList.remove('hidden');
     this.fitModalCard(this.mockModal.querySelector<HTMLElement>('.mock-card'));
-    this.callbacks.onUiSound(SystemSound.UiButton);
   }
 
   hideMockModal(): void {
@@ -1994,7 +1992,6 @@ export class Hud {
     this.syncVoiceDialectButtons();
     this.roomModal.classList.remove('hidden');
     this.fitModalCard(this.roomModal.querySelector<HTMLElement>('.room-card'));
-    this.callbacks.onUiSound(SystemSound.UiButton);
   }
 
   hideRoomSettings(): void {
@@ -2016,7 +2013,6 @@ export class Hud {
     this.setPersonalFeltTheme(settings.feltTheme);
     this.personalModal.classList.remove('hidden');
     this.fitModalCard(this.personalModal.querySelector<HTMLElement>('.room-card'));
-    this.callbacks.onUiSound(SystemSound.UiButton);
   }
 
   hidePersonalSettings(): void {
@@ -2326,7 +2322,6 @@ export class Hud {
     this.lobbyModal.classList.remove('hidden');
     this.lobbyListView.classList.remove('hidden');
     this.lobbyRoomView.classList.add('hidden');
-    this.callbacks.onUiSound(SystemSound.UiButton);
   }
 
   private cancelRoomLoading(): void {
@@ -2583,7 +2578,6 @@ export class Hud {
     this.pcListView.classList.remove('hidden');
     this.personalCenterPage.classList.remove('hidden');
     this.renderPersonalCenter();
-    this.callbacks.onUiSound(SystemSound.UiButton);
   }
 
   closePersonalCenter(): void {
@@ -2666,7 +2660,6 @@ export class Hud {
     if (next === this.pcPageIndex) return;
     this.pcPageIndex = next;
     this.renderPersonalRecords();
-    this.callbacks.onUiSound(SystemSound.UiButton);
   }
 
   private renderPersonalRecords(): void {
@@ -2716,7 +2709,6 @@ export class Hud {
         this.pcListView.classList.add('hidden');
         this.pcDetailView.classList.remove('hidden');
         this.renderPersonalDetail(record);
-        this.callbacks.onUiSound(SystemSound.UiButton);
       });
       list.append(card);
     });
@@ -3943,7 +3935,6 @@ export class Hud {
     this.renderRemainingModal();
     this.remainingModal.classList.remove('hidden');
     this.fitModalCard(this.remainingModal.querySelector<HTMLElement>('.remaining-card'));
-    this.callbacks.onUiSound(SystemSound.UiButton);
   }
 
   hideRemainingModal(): void {
@@ -3972,7 +3963,6 @@ export class Hud {
     this.renderShareQr(url);
     this.shareModal.classList.remove('hidden');
     this.fitModalCard(this.shareModal.querySelector<HTMLElement>('.share-card'));
-    this.callbacks.onUiSound(SystemSound.UiButton);
     void this.copyUrl(url);
   }
 

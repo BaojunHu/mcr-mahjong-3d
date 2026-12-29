@@ -645,6 +645,11 @@
   padding: 0;
 }
 
+/* 流局不展示总番数徽章，否则左侧主视觉高度会撑高右侧按钮行 */
+#ui .result-backdrop.is-draw .a-badge {
+  display: none;
+}
+
 #ui .a-body {
   display: contents;
 }
