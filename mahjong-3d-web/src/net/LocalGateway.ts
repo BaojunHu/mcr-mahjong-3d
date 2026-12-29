@@ -295,6 +295,8 @@ export class LocalGateway implements GameGateway {
     });
     if (action.type === ClientActionType.DeclareTing) {
       if (actingTing) return invalid('已宣言听牌');
+      // 已选择吃/碰/杠/胡时不能宣言听牌，避免副露生效后已听牌却无刚摸的牌可出
+      if (this.state.claimWindow?.responses[action.playerId]) return invalid('已响应本次出牌，不能宣言听牌');
       if (!canDeclareTing(this.state, action.playerId)) return invalid('当前不能宣言听牌');
       this.tingPlayers.add(action.playerId);
       this.emitSnapshot();

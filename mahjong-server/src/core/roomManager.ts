@@ -542,12 +542,15 @@ export class RoomManager {
       this.sendPlayerView(room, player);
       return { ...base, error: { code: ErrorCode.StaleView, message: '操作所属牌局已过期' } };
     }
-    const claimWindowStaleAllowed =
-      isClaimResponseAction(action.type) &&
-      game.state.phase === RoundPhase.Claim &&
-      game.claimWindowStartSeq !== null &&
-      action.baseEventSeq >= game.claimWindowStartSeq;
-    if (action.baseEventSeq < game.eventSeq && !claimWindowStaleAllowed) {
+    // 听牌宣言不针对具体牌张，由当前状态校验；打牌后响应窗口内其他玩家并发响应会推进
+    // eventSeq，若按旧序号拒绝会导致「点了听却没生效」，因此「听」不做过期序号拦截。
+    const staleAllowed =
+      action.type === ClientActionType.DeclareTing ||
+      (isClaimResponseAction(action.type) &&
+        game.state.phase === RoundPhase.Claim &&
+        game.claimWindowStartSeq !== null &&
+        action.baseEventSeq >= game.claimWindowStartSeq);
+    if (action.baseEventSeq < game.eventSeq && !staleAllowed) {
       this.sendPlayerView(room, player);
       return { ...base, error: { code: ErrorCode.StaleView, message: '操作基于旧版本视图，请重同步' } };
     }
@@ -579,6 +582,11 @@ export class RoomManager {
     if (action.type === ClientActionType.DeclareTing) {
       if (actingTing) {
         return { ...base, error: { code: ErrorCode.InvalidAction, message: '已宣言听牌' } };
+      }
+      // 已在当前响应窗口选择吃/碰/杠/胡的玩家不能再宣言听牌：
+      // 否则副露生效后会以已听牌身份进入出牌阶段且无刚摸的牌，导致无法出牌而卡死对局。
+      if (game.state.claimWindow?.responses[action.playerId]) {
+        return { ...base, error: { code: ErrorCode.InvalidAction, message: '已响应本次出牌，不能宣言听牌' } };
       }
       if (!this.deps.game.canDeclareTing(game.state, room.settings, action.playerId)) {
         return { ...base, error: { code: ErrorCode.InvalidAction, message: '当前不能宣言听牌' } };

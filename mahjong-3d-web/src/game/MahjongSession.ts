@@ -2289,7 +2289,8 @@ export class MahjongSession {
       !selfDeclared &&
       view.phase === RoundPhase.Discard &&
       view.activePlayerId === selfId;
-    const waitingTing = isTingPhaseAllowed(view) && tingHints.length > 0;
+    const waitingTing =
+      isTingPhaseAllowed(view) && tingHints.length > 0 && !view.claimWindow?.hasResponded;
     const actionVisible = buttons.length > 0 || tileButtons.length > 0 || this.pending || Boolean(notice);
     const showTingDeclare =
       !finished &&

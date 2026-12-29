@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { FakeClock } from '../../src/adapters/memory/fakeClock.js';
 import { MemorySnapshotStore } from '../../src/adapters/memory/memorySnapshotStore.js';
 import { GameController } from '../../src/core/gameController.js';
-import { ClientActionType } from '../../src/core/enums.js';
+import { ClaimKind, ClientActionType } from '../../src/core/enums.js';
 import { PROTOCOL_VERSION } from '../../src/core/protocol.js';
 import type { RoomJoinedPayload } from '../../src/core/protocol.js';
 import {
@@ -192,6 +192,79 @@ describe('房间与牌局流程', () => {
     expect(pass1.ok).toBe(true);
     const pass2 = submitAction(p2.conn, roomId, makeAction(p2View, { type: ClientActionType.PassClaim }));
     expect(pass2.ok).toBe(true);
+  });
+
+  it('打牌响应窗口内点「听」不会因他人响应推进序号被拒绝', () => {
+    const ctx = createTestContext();
+    // seed 295：庄家 p0 打出 6s:2 后手牌听牌
+    const setup = startFourPlayerGame(ctx, { seed: 295 });
+    const { roomId, identities } = setup;
+    const p0 = identities.find((identity) => identity.playerId === 'p0')!;
+    const p1 = identities.find((identity) => identity.playerId === 'p1')!;
+
+    const initial = currentView(p0.conn);
+    const windowStartSeq = initial.lastEventSeq;
+    const discarded = submitAction(
+      p0.conn,
+      roomId,
+      makeAction(initial, { type: ClientActionType.Discard, tileId: '6s:2' }),
+    );
+    expect(discarded.ok).toBe(true);
+    expect(discarded.eventSeq).toBe(windowStartSeq + 2);
+
+    // 其他玩家先响应，推进 eventSeq
+    const pass = submitAction(
+      p1.conn,
+      roomId,
+      makeAction(currentView(p1.conn), { type: ClientActionType.PassClaim }),
+    );
+    expect(pass.ok).toBe(true);
+    expect(pass.eventSeq).toBe(discarded.eventSeq! + 1);
+
+    // 打牌者仍基于响应窗口刚开启时的快照（旧序号）点「听」，应被接受
+    const ting = submitAction(p0.conn, roomId, {
+      ...makeAction(currentView(p0.conn), { type: ClientActionType.DeclareTing }),
+      baseEventSeq: discarded.eventSeq!,
+    });
+    expect(ting.ok).toBe(true);
+    expect(currentView(p0.conn).declaredTing).toContain('p0');
+  });
+
+  it('已选择碰的玩家在响应窗口内不能宣言听牌', () => {
+    const ctx = createTestContext();
+    // seed 5：庄家 p0 可打出 8m:1，对家 p2 手中有两张 8m 可碰
+    const setup = startFourPlayerGame(ctx, { seed: 5 });
+    const { roomId, identities } = setup;
+    const p0 = identities.find((identity) => identity.playerId === 'p0')!;
+    const p2 = identities.find((identity) => identity.playerId === 'p2')!;
+
+    const initial = currentView(p0.conn);
+    const discarded = submitAction(
+      p0.conn,
+      roomId,
+      makeAction(initial, { type: ClientActionType.Discard, tileId: '8m:1' }),
+    );
+    expect(discarded.ok).toBe(true);
+
+    const p2View = currentView(p2.conn);
+    const pung = p2View.view.legalActions.claimOptions.find((option) => option.kind === ClaimKind.Pung);
+    expect(pung).toBeTruthy();
+    const claimed = submitAction(
+      p2.conn,
+      roomId,
+      makeAction(p2View, { type: ClientActionType.ClaimDiscard, option: pung }),
+    );
+    expect(claimed.ok).toBe(true);
+
+    // 等待其他玩家响应期间，已选碰的玩家不能宣言听牌
+    const ting = submitAction(p2.conn, roomId, {
+      ...makeAction(currentView(p2.conn), { type: ClientActionType.DeclareTing }),
+      baseEventSeq: discarded.eventSeq!,
+    });
+    expect(ting.ok).toBe(false);
+    expect(ting.error?.code).toBe('INVALID_ACTION');
+    expect(ting.error?.message).toBe('已响应本次出牌，不能宣言听牌');
+    expect(currentView(p2.conn).declaredTing).not.toContain('p2');
   });
 
   it('事件投影按观看者隐藏私密信息', () => {
