@@ -1919,6 +1919,14 @@
   font-weight: 700;
 }
 
+/* 语音语种 5 个方言按钮文案较长：略缩字号并禁止折行，避免「普通话 / 四川话」被折成两行 */
+#ui .lobby-page .lobby-voice-field .voice-seg .gender-chip {
+  padding: 0 8px;
+  font-size: clamp(14px, 1.9vh, 16px);
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+
 #ui .lobby-create-card {
   position: relative;
   z-index: 1;
@@ -3039,6 +3047,14 @@
     min-height: 32px;
     padding: 0 8px;
     font-size: 12.5px;
+  }
+
+  /* 手机横屏 / 矮屏左侧栏较窄：方言按钮字号再缩小一档并禁止折行，保证 3 个字单行完整显示 */
+  #ui .lobby-page .lobby-voice-field .voice-seg .gender-chip {
+    padding: 0 2px;
+    font-size: 10.5px;
+    letter-spacing: 0;
+    white-space: nowrap;
   }
 
   #ui .lobby-create-card {
