@@ -611,3 +611,7 @@ export function isWind(value: unknown): value is Wind {
 export function isBotLevel(value: unknown): value is BotLevel {
   return typeof value === 'string' && (Object.values(BotLevel) as string[]).includes(value);
 }
+
+export function isVoiceDialect(value: unknown): value is VoiceDialect {
+  return typeof value === 'string' && (Object.values(VoiceDialect) as string[]).includes(value);
+}

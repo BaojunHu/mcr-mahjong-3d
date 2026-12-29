@@ -2235,6 +2235,23 @@ html.compact-ui .seat-ting-mark {
   gap: 7px;
 }
 
+.lobby-voice-field {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.voice-seg {
+  flex-wrap: wrap;
+}
+
+.voice-seg .gender-chip {
+  flex: 1 1 calc(33.333% - 6px);
+  min-height: 34px;
+  padding: 8px 6px;
+  font-size: 12px;
+}
+
 .gender-seg {
   display: flex;
   gap: 8px;

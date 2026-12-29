@@ -6,7 +6,7 @@ import {
   VoiceLine,
 } from '../net/enums';
 import { VOICE_LIBRARY_CLIPS, voiceLibraryUrl } from '../audio/voiceLibrary';
-import type { VoiceClip } from '../audio/voiceManifest';
+import type { VoiceClip } from '../audio/voiceLibrary';
 import { debugLog } from '../debug/debugLog';
 import './voiceLibraryDemo.css';
 

@@ -1,8 +1,9 @@
 /**
- * 语音资源预取：打开页面时把 /audio/voice 下的全部语音下载为 ArrayBuffer。
+ * 语音资源预取：打开页面时把常用语音下载为 ArrayBuffer。
  * 仅负责下载与缓存原始数据，解码与播放由 VoicePlayer 走 WebAudio 完成。
  */
-import { VOICE_CLIPS, voiceUrl, type VoiceClip } from './voiceManifest';
+import { VoiceDialect, VoiceKind } from '../net/enums';
+import { VOICE_CLIPS, voiceUrl, type VoiceClip } from './voiceLibrary';
 
 export interface VoicePreloadProgress {
   /** 清单内语音总数 */
@@ -34,12 +35,17 @@ function fetchWithTimeout(url: string): Promise<Response> {
   return fetch(url, { signal: controller.signal }).finally(() => window.clearTimeout(timer));
 }
 
+/** 预取范围：系统音效 + 普通话语音（其他方言在切换后按需加载，避免首屏下载全部 885 条） */
+const PRELOAD_CLIPS: readonly VoiceClip[] = VOICE_CLIPS.filter(
+  (clip) => clip.kind === VoiceKind.Sfx || clip.dialect === VoiceDialect.Mandarin,
+);
+
 /** 下载清单内全部语音；重复调用返回同一个任务 */
 export function preloadVoiceClips(onProgress?: (progress: VoicePreloadProgress) => void): Promise<VoicePreloadProgress> {
   if (preloadPromise) return preloadPromise;
-  const total = VOICE_CLIPS.length;
+  const total = PRELOAD_CLIPS.length;
   const progress: VoicePreloadProgress = { total, done: 0, loaded: 0, failed: 0, bytes: 0 };
-  const queue: VoiceClip[] = [...VOICE_CLIPS];
+  const queue: VoiceClip[] = [...PRELOAD_CLIPS];
 
   const worker = async (): Promise<void> => {
     for (;;) {

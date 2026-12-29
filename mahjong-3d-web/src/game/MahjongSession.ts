@@ -45,11 +45,13 @@ import {
   SystemSound,
   ToastTone,
   VoiceAction,
+  VoiceDialect,
   VoiceLine,
   WinEventSource,
   WinMethod,
   Wind,
   isBotLevel,
+  isVoiceDialect,
   isWind,
 } from '../net/enums';
 import {
@@ -97,6 +99,8 @@ interface RoomSettingsState {
   feltTheme: FeltTheme;
   /** 是否开启音效，默认关闭 */
   soundEnabled: boolean;
+  /** 本机语音语种，默认普通话 */
+  voiceDialect: VoiceDialect;
 }
 
 const SETTINGS_STORAGE_KEY = 'mahjong3d.roomSettings.v1';
@@ -266,6 +270,7 @@ export class MahjongSession {
     this.scene = scene;
     this.audio = audio;
     this.voice = new VoicePlayer(audio);
+    this.voice.setDialect(this.settings.voiceDialect);
     this.port = new DataPort();
     const params = new URLSearchParams(window.location.search);
     this.mode = params.get('mode') === AppMode.Local ? AppMode.Local : AppMode.Remote;
@@ -315,6 +320,7 @@ export class MahjongSession {
       onLeaveRoom: () => this.requestLeaveRoom(),
       onPlayerNameChange: (name) => this.onPlayerNameChange(name),
       onPlayerGenderChange: (gender) => this.onPlayerGenderChange(gender),
+      onVoiceDialectChange: (dialect) => this.setVoiceDialect(dialect),
       onCameraElevationChange: (deg) => this.scene.setCameraElevationDeg(deg),
       getCameraElevationDeg: () => this.scene.getCameraElevationDeg(),
       onHandTiltChange: (deg) => this.scene.setHandTiltDeg(deg),
@@ -332,6 +338,7 @@ export class MahjongSession {
     this.hud.configureRoomModal(this.mode);
     this.hud.setPlayerName(this.playerName);
     this.hud.setPlayerGender(this.playerGender);
+    this.hud.setVoiceDialect(this.settings.voiceDialect);
     this.applySoundEnabled(this.settings.soundEnabled);
     this.applyEffectiveFeltTheme();
 
@@ -461,6 +468,14 @@ export class MahjongSession {
   private onPlayerGenderChange(gender: PlayerGender): void {
     this.playerGender = gender;
     savePlayerGender(gender);
+  }
+
+  /** 修改本机语音语种：实时生效并写入本地偏好（不随房间同步给其他玩家） */
+  private setVoiceDialect(dialect: VoiceDialect): void {
+    this.settings.voiceDialect = dialect;
+    this.saveSettings();
+    this.voice.setDialect(dialect);
+    this.hud.setVoiceDialect(dialect);
   }
 
   /** 校验大厅里填写的昵称/性别，缺失时只弹 toast；通过后写入缓存供建房/加入使用 */
@@ -758,6 +773,7 @@ export class MahjongSession {
           botLevel?: unknown;
           feltTheme?: unknown;
           soundEnabled?: unknown;
+          voiceDialect?: unknown;
         };
         const roundWind = isWind(parsed.roundWind) ? parsed.roundWind : Wind.East;
         const botLevel: BotLevel = isBotLevel(parsed.botLevel) ? parsed.botLevel : BotLevel.Easy;
@@ -769,6 +785,9 @@ export class MahjongSession {
           botLevel,
           feltTheme: feltTheme ?? DEFAULT_FELT_THEME,
           soundEnabled: Boolean(parsed.soundEnabled),
+          voiceDialect: isVoiceDialect(parsed.voiceDialect)
+            ? parsed.voiceDialect
+            : VoiceDialect.Mandarin,
         };
       }
     } catch {
@@ -780,6 +799,7 @@ export class MahjongSession {
       botLevel: BotLevel.Easy,
       feltTheme: fromQuery ?? DEFAULT_FELT_THEME,
       soundEnabled: false,
+      voiceDialect: VoiceDialect.Mandarin,
     };
   }
 
@@ -806,8 +826,11 @@ export class MahjongSession {
       botLevel: settings.botLevel ?? BotLevel.Easy,
       feltTheme: settings.feltTheme,
       soundEnabled: settings.soundEnabled ?? false,
+      voiceDialect: settings.voiceDialect ?? this.settings.voiceDialect,
     };
     this.saveSettings();
+    this.voice.setDialect(this.settings.voiceDialect);
+    this.hud.setVoiceDialect(this.settings.voiceDialect);
     this.applyEffectiveSound();
     this.applyEffectiveFeltTheme();
     this.hud.hideRoomSettings();
@@ -905,7 +928,11 @@ export class MahjongSession {
     if (this.currentRoute !== AppRoute.Game) return;
     const soundEnabled = this.soundOverride ?? this.roomDefaults?.soundEnabled ?? this.settings.soundEnabled;
     const feltTheme = this.feltOverride ?? this.roomDefaults?.feltTheme ?? this.settings.feltTheme;
-    this.hud.showPersonalSettings({ soundEnabled, feltTheme });
+    this.hud.showPersonalSettings({
+      soundEnabled,
+      feltTheme,
+      voiceDialect: this.settings.voiceDialect,
+    });
   }
 
   /** 个人音效切换：房间内仅本机覆盖，房间外写入本地偏好 */
@@ -1583,7 +1610,10 @@ export class MahjongSession {
       case RuleEventType.HandWon:
         this.audio.play(AudioCue.Win);
         this.playSeatBurst(ActionSprite.Win, event.result.winnerId);
-        this.voice.playAction(VoiceAction.Win, this.genderOf(event.result.winnerId));
+        this.voice.playWinDeclare(
+          event.result.winMethod as WinMethod,
+          this.genderOf(event.result.winnerId),
+        );
         this.voice.playWinJingle({ delayMs: 260 });
         break;
       case RuleEventType.HandDrawn:

@@ -24,6 +24,7 @@ import {
   RoundPhase,
   SystemSound,
   ToastTone,
+  VoiceDialect,
   Wind,
   WinMethod,
 } from '../net/enums';
@@ -34,6 +35,14 @@ import { faceLabel, normalizeFanName } from '../rules/faces';
 
 /** 联机大厅每页房间数：矮屏 3 列 × 3 行正好一屏放下，房间再多也翻页而不是滚动 */
 const LOBBY_PAGE_SIZE = 9;
+/** 可选语音语种（通用音效不是人声语种，不放在选择项里） */
+const VOICE_DIALECT_OPTIONS: ReadonlyArray<readonly [VoiceDialect, string]> = [
+  [VoiceDialect.Mandarin, '普通话'],
+  [VoiceDialect.Sichuan, '四川话'],
+  [VoiceDialect.Cantonese, '广东话'],
+  [VoiceDialect.Wuhan, '武汉话'],
+  [VoiceDialect.Changsha, '长沙话'],
+];
 /** 首次进入等待房间页时加载层的最短展示时长（ms）与淡出时长（ms） */
 const ROOM_LOADING_MIN_MS = 300;
 const ROOM_LOADING_FADE_MS = 180;
@@ -165,6 +174,8 @@ export interface RoomFormSettings {
   feltTheme: FeltTheme;
   /** 是否开启音效（默认关闭） */
   soundEnabled?: boolean;
+  /** 本机语音语种（仅影响自己听到的语音） */
+  voiceDialect?: VoiceDialect;
 }
 
 export interface HudCallbacks {
@@ -190,6 +201,7 @@ export interface HudCallbacks {
   onLeaveRoom: () => void;
   onPlayerNameChange: (name: string) => void;
   onPlayerGenderChange: (gender: PlayerGender) => void;
+  onVoiceDialectChange: (dialect: VoiceDialect) => void;
   /** 调试：调整镜头视线与桌面的倾角（度）；传 null 恢复默认 */
   onCameraElevationChange: (deg: number | null) => void;
   /** 当前生效的视线与桌面倾角（度） */
@@ -448,7 +460,12 @@ export class Hud {
   private readonly roomFeltButtons: HTMLButtonElement[] = [];
   private readonly roomSound: HTMLInputElement;
   private readonly genderButtons: HTMLButtonElement[] = [];
+  private readonly voiceDialectButtons: HTMLButtonElement[] = [];
+  private readonly roomVoiceDialectButtons: HTMLButtonElement[] = [];
+  private readonly personalVoiceDialectButtons: HTMLButtonElement[] = [];
   private playerGender: PlayerGender | null = null;
+  private voiceDialect: VoiceDialect = VoiceDialect.Mandarin;
+  private roomVoiceDialect: VoiceDialect = VoiceDialect.Mandarin;
   private roomWind: Wind = Wind.East;
   private roomBotLevel: BotLevel = BotLevel.Easy;
   private roomFeltTheme: FeltTheme = DEFAULT_FELT_THEME;
@@ -1185,7 +1202,27 @@ export class Hud {
     soundSwitch.append(this.roomSound, soundTrack);
     soundRow.append(soundInfo, soundSwitch);
 
-    settingList.append(ruleRow, windRow, botRow, feltRow, soundRow);
+    const voiceRow = el('div', 'setting-row voice-row');
+    const voiceInfo = el('div', 'setting-info');
+    voiceInfo.append(
+      el('span', 'setting-name', '语音语种'),
+      el('span', 'setting-desc', '选择本机播放的方言语音，只影响自己，不会改动房间配置。'),
+    );
+    const voiceGroup = el('div', 'segmented');
+    for (const [value, label] of VOICE_DIALECT_OPTIONS) {
+      const btn = el('button', 'segmented-item', label);
+      btn.type = 'button';
+      btn.dataset.voiceDialect = value;
+      btn.addEventListener('click', () => {
+        this.roomVoiceDialect = value;
+        this.syncVoiceDialectButtons();
+      });
+      this.roomVoiceDialectButtons.push(btn);
+      voiceGroup.append(btn);
+    }
+    voiceRow.append(voiceInfo, voiceGroup);
+
+    settingList.append(ruleRow, windRow, botRow, feltRow, soundRow, voiceRow);
 
     const roomActions = el('div', 'room-actions');
     const roomCancel = el('button', 'btn ghost', '取消');
@@ -1203,6 +1240,7 @@ export class Hud {
         botLevel: this.roomBotLevel,
         feltTheme: this.roomFeltTheme,
         soundEnabled: this.roomSound.checked,
+        voiceDialect: this.roomVoiceDialect,
       };
       this.hideRoomSettings();
       this.callbacks.onStartRoom(settings);
@@ -1246,6 +1284,28 @@ export class Hud {
     personalSoundSwitch.append(this.personalSound, personalSoundTrack);
     personalSoundRow.append(personalSoundInfo, personalSoundSwitch);
 
+    const personalVoiceRow = el('div', 'setting-row');
+    const personalVoiceInfo = el('div', 'setting-info');
+    personalVoiceInfo.append(
+      el('span', 'setting-name', '语音语种'),
+      el('span', 'setting-desc', '选择本机播放的方言语音，只影响自己。'),
+    );
+    const personalVoiceGroup = el('div', 'segmented');
+    for (const [value, label] of VOICE_DIALECT_OPTIONS) {
+      const btn = el('button', 'segmented-item', label);
+      btn.type = 'button';
+      btn.dataset.voiceDialect = value;
+      btn.addEventListener('click', () => {
+        if (this.voiceDialect === value) return;
+        this.voiceDialect = value;
+        this.syncVoiceDialectButtons();
+        this.callbacks.onVoiceDialectChange(value);
+      });
+      this.personalVoiceDialectButtons.push(btn);
+      personalVoiceGroup.append(btn);
+    }
+    personalVoiceRow.append(personalVoiceInfo, personalVoiceGroup);
+
     const personalFeltRow = el('div', 'setting-row');
     const personalFeltInfo = el('div', 'setting-info');
     personalFeltInfo.append(
@@ -1265,7 +1325,7 @@ export class Hud {
       personalFeltGroup.append(btn);
     }
     personalFeltRow.append(personalFeltInfo, personalFeltGroup);
-    personalList.append(personalSoundRow, personalFeltRow);
+    personalList.append(personalSoundRow, personalVoiceRow, personalFeltRow);
 
     const personalActions = el('div', 'room-actions');
     const personalMock = el('button', 'btn ghost personal-mock-btn', '快捷测试');
@@ -1386,7 +1446,7 @@ export class Hud {
     lobbyRefresh.type = 'button';
     lobbyRefresh.addEventListener('click', () => this.callbacks.onRefreshRooms());
     createCard.append(lobbyCreate, lobbyRefresh);
-    side.append(sideHead, nameWrap, this.buildGenderField(), createCard);
+    side.append(sideHead, nameWrap, this.buildGenderField(), this.buildVoiceDialectField(), createCard);
 
     const main = el('section', 'lobby-main');
     const listHead = el('div', 'lobby-list-head');
@@ -1925,11 +1985,13 @@ export class Hud {
     this.roomWind = settings.roundWind;
     this.roomBotLevel = settings.botLevel ?? BotLevel.Easy;
     this.roomFeltTheme = settings.feltTheme ?? DEFAULT_FELT_THEME;
+    this.roomVoiceDialect = settings.voiceDialect ?? this.voiceDialect;
     this.roomEightFan.checked = settings.requireEightFan;
     this.roomSound.checked = Boolean(settings.soundEnabled);
     this.syncRoomWindButtons();
     this.syncRoomBotLevelButtons();
     this.syncRoomFeltButtons();
+    this.syncVoiceDialectButtons();
     this.roomModal.classList.remove('hidden');
     this.fitModalCard(this.roomModal.querySelector<HTMLElement>('.room-card'));
     this.callbacks.onUiSound(SystemSound.UiButton);
@@ -1943,8 +2005,14 @@ export class Hud {
     return !this.roomModal.classList.contains('hidden');
   }
 
-  showPersonalSettings(settings: { soundEnabled: boolean; feltTheme: FeltTheme }): void {
+  showPersonalSettings(settings: {
+    soundEnabled: boolean;
+    feltTheme: FeltTheme;
+    voiceDialect?: VoiceDialect;
+  }): void {
     this.personalSound.checked = settings.soundEnabled;
+    if (settings.voiceDialect) this.voiceDialect = settings.voiceDialect;
+    this.syncVoiceDialectButtons();
     this.setPersonalFeltTheme(settings.feltTheme);
     this.personalModal.classList.remove('hidden');
     this.fitModalCard(this.personalModal.querySelector<HTMLElement>('.room-card'));
@@ -2035,6 +2103,49 @@ export class Hud {
     }
     this.syncGenderButtons();
     return group;
+  }
+
+  /** 大厅里的语音语种选择（进入房间前可修改，仅本机生效） */
+  private buildVoiceDialectField(): HTMLElement {
+    const field = el('div', 'lobby-voice-field');
+    field.append(el('span', 'lobby-field-label', '语音语种（仅本机）'));
+    const group = el('div', 'gender-seg voice-seg');
+    for (const [value, label] of VOICE_DIALECT_OPTIONS) {
+      const button = el('button', 'gender-chip', label);
+      button.type = 'button';
+      button.dataset.voiceDialect = value;
+      button.addEventListener('click', () => this.selectVoiceDialect(value));
+      this.voiceDialectButtons.push(button);
+      group.append(button);
+    }
+    this.syncVoiceDialectButtons();
+    field.append(group);
+    return field;
+  }
+
+  private selectVoiceDialect(dialect: VoiceDialect): void {
+    if (this.voiceDialect === dialect) return;
+    this.voiceDialect = dialect;
+    this.syncVoiceDialectButtons();
+    this.callbacks.onVoiceDialectChange(dialect);
+  }
+
+  private syncVoiceDialectButtons(): void {
+    const sync = (buttons: readonly HTMLButtonElement[], expected: VoiceDialect) => {
+      for (const button of buttons) {
+        const active = button.dataset.voiceDialect === expected;
+        button.classList.toggle('active', active);
+        button.setAttribute('aria-pressed', String(active));
+      }
+    };
+    sync(this.voiceDialectButtons, this.voiceDialect);
+    sync(this.personalVoiceDialectButtons, this.voiceDialect);
+    sync(this.roomVoiceDialectButtons, this.roomVoiceDialect);
+  }
+
+  setVoiceDialect(dialect: VoiceDialect): void {
+    this.voiceDialect = dialect;
+    this.syncVoiceDialectButtons();
   }
 
   private selectGender(gender: PlayerGender): void {
