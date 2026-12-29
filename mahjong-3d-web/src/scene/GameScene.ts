@@ -120,14 +120,14 @@ const BACKDROP_BIRDS: ReadonlyArray<{
   opacity: number;
   behind: boolean;
 }> = [
-  { dir: 1, y: 0.93, amp: 0.018, phase: 0.2, speed: 0.041, flapSpeed: 3.6, size: 0.05, opacity: 0.62, behind: true },
-  { dir: 1, y: 0.9, amp: 0.02, phase: 0.55, speed: 0.046, flapSpeed: 4.1, size: 0.04, opacity: 0.5, behind: true },
-  { dir: 1, y: 0.975, amp: 0.012, phase: 0.34, speed: 0.038, flapSpeed: 3.2, size: 0.032, opacity: 0.45, behind: true },
-  { dir: -1, y: 0.885, amp: 0.02, phase: 1.1, speed: 0.034, flapSpeed: 3.8, size: 0.048, opacity: 0.68, behind: false },
-  { dir: -1, y: 0.945, amp: 0.016, phase: 1.45, speed: 0.039, flapSpeed: 4.3, size: 0.038, opacity: 0.56, behind: false },
-  { dir: 1, y: 0.905, amp: 0.022, phase: 0.78, speed: 0.052, flapSpeed: 4.6, size: 0.062, opacity: 0.78, behind: false },
-  { dir: 1, y: 0.955, amp: 0.016, phase: 0.95, speed: 0.048, flapSpeed: 4.9, size: 0.046, opacity: 0.66, behind: false },
-  { dir: -1, y: 0.92, amp: 0.018, phase: 1.7, speed: 0.043, flapSpeed: 4.4, size: 0.055, opacity: 0.72, behind: false },
+  { dir: 1, y: 0.855, amp: 0.016, phase: 0.2, speed: 0.041, flapSpeed: 3.6, size: 0.05, opacity: 0.62, behind: true },
+  { dir: 1, y: 0.83, amp: 0.018, phase: 0.55, speed: 0.046, flapSpeed: 4.1, size: 0.04, opacity: 0.5, behind: true },
+  { dir: 1, y: 0.885, amp: 0.012, phase: 0.34, speed: 0.038, flapSpeed: 3.2, size: 0.032, opacity: 0.45, behind: true },
+  { dir: -1, y: 0.82, amp: 0.018, phase: 1.1, speed: 0.034, flapSpeed: 3.8, size: 0.048, opacity: 0.68, behind: false },
+  { dir: -1, y: 0.87, amp: 0.014, phase: 1.45, speed: 0.039, flapSpeed: 4.3, size: 0.038, opacity: 0.56, behind: false },
+  { dir: 1, y: 0.835, amp: 0.02, phase: 0.78, speed: 0.052, flapSpeed: 4.6, size: 0.062, opacity: 0.78, behind: false },
+  { dir: 1, y: 0.878, amp: 0.014, phase: 0.95, speed: 0.048, flapSpeed: 4.9, size: 0.046, opacity: 0.66, behind: false },
+  { dir: -1, y: 0.848, amp: 0.016, phase: 1.7, speed: 0.043, flapSpeed: 4.4, size: 0.055, opacity: 0.72, behind: false },
 ];
 
 export class GameScene {
@@ -196,6 +196,8 @@ export class GameScene {
   private backdropFarMountain: THREE.Mesh | null = null;
   private backdropMountain: THREE.Mesh | null = null;
   private backdropMountainTex: THREE.Texture | null = null;
+  private backdropFadeMat: THREE.ShaderMaterial | null = null;
+  private backdropFade: THREE.Mesh | null = null;
   private backdropMist: THREE.Mesh | null = null;
   private backdropMistMat: THREE.ShaderMaterial | null = null;
   private backdropBirds: BackdropBird[] = [];
@@ -507,9 +509,52 @@ export class GameScene {
       () => debugLog('scene', 'qianli mountains load failed'),
     );
 
-    // 山间流动雾带：一条柔白雾气缓慢横向漂移
+    // 山脚暖黄渐变遮罩：下实上虚，顶部边界做不规则起伏，避免出现横平竖直的直线
+    const fadeMat = new THREE.ShaderMaterial({
+      uniforms: { uSeamV: { value: 0.25 }, uTime: { value: 0 } },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform float uSeamV;
+        uniform float uTime;
+        varying vec2 vUv;
+        void main() {
+          float x = vUv.x;
+          float wobble = (
+            sin(x * 13.0 + 0.6 + uTime * 0.02) * 0.62
+            + sin(x * 29.0 + 2.0 - uTime * 0.03) * 0.38
+          ) * 0.055;
+          float solidBand = 0.065;
+          float up = clamp((vUv.y - uSeamV - solidBand - wobble) / max(1.0 - uSeamV - solidBand, 0.0001), 0.0, 1.0);
+          float down = clamp((uSeamV - vUv.y) / max(uSeamV, 0.0001), 0.0, 1.0);
+          float upAlpha = pow(1.0 - smoothstep(0.0, 1.0, up), 1.15);
+          float downAlpha = 1.0 - smoothstep(0.0, 0.92, down);
+          // 越往上雾气越薄，同时带不规则的云絮断续感
+          float wisp = 0.72 + 0.28 * sin(x * 21.0 + up * 6.5 + sin(x * 7.0 + 1.2) * 2.1);
+          float breakup = mix(1.0, wisp, smoothstep(0.0, 0.28, up));
+          vec3 col = mix(vec3(0.933, 0.882, 0.698), vec3(0.957, 0.922, 0.82), up);
+          gl_FragColor = vec4(col, upAlpha * downAlpha * breakup * 0.97);
+        }
+      `,
+      transparent: true,
+      depthTest: false,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    this.backdropFadeMat = fadeMat;
+    const fade = new THREE.Mesh(geo, fadeMat);
+    fade.renderOrder = 4;
+    scene.add(fade);
+    this.backdropFade = fade;
+
+    // 山间流动雾带：多层分形噪声 + 域扭曲，形成自然起伏的云雾，避免规整条纹
     const mistMat = new THREE.ShaderMaterial({
-      uniforms: { uTime: { value: 0 } },
+      uniforms: { uTime: { value: 0 }, uAspect: { value: 1.6 } },
       vertexShader: `
         varying vec2 vUv;
         void main() {
@@ -519,16 +564,47 @@ export class GameScene {
       `,
       fragmentShader: `
         uniform float uTime;
+        uniform float uAspect;
         varying vec2 vUv;
+
+        float hash21(vec2 p) {
+          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+        }
+        float noise2(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          float a = hash21(i);
+          float b = hash21(i + vec2(1.0, 0.0));
+          float c = hash21(i + vec2(0.0, 1.0));
+          float d = hash21(i + vec2(1.0, 1.0));
+          return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+        }
+        float fbm2(vec2 p) {
+          float v = 0.0;
+          float amp = 0.5;
+          mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
+          for (int i = 0; i < 5; i++) {
+            v += amp * noise2(p);
+            p = rot * p * 2.03;
+            amp *= 0.5;
+          }
+          return v;
+        }
         void main() {
-          vec2 p = vUv;
-          float t = uTime * 0.02;
-          float w1 = sin(p.x * 7.0 + t * 4.0 + sin(p.y * 5.0 - t * 2.2) * 1.4);
-          float w2 = sin(p.x * 13.0 - t * 2.6 + p.y * 4.0 + 1.7);
-          float cloud = smoothstep(0.05, 0.85, w1 * 0.55 + w2 * 0.35 + 0.25);
-          float band = smoothstep(0.5, 0.74, p.y) * smoothstep(0.98, 0.8, p.y);
-          float drift = smoothstep(0.3, 0.9, cloud) * band;          vec3 col = mix(vec3(0.99, 0.95, 0.86), vec3(1.0, 0.99, 0.94), cloud);
-          gl_FragColor = vec4(col, drift * 0.5);
+          float t = uTime * 0.022;
+          vec2 p = vec2(vUv.x * uAspect * 2.1, vUv.y * 2.6);
+          // 域扭曲：让云带边缘像被风吹散一样自然蜿蜒
+          float warpX = fbm2(p * 1.35 + vec2(t * 1.1, 1.7));
+          float warpY = fbm2(p * 1.35 + vec2(3.4, t * 0.8));
+          vec2 warped = p + vec2(warpX - 0.5, warpY - 0.5) * vec2(2.1, 1.25);
+          float cloud = fbm2(warped + vec2(t * 1.5, t * 0.35));
+          float detail = fbm2(warped * 2.2 - vec2(t * 1.1, 0.6));
+          float body = smoothstep(0.36, 0.7, cloud) * (0.62 + 0.38 * detail);
+          float env = smoothstep(0.34, 0.6, vUv.y) * smoothstep(1.0, 0.74, vUv.y);
+          float alpha = body * env * 0.62;
+          vec3 col = mix(vec3(0.95, 0.92, 0.84), vec3(1.0, 0.99, 0.95), smoothstep(0.4, 0.8, cloud));
+          gl_FragColor = vec4(col, alpha);
         }
       `,
       transparent: true,
@@ -538,7 +614,7 @@ export class GameScene {
     });
     this.backdropMistMat = mistMat;
     const mist = new THREE.Mesh(geo, mistMat);
-    mist.renderOrder = 4;
+    mist.renderOrder = 5;
     scene.add(mist);
     this.backdropMist = mist;
 
@@ -557,7 +633,7 @@ export class GameScene {
         side: THREE.DoubleSide,
       });
       const mesh = new THREE.Mesh(geo, mat);
-      mesh.renderOrder = spec.behind ? 2 : 5;
+      mesh.renderOrder = spec.behind ? 2 : 6;
       scene.add(mesh);
       this.backdropBirds.push({
         mesh,
@@ -635,7 +711,19 @@ export class GameScene {
     this.backdropAnchors.farX = 0;
     this.backdropAnchors.farY = farY;
 
+    // 山脚渐变遮罩：以山水图层底边为实色中线，向上虚化、向下短距离收口
+    const fadeMargin = 0.16;
+    const fadeHeight = Math.max(0.36, mh * 0.46);
+    const fadeBottom = bottom - fadeMargin;
+    const fadeTotal = fadeMargin + fadeHeight;
+    this.backdropFade?.scale.set(2 * aspect * 1.06, fadeTotal, 1);
+    this.backdropFade?.position.set(0, fadeBottom + fadeTotal / 2, 0);
+    if (this.backdropFadeMat) {
+      this.backdropFadeMat.uniforms.uSeamV.value = fadeMargin / fadeTotal;
+    }
+
     this.backdropMist?.scale.set(2 * aspect, 2, 1);
+    if (this.backdropMistMat) this.backdropMistMat.uniforms.uAspect.value = aspect;
 
     // 地面边缘渐隐：竖屏相机更远，留出更宽的雾气过渡带，让牌桌柔和融入山水
     if (this.floorMat) {
@@ -665,6 +753,7 @@ export class GameScene {
       this.backdropFarMountain.position.y = anchors.farY + Math.sin(t * 0.038 + 0.2) * 0.011;
     }
     if (this.backdropMistMat) this.backdropMistMat.uniforms.uTime.value = t;
+    if (this.backdropFadeMat) this.backdropFadeMat.uniforms.uTime.value = t;
 
     for (const bird of this.backdropBirds) {
       const range = 2.9;
