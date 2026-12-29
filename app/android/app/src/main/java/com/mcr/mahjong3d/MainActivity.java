@@ -37,7 +37,9 @@ import androidx.appcompat.app.AlertDialog;
 import androidx.core.graphics.Insets;
 import androidx.core.splashscreen.SplashScreen;
 import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.Bridge;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebViewClient;
@@ -138,6 +140,7 @@ public class MainActivity extends BridgeActivity {
         setupWebViewLogging();
         EdgeToEdge.enable(this);
         setupEdgeToEdgeInsets();
+        applyImmersiveMode("create");
         addNativeSplashOverlay();
         // 主机模式对局期间保持屏幕常亮，避免锁屏后内嵌服务端被系统挂起
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -497,6 +500,8 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onResume() {
         super.onResume();
+        // 从后台/多任务切回时系统会恢复系统栏，这里重新进入沉浸式全屏
+        applyImmersiveMode("resume");
         if (!isDebuggable()) return;
         if (sensorManager == null) {
             sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
@@ -507,6 +512,13 @@ public class MainActivity extends BridgeActivity {
         if (sensorManager != null && accelerometer != null) {
             sensorManager.registerListener(shakeListener, accelerometer, SensorManager.SENSOR_DELAY_UI);
         }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        // 弹窗关闭、下拉通知栏后返回等重新获得焦点时再次隐藏系统栏
+        if (hasFocus) applyImmersiveMode("focus");
     }
 
     @Override
@@ -551,6 +563,10 @@ public class MainActivity extends BridgeActivity {
             safeInsetBottomCss = toCssPx(bottomPx, density);
             v.setPadding(0, 0, 0, keyboardVisible ? ime.bottom : 0);
             injectSafeAreaCss();
+            if (!keyboardVisible && insets.isVisible(WindowInsetsCompat.Type.systemBars())) {
+                // 状态栏/导航栏被系统重新拉出（切后台返回、顶边下拉等）时再次隐藏
+                v.post(() -> applyImmersiveMode("insets"));
+            }
             return new WindowInsetsCompat.Builder(insets)
                     .setInsets(
                             WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout(),
@@ -571,6 +587,22 @@ public class MainActivity extends BridgeActivity {
             });
         }
         decorView.requestApplyInsets();
+    }
+
+    /**
+     * 进入沉浸式全屏：隐藏状态栏/导航栏，顶边下滑最多只允许系统栏短暂浮出并自动收起，
+     * 不展开通知中心；仅隐藏 systemBars，不影响输入法弹起与安全区注入。
+     */
+    private void applyImmersiveMode(String reason) {
+        View decorView = getWindow().getDecorView();
+        WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(getWindow(), decorView);
+        if (controller == null) {
+            NativeLog.log("immersive", "controller=null, skip (" + reason + ")");
+            return;
+        }
+        controller.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+        controller.hide(WindowInsetsCompat.Type.systemBars());
+        NativeLog.log("immersive", "hide systemBars (" + reason + ")");
     }
 
     private void injectSafeAreaCss() {
