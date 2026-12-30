@@ -12,6 +12,108 @@ index 8063f57..4ae0c2f 100644
          return null;
      const occurrences = [...nonFlowerOccurrences, ...flowerOccurrences];
      return {
+diff --git a/node_modules/miaoda-game-mcr-mahjong-analysis-core/dist/discard-research.js b/node_modules/miaoda-game-mcr-mahjong-analysis-core/dist/discard-research.js
+index e60ccbe..44cb469 100644
+--- a/node_modules/miaoda-game-mcr-mahjong-analysis-core/dist/discard-research.js
++++ b/node_modules/miaoda-game-mcr-mahjong-analysis-core/dist/discard-research.js
+@@ -1,18 +1,19 @@
+ import { enumerateMcrClosedEffectiveTilesResearch, enumerateMcrStandardEffectiveTilesResearch, } from './effective-tile-research.js';
+-import { calculateMcrClosedShantenResearch, calculateMcrStandardShantenResearch, } from './shanten-research.js';
++import { calculateMcrClosedShantenResearch, calculateMcrStandardShantenResearch, getClosedShantenMinimumByCounts, getStandardShantenByCounts, } from './shanten-research.js';
+ import { MCR_STRUCTURE_TILES, compareMcrTileFaces } from './tiles.js';
+ export function rankMcrClosedDiscardsResearch(concealedTilesAfterDraw, visibleTiles = []) {
+     if (concealedTilesAfterDraw.length !== 14 ||
+         !hasValidPhysicalCounts(concealedTilesAfterDraw, [], visibleTiles))
+         return null;
+     const calculateShanten = memoizeShanten((tiles) => calculateMcrClosedShantenResearch(tiles)?.minimum ?? null);
+-    return rankDiscards(concealedTilesAfterDraw, (concealedTiles, discard) => enumerateMcrClosedEffectiveTilesResearch(concealedTiles, [...visibleTiles, discard], calculateShanten));
++    return rankDiscards(concealedTilesAfterDraw, (concealedTiles, discard) => enumerateMcrClosedEffectiveTilesResearch(concealedTiles, [...visibleTiles, discard], calculateShanten, getClosedShantenMinimumByCounts));
+ }
+ export function rankMcrStandardDiscardsResearch(input) {
+     if (input.declaredMelds.length > 4 ||
+         input.concealedTilesAfterDraw.length !== 14 - input.declaredMelds.length * 3 ||
+         !hasValidPhysicalCounts(input.concealedTilesAfterDraw, input.declaredMelds, input.visibleTiles ?? []))
+         return null;
++    const fixedMelds = input.declaredMelds.length;
+     const calculateShanten = memoizeShanten((tiles) => calculateMcrStandardShantenResearch({
+         concealedTiles: tiles,
+         declaredMelds: input.declaredMelds,
+@@ -21,7 +22,7 @@ export function rankMcrStandardDiscardsResearch(input) {
+         concealedTiles,
+         declaredMelds: input.declaredMelds,
+         visibleTiles: [...(input.visibleTiles ?? []), discard],
+-    }, calculateShanten));
++    }, calculateShanten, (counts) => getStandardShantenByCounts(counts, fixedMelds)));
+ }
+ function memoizeShanten(calculate) {
+     const cache = new Map();
+diff --git a/node_modules/miaoda-game-mcr-mahjong-analysis-core/dist/effective-tile-research.js b/node_modules/miaoda-game-mcr-mahjong-analysis-core/dist/effective-tile-research.js
+index 9bf69e9..da82e05 100644
+--- a/node_modules/miaoda-game-mcr-mahjong-analysis-core/dist/effective-tile-research.js
++++ b/node_modules/miaoda-game-mcr-mahjong-analysis-core/dist/effective-tile-research.js
+@@ -2,7 +2,7 @@ import { enumerateMcrClosedWaits } from './closed-wait-research.js';
+ import { calculateMcrClosedShantenResearch, calculateMcrStandardShantenResearch, } from './shanten-research.js';
+ import { MCR_STRUCTURE_TILES } from './tiles.js';
+ import { enumerateMcrStandardWaits } from './wait-research.js';
+-export function enumerateMcrClosedEffectiveTilesResearch(concealedTiles, visibleTiles = [], calculateShanten = (tiles) => calculateMcrClosedShantenResearch(tiles)?.minimum ?? null) {
++export function enumerateMcrClosedEffectiveTilesResearch(concealedTiles, visibleTiles = [], calculateShanten = (tiles) => calculateMcrClosedShantenResearch(tiles)?.minimum ?? null, calculateShantenByCounts) {
+     const currentShanten = calculateShanten(concealedTiles);
+     const ownedCounts = countFaces(concealedTiles);
+     const visibleCounts = countFaces(visibleTiles);
+@@ -13,12 +13,12 @@ export function enumerateMcrClosedEffectiveTilesResearch(concealedTiles, visible
+     const waits = currentShanten === 0
+         ? new Set(enumerateMcrClosedWaits(concealedTiles).map((wait) => wait.tile))
+         : null;
+-    return enumerateEffectiveTiles(currentShanten, ownedCounts, ownedCounts, visibleCounts, waits, calculateShanten);
++    return enumerateEffectiveTiles(currentShanten, ownedCounts, ownedCounts, visibleCounts, waits, calculateShanten, calculateShantenByCounts);
+ }
+ export function enumerateMcrStandardEffectiveTilesResearch(input, calculateShanten = (tiles) => calculateMcrStandardShantenResearch({
+     concealedTiles: tiles,
+     declaredMelds: input.declaredMelds,
+-})) {
++}), calculateShantenByCounts) {
+     const current = calculateShanten(input.concealedTiles);
+     const concealedCounts = countFaces(input.concealedTiles);
+     const ownedCounts = countFaces([
+@@ -32,9 +32,9 @@ export function enumerateMcrStandardEffectiveTilesResearch(input, calculateShant
+     const waits = current === 0
+         ? new Set(enumerateMcrStandardWaits(input).map((wait) => wait.tile))
+         : null;
+-    return enumerateEffectiveTiles(current, concealedCounts, ownedCounts, visibleCounts, waits, calculateShanten);
++    return enumerateEffectiveTiles(current, concealedCounts, ownedCounts, visibleCounts, waits, calculateShanten, calculateShantenByCounts);
+ }
+-function enumerateEffectiveTiles(currentShanten, concealedCountsInput, ownedCounts, visibleCounts, waits, calculateShanten) {
++function enumerateEffectiveTiles(currentShanten, concealedCountsInput, ownedCounts, visibleCounts, waits, calculateShanten, calculateShantenByCounts) {
+     const concealedCounts = [...concealedCountsInput];
+     const tiles = MCR_STRUCTURE_TILES.flatMap((tile, tileIndex) => {
+         if (ownedCounts[tileIndex] >= 4)
+@@ -47,7 +47,7 @@ function enumerateEffectiveTiles(currentShanten, concealedCountsInput, ownedCoun
+         }
+         else {
+             concealedCounts[tileIndex]++;
+-            resultingShanten = bestShantenAfterDiscard(concealedCounts, calculateShanten);
++            resultingShanten = bestShantenAfterDiscard(concealedCounts, calculateShanten, calculateShantenByCounts);
+             concealedCounts[tileIndex]--;
+             if (resultingShanten >= currentShanten)
+                 return [];
+@@ -64,13 +64,15 @@ function enumerateEffectiveTiles(currentShanten, concealedCountsInput, ownedCoun
+         tiles,
+     };
+ }
+-function bestShantenAfterDiscard(afterDrawCounts, calculateShanten) {
++function bestShantenAfterDiscard(afterDrawCounts, calculateShanten, calculateShantenByCounts) {
+     let best = Number.POSITIVE_INFINITY;
+     for (let discardIndex = 0; discardIndex < afterDrawCounts.length; discardIndex++) {
+         if (afterDrawCounts[discardIndex] <= 0)
+             continue;
+         afterDrawCounts[discardIndex]--;
+-        const shanten = calculateShanten(expandCounts(afterDrawCounts));
++        const shanten = calculateShantenByCounts
++            ? calculateShantenByCounts(afterDrawCounts)
++            : calculateShanten(expandCounts(afterDrawCounts));
+         afterDrawCounts[discardIndex]++;
+         if (shanten !== null)
+             best = Math.min(best, shanten);
 diff --git a/node_modules/miaoda-game-mcr-mahjong-analysis-core/dist/settlement-research.js b/node_modules/miaoda-game-mcr-mahjong-analysis-core/dist/settlement-research.js
 index edc1c6d..74f8b46 100644
 --- a/node_modules/miaoda-game-mcr-mahjong-analysis-core/dist/settlement-research.js
@@ -53,3 +155,40 @@ index edc1c6d..74f8b46 100644
      return { totalFan, deltas, payments };
  }
  function isSeat(value) {
+diff --git a/node_modules/miaoda-game-mcr-mahjong-analysis-core/dist/shanten-research.js b/node_modules/miaoda-game-mcr-mahjong-analysis-core/dist/shanten-research.js
+index ffec686..3048ee9 100644
+--- a/node_modules/miaoda-game-mcr-mahjong-analysis-core/dist/shanten-research.js
++++ b/node_modules/miaoda-game-mcr-mahjong-analysis-core/dist/shanten-research.js
+@@ -15,10 +15,14 @@ export function calculateMcrClosedShantenResearch(concealedTiles) {
+     const counts = countFaces(concealedTiles);
+     if (!counts || concealedTiles.length !== 13)
+         return null;
++    return { ...closedShantenForValidCounts(counts) };
++}
++/** 内部热路径：直接使用 34 张牌面计数（总和 13）计算并复用全局缓存，避免反复拆装牌面数组。 */
++export function closedShantenForValidCounts(counts) {
+     const cacheKey = counts.join('');
+     const cached = CLOSED_SHANTEN_CACHE.get(cacheKey);
+     if (cached)
+-        return { ...cached };
++        return cached;
+     const result = {
+         standard: cachedStandardShanten(counts, 0),
+         sevenPairs: targetOverlapShanten(counts, sevenPairsMaximumOverlap(counts)),
+@@ -28,7 +32,15 @@ export function calculateMcrClosedShantenResearch(concealedTiles) {
+     };
+     const complete = { minimum: Math.min(...Object.values(result)), ...result };
+     setBoundedCache(CLOSED_SHANTEN_CACHE, cacheKey, complete);
+-    return { ...complete };
++    return complete;
++}
++/** 内部热路径：仅取最小向听数。 */
++export function getClosedShantenMinimumByCounts(counts) {
++    return closedShantenForValidCounts(counts).minimum;
++}
++/** 内部热路径：按牌面计数直接取固定副露数下的标准型向听数。 */
++export function getStandardShantenByCounts(counts, fixedMelds) {
++    return cachedStandardShanten(counts, fixedMelds);
+ }
+ /** Calculate standard-shape shanten with zero to four fixed declared melds. */
+ export function calculateMcrStandardShantenResearch(input) {

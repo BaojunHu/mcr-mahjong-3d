@@ -25,7 +25,7 @@ import {
   wallDrawOrigin,
 } from './LayoutService';
 import type { TilePlacement } from './LayoutService';
-import { roundedRectShape, TileAssets, TileView } from './TileView';
+import { roundedRectShape, TileAssets, TileShadowBatch, TileView } from './TileView';
 import type { TileTransform } from './TileView';
 import {
   canvasLocalSize,
@@ -96,8 +96,8 @@ const AMBIENT_MOTE_HEIGHT = 5.2;
 
 /** 有动画/交互时的帧间隔上限（约 60fps，避免 120/180Hz 屏幕过度渲染） */
 const ACTIVE_FRAME_INTERVAL_MS = 1000 / 60;
-/** 静止后环境氛围降频到的帧间隔（约 30fps） */
-const IDLE_FRAME_INTERVAL_MS = 1000 / 30;
+/** 完全静止后环境氛围降频到的帧间隔（约 15fps，缓慢云雾/光尘无需 30fps 持续绘制） */
+const IDLE_FRAME_INTERVAL_MS = 1000 / 15;
 /** 无交互/无动画持续多久后进入低帧率模式 */
 const IDLE_DELAY_MS = 1200;
 /** 悬浮命中的节流间隔 */
@@ -146,7 +146,7 @@ export class GameScene {
 
   private readonly canvas: HTMLCanvasElement;
   private readonly tilesGroup: THREE.Group;
-  private readonly shadowParent: THREE.Group;
+  private readonly shadowBatch: TileShadowBatch;
   private readonly assets: TileAssets;
   private readonly views = new Map<string, TileView>();
   private readonly targets = new Map<string, TileTransform>();
@@ -247,6 +247,7 @@ export class GameScene {
   private disposed = false;
   private resizeObserver: ResizeObserver | null = null;
   private rafId: number | null = null;
+  private idleTimer: number | null = null;
   private lastRenderAt = 0;
   private lastActivityAt = 0;
   private lastHoverPickAt = 0;
@@ -287,9 +288,8 @@ export class GameScene {
 
     this.tilesGroup = new THREE.Group();
     this.tilesGroup.name = 'tiles';
-    this.shadowParent = new THREE.Group();
-    this.shadowParent.name = 'tile-shadows';
-    this.scene.add(this.shadowParent, this.tilesGroup);
+    this.shadowBatch = new TileShadowBatch(this.assets);
+    this.scene.add(this.shadowBatch.mesh, this.tilesGroup);
 
     // 选中光环
     const glowTexture = createGlowTexture();
@@ -1185,10 +1185,16 @@ export class GameScene {
   }
 
   private onVisibility = (): void => {
-    if (document.hidden) return;
+    if (document.hidden) {
+      if (this.idleTimer !== null) {
+        window.clearTimeout(this.idleTimer);
+        this.idleTimer = null;
+      }
+      return;
+    }
     this.lastTime = performance.now();
     this.lastRenderAt = 0;
-    if (this.rafId === null && !this.disposed) {
+    if (this.rafId === null && this.idleTimer === null && !this.disposed) {
       this.rafId = requestAnimationFrame(this.frame);
     }
   };
@@ -1425,7 +1431,7 @@ export class GameScene {
       if (!view) {
         if (p.zone === TileZone.Wall && p.faceUp) {
           // 终局亮牌：剩余牌从背面朝上翻到正面
-          view = new TileView(p.id, this.assets, TileSpecialFace.Back, false, this.shadowParent);
+          view = new TileView(p.id, this.assets, TileSpecialFace.Back, false, this.shadowBatch);
           this.views.set(p.id, view);
           this.tilesGroup.add(view.root);
           if (animate) {
@@ -1448,7 +1454,7 @@ export class GameScene {
           this.targets.set(p.id, target);
           continue;
         }
-        view = new TileView(p.id, this.assets, p.faceKey, p.faceUp, this.shadowParent);
+        view = new TileView(p.id, this.assets, p.faceKey, p.faceUp, this.shadowBatch);
         this.views.set(p.id, view);
         this.tilesGroup.add(view.root);
         const origin = this.originFor(p);
@@ -1859,6 +1865,14 @@ export class GameScene {
 
   private markActivity(): void {
     this.lastActivityAt = performance.now();
+    // 静止期间用定时器降频刷新；一旦有交互立即取消降频并恢复逐帧渲染
+    if (this.idleTimer !== null) {
+      window.clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+      if (this.rafId === null && !this.disposed && !document.hidden) {
+        this.rafId = requestAnimationFrame(this.frame);
+      }
+    }
   }
 
   private stepAnimations(dt: number): void {
@@ -1872,8 +1886,25 @@ export class GameScene {
   private isIdle(now: number): boolean {
     if (this.activeViews.size > 0) return false;
     if (this.drag || this.pointerDown) return false;
+    // 选中光环/落点提示仍在脉动时保持流畅帧率
+    if (this.selectionRing.visible || this.dropHint.visible) return false;
     if (this.elapsed - this.diceShakeStart < 1.0) return false;
     return now - this.lastActivityAt > IDLE_DELAY_MS;
+  }
+
+  /** 调度下一次渲染：活动状态跟随 rAF，静止状态用定时器降到低频，避免每秒 60 次空唤醒 */
+  private scheduleNextFrame(idle: boolean): void {
+    if (this.disposed || this.rafId !== null || this.idleTimer !== null || document.hidden) return;
+    if (idle) {
+      const delay = Math.max(0, IDLE_FRAME_INTERVAL_MS - (performance.now() - this.lastRenderAt));
+      this.idleTimer = window.setTimeout(() => {
+        this.idleTimer = null;
+        if (this.disposed || document.hidden || this.rafId !== null) return;
+        this.rafId = requestAnimationFrame(this.frame);
+      }, delay);
+      return;
+    }
+    this.rafId = requestAnimationFrame(this.frame);
   }
 
   private frame = (now: number): void => {
@@ -1881,12 +1912,14 @@ export class GameScene {
     this.rafId = null;
     // 页面不可见时停止调度，可见后由 visibilitychange 恢复，避免后台空转
     if (document.hidden) return;
-    const minInterval = this.isIdle(now) ? IDLE_FRAME_INTERVAL_MS : ACTIVE_FRAME_INTERVAL_MS;
+    const idle = this.isIdle(now);
+    const minInterval = idle ? IDLE_FRAME_INTERVAL_MS : ACTIVE_FRAME_INTERVAL_MS;
     if (now - this.lastRenderAt < minInterval * 0.9) {
-      this.rafId = requestAnimationFrame(this.frame);
+      this.scheduleNextFrame(idle);
       return;
     }
-    const dt = Math.min(Math.max((now - this.lastTime) / 1000, 0), 0.05);
+    const maxDt = idle ? (IDLE_FRAME_INTERVAL_MS / 1000) * 1.5 : 0.05;
+    const dt = Math.min(Math.max((now - this.lastTime) / 1000, 0), maxDt);
     this.lastTime = now;
     this.lastRenderAt = now;
     this.elapsed += dt;
@@ -1906,7 +1939,7 @@ export class GameScene {
     this.updateSceneAmbience();
 
     this.renderFrame();
-    this.rafId = requestAnimationFrame(this.frame);
+    this.scheduleNextFrame(this.isIdle(performance.now()));
   };
 
   private updateDiscardMarkerAnimation(dt: number): void {
@@ -2050,6 +2083,10 @@ export class GameScene {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
+    if (this.idleTimer !== null) {
+      window.clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+    }
     window.removeEventListener('resize', this.resize);
     window.removeEventListener('orientationchange', this.resize);
     document.removeEventListener('visibilitychange', this.onVisibility);
@@ -2062,6 +2099,7 @@ export class GameScene {
     for (const view of this.views.values()) view.dispose();
     this.views.clear();
     this.activeViews.clear();
+    this.shadowBatch.dispose();
     this.assets.dispose();
     this.backdropUnitGeo?.dispose();
     this.renderer.dispose();

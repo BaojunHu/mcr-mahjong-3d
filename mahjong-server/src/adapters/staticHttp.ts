@@ -1,9 +1,57 @@
 import { createReadStream } from 'node:fs';
-import { stat } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
+import { promisify } from 'node:util';
+import { brotliCompress, constants as zlibConstants, gzip } from 'node:zlib';
 import type { Logger } from '../ports/logger.js';
 import { listLanAddresses } from './udpDiscovery.js';
+
+const brotliCompressAsync = promisify(brotliCompress);
+const gzipAsync = promisify(gzip);
+
+type ContentEncoding = 'br' | 'gzip';
+
+/** 文本类静态资源才值得压缩；音频/图片等本身已压缩，跳过减少 CPU 与内存缓存 */
+const COMPRESSIBLE_EXTENSIONS: ReadonlySet<string> = new Set([
+  '.html',
+  '.js',
+  '.mjs',
+  '.css',
+  '.json',
+  '.map',
+  '.svg',
+  '.txt',
+]);
+const COMPRESS_MIN_BYTES = 1024;
+/** 带 hash 的构建产物可长期强缓存；index.html 与未带 hash 的 public 资源保持可更新 */
+const HASHED_ASSET_PATTERN = /-[A-Za-z0-9_-]{8,}\.[A-Za-z0-9]+$/;
+
+interface CompressionCacheEntry {
+  mtimeMs: number;
+  size: number;
+  br?: Buffer;
+  gzip?: Buffer;
+}
+
+function acceptsEncoding(header: string, name: ContentEncoding): boolean {
+  for (const part of header.split(',')) {
+    const [rawName, ...params] = part.trim().split(';');
+    if (rawName?.trim().toLowerCase() !== name) continue;
+    const qParam = params.find((param) => param.trim().startsWith('q='));
+    if (!qParam) return true;
+    const q = Number(qParam.trim().slice(2));
+    return Number.isFinite(q) && q > 0;
+  }
+  return false;
+}
+
+function pickEncoding(header: string | undefined): ContentEncoding | null {
+  if (!header) return null;
+  if (acceptsEncoding(header, 'br')) return 'br';
+  if (acceptsEncoding(header, 'gzip')) return 'gzip';
+  return null;
+}
 
 export interface HostInfo {
   port: number;
@@ -96,6 +144,30 @@ async function statFile(filePath: string) {
 export function createStaticHttpHandler(options: StaticHttpOptions): (req: IncomingMessage, res: ServerResponse) => void {
   const root = path.resolve(options.staticDir);
   const indexFile = path.join(root, 'index.html');
+  const compressionCache = new Map<string, CompressionCacheEntry>();
+
+  async function compressedFor(
+    filePath: string,
+    info: { mtimeMs: number; size: number },
+    encoding: ContentEncoding,
+  ): Promise<Buffer> {
+    let entry = compressionCache.get(filePath);
+    if (!entry || entry.mtimeMs !== info.mtimeMs || entry.size !== info.size) {
+      entry = { mtimeMs: info.mtimeMs, size: info.size };
+      compressionCache.set(filePath, entry);
+    }
+    const cached = entry[encoding];
+    if (cached) return cached;
+    const raw = await readFile(filePath);
+    const compressed =
+      encoding === 'br'
+        ? await brotliCompressAsync(raw, {
+            params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 5 },
+          })
+        : await gzipAsync(raw, { level: 6 });
+    entry[encoding] = compressed;
+    return compressed;
+  }
 
   async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const method = req.method ?? 'GET';
@@ -167,12 +239,46 @@ export function createStaticHttpHandler(options: StaticHttpOptions): (req: Incom
     }
 
     const ext = path.extname(filePath).toLowerCase();
+    const compressible = COMPRESSIBLE_EXTENSIONS.has(ext);
+    const cacheControl =
+      ext === '.html'
+        ? 'no-cache'
+        : HASHED_ASSET_PATTERN.test(path.basename(filePath))
+          ? 'public, max-age=31536000, immutable'
+          : 'public, max-age=3600';
+    let encoding: ContentEncoding | null = null;
+    let compressed: Buffer | null = null;
+    if (compressible && info.size >= COMPRESS_MIN_BYTES) {
+      encoding = pickEncoding(req.headers['accept-encoding']);
+      if (encoding) {
+        try {
+          compressed = await compressedFor(filePath, info, encoding);
+        } catch (err) {
+          options.logger?.error('静态资源压缩失败，回退原始文件', {
+            file: path.relative(root, filePath),
+            encoding,
+            err: err instanceof Error ? err.message : String(err),
+          });
+          encoding = null;
+        }
+      }
+    }
     res.statusCode = 200;
     res.setHeader('Content-Type', MIME_TYPES[ext] ?? 'application/octet-stream');
-    res.setHeader('Content-Length', String(info.size));
-    res.setHeader('Cache-Control', ext === '.html' ? 'no-cache' : 'public, max-age=3600');
+    res.setHeader('Cache-Control', cacheControl);
+    if (compressible) res.setHeader('Vary', 'Accept-Encoding');
+    if (encoding && compressed) {
+      res.setHeader('Content-Encoding', encoding);
+      res.setHeader('Content-Length', String(compressed.length));
+    } else {
+      res.setHeader('Content-Length', String(info.size));
+    }
     if (method === 'HEAD') {
       res.end();
+      return;
+    }
+    if (compressed) {
+      res.end(compressed);
       return;
     }
 

@@ -160,16 +160,72 @@ export class TileAssets {
   }
 }
 
+const ZERO_SHADOW_MATRIX = new THREE.Matrix4().makeScale(0, 0, 0);
+const SHADOW_Y = 0.015;
+
+/**
+ * 全部牌的落影共用一次实例化绘制：静态牌数量上百张，逐张 Mesh 会产生上百次 draw call。
+ * 每张牌只更新自己的实例矩阵（位置 + 缩放），视觉与共享透明材质方案一致。
+ */
+export class TileShadowBatch {
+  readonly mesh: THREE.InstancedMesh;
+  private readonly capacity: number;
+  private readonly freeSlots: number[] = [];
+  private nextSlot = 0;
+  private readonly matrix = new THREE.Matrix4();
+
+  constructor(assets: TileAssets, capacity = 256) {
+    this.capacity = capacity;
+    this.mesh = new THREE.InstancedMesh(assets.shadowGeometry, assets.shadowMaterial, capacity);
+    this.mesh.name = 'tile-shadows';
+    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    // 实例分布在牌桌各处，且初始包含未使用的零矩阵槽位，避免视锥误裁剪
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 1;
+    for (let i = 0; i < capacity; i += 1) {
+      this.mesh.setMatrixAt(i, ZERO_SHADOW_MATRIX);
+    }
+    this.mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  allocate(): number {
+    const slot = this.freeSlots.pop() ?? this.nextSlot++;
+    if (slot >= this.capacity) {
+      throw new Error('牌影实例槽位不足');
+    }
+    return slot;
+  }
+
+  update(slot: number, x: number, z: number, scale: number): void {
+    this.matrix.makeScale(scale, 1, scale);
+    this.matrix.setPosition(x, SHADOW_Y, z);
+    this.mesh.setMatrixAt(slot, this.matrix);
+    this.mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  release(slot: number): void {
+    this.mesh.setMatrixAt(slot, ZERO_SHADOW_MATRIX);
+    this.mesh.instanceMatrix.needsUpdate = true;
+    this.freeSlots.push(slot);
+  }
+
+  dispose(): void {
+    this.mesh.removeFromParent();
+    this.mesh.dispose();
+  }
+}
+
 export class TileView {
   readonly id: string;
   readonly root: THREE.Group;
-  readonly shadow: THREE.Mesh;
   readonly hitMeshes: THREE.Mesh[];
 
   private readonly body: THREE.Mesh;
   private readonly faceMesh: THREE.Mesh;
   private readonly backMesh: THREE.Mesh;
   private readonly assets: TileAssets;
+  private readonly shadowBatch: TileShadowBatch;
+  private readonly shadowSlot: number;
 
   private tween: TweenState | null = null;
   private flipFaceKey: string | null = null;
@@ -177,9 +233,11 @@ export class TileView {
   private dimmed = false;
   dragging = false;
 
-  constructor(id: string, assets: TileAssets, faceKey: string, faceUp: boolean, shadowParent: THREE.Object3D) {
+  constructor(id: string, assets: TileAssets, faceKey: string, faceUp: boolean, shadowBatch: TileShadowBatch) {
     this.id = id;
     this.assets = assets;
+    this.shadowBatch = shadowBatch;
+    this.shadowSlot = shadowBatch.allocate();
     this.root = new THREE.Group();
     this.root.name = `tile:${id}`;
 
@@ -196,11 +254,6 @@ export class TileView {
 
     this.root.add(this.body, this.faceMesh, this.backMesh);
     this.hitMeshes = [this.body, this.faceMesh, this.backMesh];
-
-    this.shadow = new THREE.Mesh(assets.shadowGeometry, assets.shadowMaterial);
-    this.shadow.position.y = 0.015;
-    this.shadow.renderOrder = 1;
-    shadowParent.add(this.shadow);
 
     this.setFace(faceKey, faceUp);
     this.syncShadow();
@@ -318,19 +371,18 @@ export class TileView {
     return this.tween !== null;
   }
 
-  /** 同步落影位置与大小（共享材质下仅调整变换） */
+  /** 同步落影位置与大小（共享实例化绘制下仅更新自身实例矩阵） */
   syncShadow(): void {
     const p = this.root.position;
     const lift = THREE.MathUtils.clamp(p.y - 0.1, 0, 1.4);
     const scaleBase = this.root.scale.x || 1;
     const s = scaleBase * (1 + lift * 0.24);
-    this.shadow.position.set(p.x, 0.015, p.z);
-    this.shadow.scale.set(s, 1, s);
+    this.shadowBatch.update(this.shadowSlot, p.x, p.z, s);
   }
 
   dispose(): void {
     this.root.removeFromParent();
-    this.shadow.removeFromParent();
+    this.shadowBatch.release(this.shadowSlot);
   }
 }
 
