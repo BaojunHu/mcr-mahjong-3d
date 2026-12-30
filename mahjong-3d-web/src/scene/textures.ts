@@ -700,8 +700,10 @@ export interface TileAtlas {
   indexByFace: Map<string, number>;
   cols: number;
   rows: number;
-  /** 每个牌面的 dataURL 缩略图，用于 DOM 提示卡与调试页面 */
-  thumbnails: Map<string, string>;
+  /** 每个牌面的 dataURL 缩略图，按需生成并缓存，避免启动时一次性编码全部牌面 PNG */
+  thumbnails: {
+    get(face: string): string | undefined;
+  };
 }
 
 export function createTileAtlas(): TileAtlas {
@@ -736,19 +738,29 @@ export function createTileAtlas(): TileAtlas {
   texture.magFilter = THREE.LinearFilter;
   texture.needsUpdate = true;
 
-  // 生成缩略图：与 3D 牌面共享同一张图集，保证 UI 与 3D 画面完全一致
+  // 缩略图按需从同一张图集裁剪生成，首次请求某个牌面时才编码 PNG
   const thumbW = 192;
   const thumbH = 256;
-  const thumbCanvas = makeCanvas(thumbW, thumbH);
-  const thumbCtx = thumbCanvas.getContext('2d')!;
-  const thumbnails = new Map<string, string>();
-  ALL_FACE_KEYS.forEach((face, index) => {
-    const col = index % cols;
-    const row = Math.floor(index / cols);
-    thumbCtx.clearRect(0, 0, thumbW, thumbH);
-    thumbCtx.drawImage(canvas, col * cellW, row * cellH, cellW, cellH, 0, 0, thumbW, thumbH);
-    thumbnails.set(face, thumbCanvas.toDataURL('image/png'));
-  });
+  let thumbCanvas: HTMLCanvasElement | null = null;
+  const thumbnailCache = new Map<string, string>();
+  const thumbnails = {
+    get(face: string): string | undefined {
+      const cached = thumbnailCache.get(face);
+      if (cached) return cached;
+      const index = indexByFace.get(face);
+      if (index === undefined) return undefined;
+      if (!thumbCanvas) thumbCanvas = makeCanvas(thumbW, thumbH);
+      const thumbCtx = thumbCanvas.getContext('2d');
+      if (!thumbCtx) return undefined;
+      const col = index % cols;
+      const row = Math.floor(index / cols);
+      thumbCtx.clearRect(0, 0, thumbW, thumbH);
+      thumbCtx.drawImage(canvas, col * cellW, row * cellH, cellW, cellH, 0, 0, thumbW, thumbH);
+      const url = thumbCanvas.toDataURL('image/png');
+      thumbnailCache.set(face, url);
+      return url;
+    },
+  };
 
   return { texture, indexByFace, cols, rows, thumbnails };
 }

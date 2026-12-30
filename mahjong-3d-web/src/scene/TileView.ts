@@ -86,8 +86,11 @@ export class TileAssets {
   readonly atlas: TileAtlas;
   readonly shadowGeometry: THREE.BufferGeometry;
   readonly shadowTexture: THREE.Texture;
+  readonly shadowMaterial: THREE.MeshBasicMaterial;
   readonly faceGeometries = new Map<string, THREE.BufferGeometry>();
   readonly backGeometry: THREE.BufferGeometry;
+  private dimBodyMaterial: THREE.MeshStandardMaterial | null = null;
+  private dimFaceMaterial: THREE.MeshStandardMaterial | null = null;
 
   constructor(atlas: TileAtlas, shadowTexture: THREE.Texture) {
     this.atlas = atlas;
@@ -111,6 +114,14 @@ export class TileAssets {
     this.backGeometry.rotateY(Math.PI);
     this.shadowGeometry = new THREE.PlaneGeometry(TILE.w * 1.32, TILE.h * 1.32);
     this.shadowGeometry.rotateX(-Math.PI / 2);
+    // 所有牌的落影共用一份材质，避免每张牌克隆一份材质增加状态切换与内存
+    this.shadowMaterial = new THREE.MeshBasicMaterial({
+      map: shadowTexture,
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.7,
+      color: 0xffffff,
+    });
   }
 
   faceGeometry(face: string): THREE.BufferGeometry {
@@ -122,12 +133,28 @@ export class TileAssets {
     return geo;
   }
 
+  /** 听牌置灰材质：全局共享，按需创建 */
+  dimMaterials(): { body: THREE.MeshStandardMaterial; face: THREE.MeshStandardMaterial } {
+    if (!this.dimBodyMaterial) {
+      this.dimBodyMaterial = this.bodyMaterial.clone();
+      this.dimBodyMaterial.color.set('#807c75');
+      this.dimBodyMaterial.roughness = 0.74;
+      this.dimFaceMaterial = this.faceMaterial.clone();
+      this.dimFaceMaterial.color.set('#7d7d7d');
+      this.dimFaceMaterial.roughness = 0.7;
+    }
+    return { body: this.dimBodyMaterial, face: this.dimFaceMaterial! };
+  }
+
   dispose(): void {
     this.bodyGeometry.dispose();
     this.bodyMaterial.dispose();
     this.faceMaterial.dispose();
     this.backGeometry.dispose();
     this.shadowGeometry.dispose();
+    this.shadowMaterial.dispose();
+    this.dimBodyMaterial?.dispose();
+    this.dimFaceMaterial?.dispose();
     for (const geo of this.faceGeometries.values()) geo.dispose();
     this.faceGeometries.clear();
   }
@@ -143,14 +170,11 @@ export class TileView {
   private readonly faceMesh: THREE.Mesh;
   private readonly backMesh: THREE.Mesh;
   private readonly assets: TileAssets;
-  private readonly shadowMaterial: THREE.MeshBasicMaterial;
 
   private tween: TweenState | null = null;
   private flipFaceKey: string | null = null;
   private faceKey = '';
   private dimmed = false;
-  private dimBodyMat: THREE.MeshStandardMaterial | null = null;
-  private dimFaceMat: THREE.MeshStandardMaterial | null = null;
   dragging = false;
 
   constructor(id: string, assets: TileAssets, faceKey: string, faceUp: boolean, shadowParent: THREE.Object3D) {
@@ -173,20 +197,13 @@ export class TileView {
     this.root.add(this.body, this.faceMesh, this.backMesh);
     this.hitMeshes = [this.body, this.faceMesh, this.backMesh];
 
-    this.shadowMaterial = new THREE.MeshBasicMaterial({
-      map: assets.shadowTexture,
-      transparent: true,
-      depthWrite: false,
-      opacity: 0.7,
-      color: 0xffffff,
-    });
-    this.shadow = new THREE.Mesh(assets.shadowGeometry, this.shadowMaterial);
+    this.shadow = new THREE.Mesh(assets.shadowGeometry, assets.shadowMaterial);
     this.shadow.position.y = 0.015;
     this.shadow.renderOrder = 1;
     shadowParent.add(this.shadow);
 
     this.setFace(faceKey, faceUp);
-    this.syncShadow(1);
+    this.syncShadow();
   }
 
   setFace(faceKey: string, faceUp: boolean): void {
@@ -203,17 +220,10 @@ export class TileView {
     if (this.dimmed === dimmed) return;
     this.dimmed = dimmed;
     if (dimmed) {
-      if (!this.dimBodyMat) {
-        this.dimBodyMat = this.assets.bodyMaterial.clone();
-        this.dimBodyMat.color.set('#807c75');
-        this.dimBodyMat.roughness = 0.74;
-        this.dimFaceMat = this.assets.faceMaterial.clone();
-        this.dimFaceMat.color.set('#7d7d7d');
-        this.dimFaceMat.roughness = 0.7;
-      }
-      this.body.material = this.dimBodyMat;
-      this.faceMesh.material = this.dimFaceMat!;
-      this.backMesh.material = this.dimFaceMat!;
+      const dim = this.assets.dimMaterials();
+      this.body.material = dim.body;
+      this.faceMesh.material = dim.face;
+      this.backMesh.material = dim.face;
     } else {
       this.body.material = this.assets.bodyMaterial;
       this.faceMesh.material = this.assets.faceMaterial;
@@ -227,7 +237,7 @@ export class TileView {
     this.root.position.copy(target.position);
     this.root.quaternion.copy(target.quaternion);
     this.root.scale.setScalar(target.scale);
-    this.syncShadow(1);
+    this.syncShadow();
   }
 
   /** 翻牌亮牌：当前背面朝上，翻转为正面朝上（过半时切换为真实牌面） */
@@ -270,16 +280,14 @@ export class TileView {
     this.tween = null;
   }
 
-  update(dt: number): void {
+  /** 推进补间；返回是否仍在播放动画（静止牌无需每帧调用） */
+  update(dt: number): boolean {
     const tw = this.tween;
-    if (!tw) {
-      this.syncShadow(1);
-      return;
-    }
+    if (!tw) return false;
     if (tw.delay > 0) {
       tw.delay -= dt;
-      this.syncShadow(1);
-      return;
+      this.syncShadow();
+      return true;
     }
     tw.t = Math.min(tw.t + dt, tw.dur);
     const k = tw.t / tw.dur;
@@ -302,25 +310,27 @@ export class TileView {
       this.tween = null;
       done?.();
     }
-    this.syncShadow(1);
+    this.syncShadow();
+    return this.tween !== null;
   }
 
-  private syncShadow(multiplier: number): void {
+  isAnimating(): boolean {
+    return this.tween !== null;
+  }
+
+  /** 同步落影位置与大小（共享材质下仅调整变换） */
+  syncShadow(): void {
     const p = this.root.position;
     const lift = THREE.MathUtils.clamp(p.y - 0.1, 0, 1.4);
     const scaleBase = this.root.scale.x || 1;
-    const s = scaleBase * (1 + lift * 0.24) * multiplier;
+    const s = scaleBase * (1 + lift * 0.24);
     this.shadow.position.set(p.x, 0.015, p.z);
     this.shadow.scale.set(s, 1, s);
-    this.shadowMaterial.opacity = 0.7 * THREE.MathUtils.clamp(1 - lift * 0.6, 0.24, 1);
   }
 
   dispose(): void {
     this.root.removeFromParent();
     this.shadow.removeFromParent();
-    this.shadowMaterial.dispose();
-    this.dimBodyMat?.dispose();
-    this.dimFaceMat?.dispose();
   }
 }
 

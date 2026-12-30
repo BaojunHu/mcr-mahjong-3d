@@ -5,3 +5,5 @@ dist/
 .DS_Store
 # Android 签名密钥与本地密钥材料（绝不提交）
 keystore/
+# 性能基准测试结果数据（每次运行重新生成，不提交）
+mahjong-server/bench/results/

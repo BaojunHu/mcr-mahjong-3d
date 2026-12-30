@@ -7,16 +7,17 @@ import {
 import type { McrPhysicalTile } from 'miaoda-game-mcr-mahjong-analysis-core';
 import type {
   McrRoundEvent,
+  McrRoundPlayerView,
   McrRoundState,
+  McrWinResult,
 } from 'miaoda-game-mcr-mahjong-rules';
 import type { Clock } from '../ports/clock.js';
 import { applyFanGate } from './fanGate.js';
-import { applyTingToView, canDeclareTing as canDeclareTingState } from './ting.js';
+import { applyTingToView, canDeclareTing as canDeclareTingState, effectiveWinResult } from './ting.js';
 import { ClientActionType, ErrorCode, RejectionCode, Wind } from './enums.js';
 import { RULES_VERSION, toMcrRoundAction } from './protocol.js';
 import type { ClientAction, PlayerViewPayload, ProjectedRuleEvent } from './protocol.js';
 import { SEAT_IDS } from './types.js';
-import type { McrRoundPlayerView } from 'miaoda-game-mcr-mahjong-rules';
 import type { RoomSettings, ScoreboardState, WinningHandInfo } from './types.js';
 
 export interface ViewMeta {
@@ -49,6 +50,43 @@ export interface ApplyActionFailure {
 }
 
 export type ApplyActionResult = ApplyActionSuccess | ApplyActionFailure;
+
+/** 同一牌局状态下不随观察者变化的共享视图数据，一次广播内只计算一份。 */
+export interface SharedViewData {
+  finished: boolean;
+  discardsByPlayer: Record<string, McrPhysicalTile[]>;
+  flowersByPlayer: Record<string, McrPhysicalTile[]>;
+  winningHand: WinningHandInfo | null;
+  /** 已听牌时的和牌加成结果；无需计算时为 undefined */
+  effectiveWinResult?: McrWinResult | null;
+  remainingWall?: McrPhysicalTile[];
+  revealedHands?: Record<string, McrPhysicalTile[]>;
+}
+
+export function buildSharedViewData(
+  state: McrRoundState,
+  declaredTing?: readonly string[],
+): SharedViewData {
+  const finished = Boolean(state.winResult || state.drawResult);
+  const shared: SharedViewData = {
+    finished,
+    discardsByPlayer: deriveDiscards(state),
+    flowersByPlayer: deriveFlowers(state),
+    winningHand: buildWinningHand(state),
+  };
+  if (finished) {
+    if (state.winResult && declaredTing && declaredTing.length > 0) {
+      shared.effectiveWinResult = effectiveWinResult(
+        state.winResult,
+        state.playerOrder,
+        declaredTing,
+      );
+    }
+    shared.remainingWall = state.wall.map((tile) => ({ ...tile }));
+    shared.revealedHands = buildRevealedHands(state);
+  }
+  return shared;
+}
 
 /** 唯一接触规则库的地方，与 web 端 LocalGateway 使用同一套数据契约。 */
 export class GameController {
@@ -124,10 +162,16 @@ export class GameController {
     viewerId: string,
     settings: RoomSettings,
     meta: ViewMeta,
+    shared?: SharedViewData,
   ): PlayerViewPayload {
     applyFanGate(settings.requireEightFan);
-    const finished = Boolean(state.winResult || state.drawResult);
-    const baseView = applyTingToView(createMcrRoundPlayerView(state, viewerId), meta.tingPlayers);
+    const sharedData = shared ?? buildSharedViewData(state, meta.tingPlayers);
+    const finished = sharedData.finished;
+    const baseView = applyTingToView(
+      createMcrRoundPlayerView(state, viewerId),
+      meta.tingPlayers,
+      sharedData.effectiveWinResult,
+    );
     // 本局结束后公开所有副露（含暗杠牌面），供前端终局翻开全部手牌
     const view = finished
       ? {
@@ -157,8 +201,8 @@ export class GameController {
       serverTime: this.clock.now(),
       viewerId,
       view,
-      discardsByPlayer: deriveDiscards(state),
-      flowersByPlayer: deriveFlowers(state),
+      discardsByPlayer: sharedData.discardsByPlayer,
+      flowersByPlayer: sharedData.flowersByPlayer,
       initialWallCount: meta.initialWallCount,
       lastDiscard: meta.lastDiscard,
       roomSettings: {
@@ -171,17 +215,33 @@ export class GameController {
       },
       scoreboard: meta.scoreboard,
       declaredTing: [...(meta.tingPlayers ?? [])],
-      winningHand: buildWinningHand(state),
+      winningHand: sharedData.winningHand,
       ...(finished
         ? {
-            remainingWall: state.wall.map((tile) => ({ ...tile })),
-            revealedHands: buildRevealedHands(state),
+            remainingWall: sharedData.remainingWall,
+            revealedHands: sharedData.revealedHands,
           }
         : {}),
       ...(meta.windSwap ? { windSwap: true } : {}),
       ...(meta.matchEnded ? { matchEnded: true } : {}),
       ...(meta.testWinKind ? { testWinKind: meta.testWinKind } : {}),
     };
+  }
+
+  /** 一次为多个观察者构建视图，共享不随观察者变化的数据（弃牌/花牌/结算信息等）。 */
+  buildViews(
+    state: McrRoundState,
+    viewerIds: readonly string[],
+    settings: RoomSettings,
+    meta: ViewMeta,
+  ): Record<string, PlayerViewPayload> {
+    applyFanGate(settings.requireEightFan);
+    const shared = buildSharedViewData(state, meta.tingPlayers);
+    const views: Record<string, PlayerViewPayload> = {};
+    for (const viewerId of viewerIds) {
+      views[viewerId] = this.buildView(state, viewerId, settings, meta, shared);
+    }
+    return views;
   }
 }
 

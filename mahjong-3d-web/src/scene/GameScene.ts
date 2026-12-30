@@ -94,6 +94,15 @@ const SCENE_MOODS: Record<FeltTheme, SceneMood> = {
 const AMBIENT_MOTE_COUNT = 54;
 const AMBIENT_MOTE_HEIGHT = 5.2;
 
+/** 有动画/交互时的帧间隔上限（约 60fps，避免 120/180Hz 屏幕过度渲染） */
+const ACTIVE_FRAME_INTERVAL_MS = 1000 / 60;
+/** 静止后环境氛围降频到的帧间隔（约 30fps） */
+const IDLE_FRAME_INTERVAL_MS = 1000 / 30;
+/** 无交互/无动画持续多久后进入低帧率模式 */
+const IDLE_DELAY_MS = 1200;
+/** 悬浮命中的节流间隔 */
+const HOVER_PICK_INTERVAL_MS = 50;
+
 const SCENERY_ASPECT = 16 / 9;
 const BIRD_ASPECT = 160 / 96;
 
@@ -237,6 +246,12 @@ export class GameScene {
   private elapsed = 0;
   private disposed = false;
   private resizeObserver: ResizeObserver | null = null;
+  private rafId: number | null = null;
+  private lastRenderAt = 0;
+  private lastActivityAt = 0;
+  private lastHoverPickAt = 0;
+  /** 当前仍在播放补间的牌，静止牌不再每帧遍历更新落影 */
+  private readonly activeViews = new Set<TileView>();
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -370,7 +385,8 @@ export class GameScene {
     this.bindPointer();
     this.bindResize();
     this.resize();
-    requestAnimationFrame(this.frame);
+    this.lastActivityAt = performance.now();
+    this.rafId = requestAnimationFrame(this.frame);
   }
 
   private buildCenterPlateGeometry(plateSize: number): THREE.ExtrudeGeometry {
@@ -1169,7 +1185,12 @@ export class GameScene {
   }
 
   private onVisibility = (): void => {
-    if (!document.hidden) this.lastTime = performance.now();
+    if (document.hidden) return;
+    this.lastTime = performance.now();
+    this.lastRenderAt = 0;
+    if (this.rafId === null && !this.disposed) {
+      this.rafId = requestAnimationFrame(this.frame);
+    }
   };
 
   private resize = (): void => {
@@ -1181,6 +1202,8 @@ export class GameScene {
     this.camera.aspect = w / h;
     this.fitCamera();
     this.layoutBackdrop();
+    this.lastActivityAt = performance.now();
+    this.lastRenderAt = performance.now();
     this.renderFrame();
   };
 
@@ -1362,6 +1385,7 @@ export class GameScene {
   applySnapshot(snapshot: GameSnapshot, interaction: SceneInteraction, animate = true): void {
     this.snapshot = snapshot;
     this.interaction = interaction;
+    this.markActivity();
     this.clearClaimPreview();
 
     if (this.drag) this.cancelDrag();
@@ -1382,11 +1406,21 @@ export class GameScene {
       const prevPlacement = this.placements.get(p.id);
       this.placements.set(p.id, p);
       let view = this.views.get(p.id);
-      const target: TileTransform = {
-        position: p.position.clone(),
-        quaternion: p.quaternion.clone(),
-        scale: p.scale,
-      };
+      const prevTarget = view ? this.targets.get(p.id) : undefined;
+      const moved =
+        !prevTarget ||
+        prevTarget.position.distanceToSquared(p.position) > 1e-6 ||
+        prevTarget.quaternion.angleTo(p.quaternion) > 0.002 ||
+        Math.abs(prevTarget.scale - p.scale) > 0.002;
+      // 绝大多数牌没有移动：复用上一帧目标位姿，避免每次快照克隆上百个向量/四元数
+      const target: TileTransform =
+        !moved && prevTarget
+          ? prevTarget
+          : {
+              position: p.position.clone(),
+              quaternion: p.quaternion.clone(),
+              scale: p.scale,
+            };
 
       if (!view) {
         if (p.zone === TileZone.Wall && p.faceUp) {
@@ -1406,6 +1440,7 @@ export class GameScene {
               delay: 0.04 + order * 0.34,
               arc: 0.16,
             });
+            this.activeViews.add(view);
           } else {
             view.setFace(p.faceKey, true);
             view.snap(target);
@@ -1429,6 +1464,7 @@ export class GameScene {
             arc: THREE.MathUtils.clamp(dist * 0.13, 0.18, 0.58),
             delay: p.zone === TileZone.River ? 0.02 : 0,
           });
+          this.activeViews.add(view);
         } else {
           view.snap(target);
         }
@@ -1438,25 +1474,21 @@ export class GameScene {
           // 对局结束翻开手牌：沿用原有牌位，从背面翻到正面
           if (animate) {
             view.revealTo(p.faceKey, target, { duration: 0.42, arc: 0.16 });
+            this.activeViews.add(view);
           } else {
             view.setFace(p.faceKey, true);
             view.snap(target);
           }
         } else {
           view.setFace(p.faceKey, p.faceUp);
-          const prev = this.targets.get(p.id);
-          const changed =
-            !prev ||
-            prev.position.distanceToSquared(target.position) > 1e-6 ||
-            prev.quaternion.angleTo(target.quaternion) > 0.002 ||
-            Math.abs(prev.scale - target.scale) > 0.002;
-          if (changed) {
+          if (moved) {
             if (animate) {
               const dist = view.root.position.distanceTo(target.position);
               view.animateTo(target, {
                 duration: p.zone === TileZone.Hand ? 0.26 : 0.34,
                 arc: THREE.MathUtils.clamp(dist * 0.1, 0.08, 0.4),
               });
+              this.activeViews.add(view);
             } else {
               view.snap(target);
             }
@@ -1470,6 +1502,7 @@ export class GameScene {
     for (const [id, view] of [...this.views]) {
       if (!nextIds.has(id)) {
         view.dispose();
+        this.activeViews.delete(view);
         this.views.delete(id);
         this.targets.delete(id);
         this.placements.delete(id);
@@ -1495,12 +1528,16 @@ export class GameScene {
     const same =
       next.length === this.previewTileIds.length && next.every((id, index) => id === this.previewTileIds[index]);
     if (same) return;
+    this.markActivity();
     const nextSet = new Set(next);
     for (const id of this.previewTileIds) {
       if (nextSet.has(id)) continue;
       const view = this.views.get(id);
       const base = this.targets.get(id);
-      if (view && base) view.animateTo(base, { duration: 0.22, arc: 0.04 });
+      if (view && base) {
+        view.animateTo(base, { duration: 0.22, arc: 0.04 });
+        this.activeViews.add(view);
+      }
     }
     this.previewTileIds = next;
     next.forEach((id) => {
@@ -1514,6 +1551,7 @@ export class GameScene {
       };
       view.cancelTween();
       view.animateTo(raised, { duration: 0.22, arc: 0.06 });
+      this.activeViews.add(view);
     });
   }
 
@@ -1688,6 +1726,7 @@ export class GameScene {
     if (ev.button !== undefined && ev.button > 0) return;
     if (!ev.isPrimary) return;
     if (this.pointerDown) return;
+    this.markActivity();
     const tileId = this.pickTile(ev.clientX, ev.clientY);
     this.pointerDown = {
       pointerId: ev.pointerId,
@@ -1707,10 +1746,15 @@ export class GameScene {
   private onPointerMove = (ev: PointerEvent): void => {
     const down = this.pointerDown;
     if (!down || down.pointerId !== ev.pointerId) {
+      // 悬浮命中做节流，避免高频 pointermove 反复 raycast + 全量投影
+      const now = performance.now();
+      if (now - this.lastHoverPickAt < HOVER_PICK_INTERVAL_MS) return;
+      this.lastHoverPickAt = now;
       const hit = this.pickTile(ev.clientX, ev.clientY);
       this.canvas.style.cursor = hit ? 'pointer' : 'default';
       return;
     }
+    this.markActivity();
     if (!down.dragging) {
       const moved = Math.hypot(ev.clientX - down.x, ev.clientY - down.y);
       if (moved > 7 && down.tileId && this.interaction.draggableIds.has(down.tileId)) {
@@ -1742,6 +1786,8 @@ export class GameScene {
         this.drag.view.root.position.set(hit.x, 0.44, hit.z);
         this.drag.view.root.quaternion.copy(this.drag.home.quaternion);
         this.drag.view.root.scale.setScalar(this.drag.home.scale * 1.04);
+        // 拖拽中的牌不在补间集合内，直接同步落影
+        this.drag.view.syncShadow();
       }
       ev.preventDefault();
     }
@@ -1751,6 +1797,7 @@ export class GameScene {
     const down = this.pointerDown;
     if (!down || down.pointerId !== ev.pointerId) return;
     this.pointerDown = null;
+    this.markActivity();
 
     if (this.drag) {
       const drag = this.drag;
@@ -1774,6 +1821,7 @@ export class GameScene {
       }
       // 非法落点：回弹
       drag.view.animateTo(drag.home, { duration: 0.22, arc: 0.12 });
+      this.activeViews.add(drag.view);
       this.updateSelectionAndHint();
       return;
     }
@@ -1798,6 +1846,7 @@ export class GameScene {
     this.drag = null;
     drag.view.dragging = false;
     drag.view.animateTo(drag.home, { duration: 0.2, arc: 0.1 });
+    this.activeViews.add(drag.view);
     this.canvas.style.cursor = 'default';
     this.updateSelectionAndHint();
   }
@@ -1808,15 +1857,41 @@ export class GameScene {
     this.updateSelectionAndHint();
   }
 
+  private markActivity(): void {
+    this.lastActivityAt = performance.now();
+  }
+
+  private stepAnimations(dt: number): void {
+    if (this.activeViews.size === 0) return;
+    for (const view of this.activeViews) {
+      if (!view.update(dt)) this.activeViews.delete(view);
+    }
+  }
+
+  /** 是否处于静止状态：没有补间/拖拽/落点交互，且距离上次交互已超过阈值 */
+  private isIdle(now: number): boolean {
+    if (this.activeViews.size > 0) return false;
+    if (this.drag || this.pointerDown) return false;
+    if (this.elapsed - this.diceShakeStart < 1.0) return false;
+    return now - this.lastActivityAt > IDLE_DELAY_MS;
+  }
+
   private frame = (now: number): void => {
     if (this.disposed) return;
-    requestAnimationFrame(this.frame);
+    this.rafId = null;
+    // 页面不可见时停止调度，可见后由 visibilitychange 恢复，避免后台空转
+    if (document.hidden) return;
+    const minInterval = this.isIdle(now) ? IDLE_FRAME_INTERVAL_MS : ACTIVE_FRAME_INTERVAL_MS;
+    if (now - this.lastRenderAt < minInterval * 0.9) {
+      this.rafId = requestAnimationFrame(this.frame);
+      return;
+    }
     const dt = Math.min(Math.max((now - this.lastTime) / 1000, 0), 0.05);
     this.lastTime = now;
-    if (document.hidden) return;
+    this.lastRenderAt = now;
     this.elapsed += dt;
 
-    for (const view of this.views.values()) view.update(dt);
+    this.stepAnimations(dt);
 
     if (this.selectionRing.visible) {
       const pulse = 0.72 + Math.sin(this.elapsed * 4.2) * 0.18;
@@ -1831,6 +1906,7 @@ export class GameScene {
     this.updateSceneAmbience();
 
     this.renderFrame();
+    this.rafId = requestAnimationFrame(this.frame);
   };
 
   private updateDiscardMarkerAnimation(dt: number): void {
@@ -1849,7 +1925,7 @@ export class GameScene {
   advance(seconds: number, fps = 60): void {
     const steps = Math.max(1, Math.round(seconds * fps));
     for (let i = 0; i < steps; i++) {
-      for (const view of this.views.values()) view.update(1 / fps);
+      this.stepAnimations(1 / fps);
       this.elapsed += 1 / fps;
       this.updateDiscardMarkerAnimation(1 / fps);
       this.updateSceneAmbience();
@@ -1970,6 +2046,10 @@ export class GameScene {
 
   dispose(): void {
     this.disposed = true;
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
     window.removeEventListener('resize', this.resize);
     window.removeEventListener('orientationchange', this.resize);
     document.removeEventListener('visibilitychange', this.onVisibility);
@@ -1981,6 +2061,7 @@ export class GameScene {
     this.canvas.removeEventListener('lostpointercapture', this.onPointerCancel);
     for (const view of this.views.values()) view.dispose();
     this.views.clear();
+    this.activeViews.clear();
     this.assets.dispose();
     this.backdropUnitGeo?.dispose();
     this.renderer.dispose();

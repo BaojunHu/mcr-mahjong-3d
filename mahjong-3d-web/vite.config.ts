@@ -15,6 +15,13 @@ export default defineConfig({
         main: fileURLToPath(new URL('./index.html', import.meta.url)),
         voiceLibraryDemo: fileURLToPath(new URL('./voice-library-demo.html', import.meta.url)),
       },
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/three')) return 'vendor-three';
+          if (id.includes('miaoda-game-mcr-mahjong')) return 'vendor-rules';
+          return undefined;
+        },
+      },
     },
   },
 });

@@ -1,8 +1,8 @@
 /**
- * 语音资源预取：打开页面时把常用语音下载为 ArrayBuffer。
+ * 语音资源预取：打开页面时把常用短音效下载为 ArrayBuffer。
  * 仅负责下载与缓存原始数据，解码与播放由 VoicePlayer 走 WebAudio 完成。
  */
-import { VoiceDialect, VoiceKind } from '../net/enums';
+import { VoiceKind } from '../net/enums';
 import { VOICE_CLIPS, voiceUrl, type VoiceClip } from './voiceLibrary';
 
 export interface VoicePreloadProgress {
@@ -29,15 +29,21 @@ export function getPreloadedVoiceBuffer(clipId: string): ArrayBuffer | null {
   return rawByClipId.get(clipId) ?? null;
 }
 
+/** 解码成功后释放原始字节，解码后的 AudioBuffer 已由 VoicePlayer 缓存 */
+export function releasePreloadedVoiceBuffer(clipId: string): void {
+  rawByClipId.delete(clipId);
+}
+
 function fetchWithTimeout(url: string): Promise<Response> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
   return fetch(url, { signal: controller.signal }).finally(() => window.clearTimeout(timer));
 }
 
-/** 预取范围：系统音效 + 普通话语音（其他方言在切换后按需加载，避免首屏下载全部 885 条） */
+/** 仅预取短系统音效（<=3s），长语音、背景音乐与各语种叫牌在首次播放时按需加载 */
+const PRELOAD_MAX_SFX_MS = 3000;
 const PRELOAD_CLIPS: readonly VoiceClip[] = VOICE_CLIPS.filter(
-  (clip) => clip.kind === VoiceKind.Sfx || clip.dialect === VoiceDialect.Mandarin,
+  (clip) => clip.kind === VoiceKind.Sfx && clip.durationMs <= PRELOAD_MAX_SFX_MS,
 );
 
 /** 下载清单内全部语音；重复调用返回同一个任务 */

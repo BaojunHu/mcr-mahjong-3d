@@ -86,12 +86,17 @@ export function effectiveWinResult(
 export function applyTingToView(
   view: McrRoundPlayerView,
   declaredTing: readonly string[] | undefined,
+  sharedWinResult?: McrWinResult | null,
 ): McrRoundPlayerView {
   const declared = declaredTing ?? [];
   if (declared.length === 0) return view;
   const viewerTing = isDeclaredTing(declared, view.viewerId);
   const legal = view.legalActions;
-  const winResult = view.winResult ? effectiveWinResult(view.winResult, view.playerOrder, declared) : null;
+  const winResult = view.winResult
+    ? sharedWinResult !== undefined
+      ? sharedWinResult
+      : effectiveWinResult(view.winResult, view.playerOrder, declared)
+    : null;
   if (!viewerTing) {
     return winResult === view.winResult ? view : { ...view, winResult };
   }

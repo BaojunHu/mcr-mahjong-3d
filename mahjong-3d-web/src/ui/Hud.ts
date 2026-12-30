@@ -471,7 +471,17 @@ export class Hud {
   private roomFeltTheme: FeltTheme = DEFAULT_FELT_THEME;
   private toastTimer: number | null = null;
   private portOpen = window.innerWidth >= 1500;
-  private readonly playerRows = new Map<string, HTMLElement>();
+  private readonly playerRows = new Map<
+    string,
+    {
+      row: HTMLElement;
+      badge: HTMLElement;
+      name: HTMLElement;
+      dealerTag: HTMLElement;
+      dot: HTMLElement;
+      score: HTMLElement;
+    }
+  >();
   private playerRowsOrder = '';
   /** 左侧玩家列表状态点：按玩家 id 记录在线/离线/离开 */
   private playerPresence: Record<string, PlayerPresence> = {};
@@ -540,8 +550,12 @@ export class Hud {
     });
     let last = performance.now();
     const tick = (now: number): void => {
+      if (host.classList.contains('hidden')) {
+        // 大厅隐藏时不再按屏幕刷新率空转，低频轮询等待重新显示
+        window.setTimeout(() => window.requestAnimationFrame(tick), 250);
+        return;
+      }
       window.requestAnimationFrame(tick);
-      if (host.classList.contains('hidden')) return;
       const w = host.clientWidth;
       const h = host.clientHeight;
       if (w <= 0 || h <= 0) return;
@@ -3300,16 +3314,13 @@ export class Hud {
         const score = el('span', 'player-score');
         row.append(badge, info, score);
         this.playerList.append(row);
-        this.playerRows.set(pid, row);
+        this.playerRows.set(pid, { row, badge, name, dealerTag, dot, score });
       });
     }
     order.forEach((pid, i) => {
-      const row = this.playerRows.get(pid);
-      if (!row) return;
-      const badge = row.querySelector('.wind-badge') as HTMLElement;
-      const name = row.querySelector('.player-name') as HTMLElement;
-      const dealerTag = row.querySelector('.dealer-badge') as HTMLElement;
-      const dot = row.querySelector('.presence-dot') as HTMLElement;
+      const refs = this.playerRows.get(pid);
+      if (!refs) return;
+      const { row, badge, name, dealerTag, dot, score: scoreEl } = refs;
       const presence = this.playerPresence[pid] ?? PlayerPresence.Online;
       dot.className = `presence-dot ${presence}`;
       dot.title = this.playerPresenceLabel(presence);
@@ -3324,7 +3335,6 @@ export class Hud {
       const active = pid === view.activePlayerId && view.phase !== RoundPhase.Finished;
       row.classList.toggle('active', active);
       badge.classList.toggle('viewer', isViewer);
-      const scoreEl = row.querySelector('.player-score') as HTMLElement;
       const totalScore = snap.scoreboard?.scores[pid];
       if (typeof totalScore === 'number') {
         scoreEl.textContent = totalScore > 0 ? `+${totalScore}` : `${totalScore}`;

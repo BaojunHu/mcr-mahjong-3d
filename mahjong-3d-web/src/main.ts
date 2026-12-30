@@ -245,8 +245,15 @@ function bootApp(): void {
 
   if (loadingOverlay) {
     const overlay = loadingOverlay;
-    debugLog('overlay', 'start voice preload');
-    void preloadVoiceClips((progress) => overlay.setProgress(progress)).then((progress) => overlay.finish(progress));
+    debugLog('overlay', 'scene ready, enter game; preload short sfx in background');
+    // 首屏不再等待语音预取：短音效后台预取，其余语音首次播放时按需加载
+    void preloadVoiceClips().then((progress) => {
+      debugLog(
+        'voice.preload',
+        `done loaded=${progress.loaded}/${progress.total} failed=${progress.failed} bytes=${progress.bytes}`,
+      );
+    });
+    overlay.finish({ total: 1, done: 1, loaded: 1, failed: 0, bytes: 0 });
   }
 
   void session.start();

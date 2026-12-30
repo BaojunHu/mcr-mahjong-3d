@@ -29,7 +29,8 @@ export class FileSnapshotStore implements SnapshotStore {
 
   async save(roomId: string, snapshot: RoomSnapshot): Promise<void> {
     await fs.mkdir(this.dir, { recursive: true });
-    const text = JSON.stringify(snapshot, null, 2);
+    // 紧凑 JSON：快照只给程序回读，无需缩进，体积约减半且序列化更快
+    const text = JSON.stringify(snapshot);
     await writeFileAtomic(this.filePath(roomId), text, {
       encoding: 'utf8',
       mode: 0o600,

@@ -9,7 +9,7 @@ import {
   WinMethod,
 } from '../net/enums';
 import type { AudioManager } from './AudioManager';
-import { getPreloadedVoiceBuffer } from './voicePreloader';
+import { getPreloadedVoiceBuffer, releasePreloadedVoiceBuffer } from './voicePreloader';
 import {
   VOICE_CLIPS,
   pickVoice,
@@ -369,9 +369,13 @@ export class VoicePlayer {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         raw = await res.arrayBuffer();
       }
-      // decodeAudioData 会 detach 传入的 ArrayBuffer，这里复制一份，保留预取原件供后续复用
+      // decodeAudioData 会 detach 传入的 ArrayBuffer，复制一份再解码，保留原件避免解码失败后重试失败
       const buffer = await ctx.decodeAudioData(raw.slice(0));
-      if (cache) this.decoded.set(id, buffer);
+      if (cache) {
+        this.decoded.set(id, buffer);
+        // 解码结果已常驻缓存，原始压缩字节不再需要，及时释放降低常驻内存
+        if (preloaded) releasePreloadedVoiceBuffer(id);
+      }
       return buffer;
     } catch {
       return null;

@@ -22,6 +22,7 @@ import {
   Wind,
 } from './enums.js';
 import { GameController } from './gameController.js';
+import type { ViewMeta } from './gameController.js';
 import { effectiveWinResult } from './ting.js';
 import type {
   ActionResultPayload,
@@ -271,6 +272,9 @@ export class RoomManager {
   private readonly rooms = new Map<string, RoomRuntime>();
   private readonly disconnectTimers = new Map<string, TimerHandle>();
   private writeChain: Promise<void> = Promise.resolve();
+  /** 待落盘的房间集合（合并同一轮写入） */
+  private readonly pendingPersistRooms = new Set<string>();
+  private persistScheduled = false;
 
   constructor(private readonly deps: RoomManagerDeps) {}
 
@@ -604,9 +608,7 @@ export class RoomManager {
         if (oldest !== undefined) room.processedActions.delete(oldest);
       }
       onAccepted?.(actionResult);
-      for (const p of room.players.values()) {
-        if (p.connected) this.sendPlayerView(room, p);
-      }
+      this.broadcastPlayerViews(room);
       this.enqueuePersist(room);
       return actionResult;
     }
@@ -678,9 +680,7 @@ export class RoomManager {
       this.recordHandResult(room);
     }
 
-    for (const p of room.players.values()) {
-      if (p.connected) this.sendPlayerView(room, p);
-    }
+    this.broadcastPlayerViews(room);
     if (room.status === RoomStatus.Finished) {
       this.broadcastRoomState(room);
       this.deps.notifier.roomListChanged();
@@ -851,9 +851,7 @@ export class RoomManager {
     this.enqueuePersist(room);
     this.deps.notifier.roomListChanged();
     this.broadcastRoomState(room);
-    for (const player of room.players.values()) {
-      if (player.connected) this.sendPlayerView(room, player);
-    }
+    this.broadcastPlayerViews(room);
     if (room.players.size < MAX_PLAYERS) this.scheduleBotStep(room);
   }
 
@@ -1110,16 +1108,14 @@ export class RoomManager {
     if (!room.game || room.status === RoomStatus.WindSwap) this.sendRoomState(room, player);
   }
 
-  private sendPlayerView(room: RoomRuntime, player: PlayerRecord): void {
-    const game = room.game;
-    if (!game) return;
-    const view = this.deps.game.buildView(game.state, player.id, room.settings, {
+  private viewMetaFor(room: RoomRuntime, game: RuntimeGame, scoreboard: ScoreboardState): ViewMeta {
+    return {
       roomId: room.id,
       roundId: game.roundId,
       eventSeq: game.eventSeq,
       initialWallCount: game.initialWallCount,
       lastDiscard: game.lastDiscard,
-      scoreboard: this.toScoreboard(room),
+      scoreboard,
       tingPlayers: [...game.tingPlayers],
       windSwap: game.windSwap,
       matchEnded: room.matchEnded,
@@ -1129,7 +1125,41 @@ export class RoomManager {
               game.testWinnerId === game.state.dealerId ? ('heavenly' as const) : ('earthly' as const),
           }
         : {}),
-    });
+    };
+  }
+
+  /** 广播牌局视图：共享视图数据只构建一次，避免每家重复计算弃牌/花牌/结算信息。 */
+  private broadcastPlayerViews(room: RoomRuntime): void {
+    const game = room.game;
+    if (!game) return;
+    const recipients = [...room.players.values()].filter((player) => player.connected);
+    if (recipients.length === 0) return;
+    const meta = this.viewMetaFor(room, game, this.toScoreboard(room));
+    const views = this.deps.game.buildViews(
+      game.state,
+      recipients.map((player) => player.id),
+      room.settings,
+      meta,
+    );
+    for (const player of recipients) {
+      const view = views[player.id];
+      if (!view) continue;
+      this.deps.notifier.send(room.id, player.id, {
+        type: ServerMessageType.PlayerView,
+        payload: view,
+      });
+    }
+  }
+
+  private sendPlayerView(room: RoomRuntime, player: PlayerRecord): void {
+    const game = room.game;
+    if (!game) return;
+    const view = this.deps.game.buildView(
+      game.state,
+      player.id,
+      room.settings,
+      this.viewMetaFor(room, game, this.toScoreboard(room)),
+    );
     this.deps.notifier.send(room.id, player.id, {
       type: ServerMessageType.PlayerView,
       payload: view,
@@ -1151,7 +1181,8 @@ export class RoomManager {
     return {
       handNumber: room.handNumber,
       scores: { ...room.scores },
-      history: structuredClone(room.history),
+      // 对局记录只追加不修改，浅拷贝即可隔离数组本身，避免每家视图深拷贝整盘历史
+      history: room.history.slice(),
       names,
       bots,
     };
@@ -1225,12 +1256,31 @@ export class RoomManager {
     };
   }
 
+  /**
+   * 快照落盘合并：同一轮事件循环内的多次变更只保留房间标记，
+   * 真正写盘时再取最新状态，避免每个动作都序列化+fsync 一次。
+   */
   private enqueuePersist(room: RoomRuntime): void {
-    const snapshot = this.toSnapshot(room);
+    this.pendingPersistRooms.add(room.id);
+    if (this.persistScheduled) return;
+    this.persistScheduled = true;
     this.writeChain = this.writeChain
-      .then(() => this.deps.snapshots.save(room.id, snapshot))
+      .then(async () => {
+        this.persistScheduled = false;
+        const roomIds = [...this.pendingPersistRooms];
+        this.pendingPersistRooms.clear();
+        for (const roomId of roomIds) {
+          const current = this.rooms.get(roomId);
+          if (!current) continue;
+          try {
+            await this.deps.snapshots.save(roomId, this.toSnapshot(current));
+          } catch (err: unknown) {
+            this.deps.logger.error('写入房间快照失败', { roomId, err: String(err) });
+          }
+        }
+      })
       .catch((err: unknown) => {
-        this.deps.logger.error('写入房间快照失败', { roomId: room.id, err: String(err) });
+        this.deps.logger.error('写入房间快照失败', { err: String(err) });
       });
   }
 
@@ -1260,7 +1310,7 @@ export class RoomManager {
         seed: room.seed,
         handNumber: room.handNumber,
         scores: { ...room.scores },
-        history: structuredClone(room.history),
+        history: room.history.slice(),
         roundWind: room.roundWind,
         dealerId: room.dealerId,
         windOrder: [...room.windOrder],
