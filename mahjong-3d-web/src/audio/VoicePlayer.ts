@@ -109,7 +109,7 @@ export class VoicePlayer {
     this.ambienceTracks = this.resolveAmbienceTracks();
   }
 
-  /** 背景音乐候选：当前语音库「玩游戏中」+ 旧版两首「玩游戏中」「玩」，进入房间随机选一首循环 */
+  /** 背景音乐候选：当前语音库「玩游戏中」+ 旧版两首「玩游戏中」「玩」，播完一首后随机换下一首 */
   private resolveAmbienceTracks(): AmbienceTrack[] {
     const tracks: AmbienceTrack[] = [];
     const current = this.clipById.get(AMBIENCE_CLIP_ID);
@@ -154,7 +154,7 @@ export class VoicePlayer {
     if (this.ambienceTrack && this.unlocked) void this.startAmbiencePlayback(this.ambienceTrack);
   }
 
-  /** 进入房间：从三首背景音乐中随机挑一首循环播放 */
+  /** 进入房间：从全部背景音乐中随机挑一首开始播放，播完后自动随机换下一首 */
   startAmbience(): void {
     if (this.ambienceTrack) return;
     if (this.ambienceTracks.length === 0) return;
@@ -162,6 +162,21 @@ export class VoicePlayer {
     if (!track) return;
     this.ambienceTrack = track;
     if (this.unlocked && !this.muted) void this.startAmbiencePlayback(track);
+  }
+
+  /** 当前曲目播完后，从其余背景音乐中随机挑选下一首（只有一首候选时循环自身） */
+  private pickNextAmbienceTrack(current: AmbienceTrack): AmbienceTrack | null {
+    const others = this.ambienceTracks.filter((track) => track.id !== current.id);
+    const pool = others.length > 0 ? others : this.ambienceTracks;
+    if (pool.length === 0) return null;
+    return pool[Math.floor(Math.random() * pool.length)] ?? null;
+  }
+
+  private advanceAmbience(current: AmbienceTrack): void {
+    const next = this.pickNextAmbienceTrack(current);
+    if (!next) return;
+    this.ambienceTrack = next;
+    if (this.unlocked && !this.muted) void this.startAmbiencePlayback(next);
   }
 
   stopAmbience(): void {
@@ -403,11 +418,34 @@ export class VoicePlayer {
     if (ctx.state === AudioContextState.Suspended) void ctx.resume();
     const source = ctx.createBufferSource();
     source.buffer = buffer;
-    source.loop = true;
+    // 单曲播完不循环同一首，结束后随机切换下一首背景音乐
+    source.loop = false;
     const gain = ctx.createGain();
     gain.gain.value = AMBIENCE_VOLUME;
     source.connect(gain);
     gain.connect(this.ensureVoiceGain(ctx));
+    source.onended = () => {
+      if (this.ambienceSource !== source) return;
+      this.ambienceSource = null;
+      try {
+        source.disconnect();
+      } catch {
+        // ignore
+      }
+      if (this.ambienceGain === gain) {
+        gain.disconnect();
+        this.ambienceGain = null;
+      }
+      if (
+        this.disposed ||
+        this.muted ||
+        run !== this.ambienceRun ||
+        this.ambienceTrack?.id !== track.id
+      ) {
+        return;
+      }
+      this.advanceAmbience(track);
+    };
     source.start();
     this.ambienceSource = source;
     this.ambienceGain = gain;
@@ -432,9 +470,15 @@ export class VoicePlayer {
   private startLegacyAmbience(track: AmbienceTrack): void {
     if (this.legacyAmbience) return;
     const audio = new Audio(track.url);
-    audio.loop = true;
+    audio.loop = false;
     audio.volume = this.muted ? 0 : AMBIENCE_VOLUME;
     this.legacyAmbience = audio;
+    audio.addEventListener('ended', () => {
+      if (this.legacyAmbience !== audio) return;
+      this.legacyAmbience = null;
+      if (this.disposed || this.muted || this.ambienceTrack?.id !== track.id) return;
+      this.advanceAmbience(track);
+    });
     void audio.play().catch(() => {});
   }
 
