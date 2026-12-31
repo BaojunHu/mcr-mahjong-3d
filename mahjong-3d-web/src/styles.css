@@ -1259,17 +1259,17 @@ html.page-zoom-comp .loading-overlay {
 }
 
 .action-burst.seat-right {
-  left: 78%;
+  left: 84%;
   top: 50%;
 }
 
 .action-burst.seat-opposite {
   left: 50%;
-  top: 26%;
+  top: 20%;
 }
 
 .action-burst.seat-left {
-  left: 22%;
+  left: 16%;
   top: 50%;
 }
 
