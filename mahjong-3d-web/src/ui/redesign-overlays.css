@@ -757,6 +757,20 @@
   gap: 6px;
 }
 
+/* 一炮多响：番种明细按和牌者分组标题 */
+#ui .a-fan-winner {
+  flex: 0 0 100%;
+  margin-top: 2px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--g-text-soft);
+}
+
+#ui .a-fan-winner:first-child {
+  margin-top: 0;
+}
+
 #ui .a-fan {
   display: inline-flex;
   align-items: center;
@@ -3026,6 +3040,10 @@
 
   #ui .a-fans {
     gap: 4px;
+  }
+
+  #ui .a-fan-winner {
+    font-size: 10px;
   }
 
   #ui .a-fan {

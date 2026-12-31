@@ -68,7 +68,13 @@ import {
 import { decideBotClaim, decideBotTurn, describeDecision } from '../rules/bot';
 import { describeClaimOption, faceLabel, isFlowerFace, normalizeFanName, parseTileId, sortTiles } from '../rules/faces';
 import { applyFanGate } from '../rules/ruleGate';
-import { isTingPhaseAllowed, TING_BONUS_FAN, toDeclaredMelds } from '../rules/ting';
+import {
+  aggregateWinDeltas,
+  allWinResults,
+  isTingPhaseAllowed,
+  TING_BONUS_FAN,
+  toDeclaredMelds,
+} from '../rules/ting';
 import { GameScene } from '../scene/GameScene';
 import { MockScenarioId, buildMockScenario, findMockScenario } from '../debug/mockScenarios';
 import {
@@ -246,6 +252,8 @@ export class MahjongSession {
   private tingCache: TingHintView[] = [];
   private tingSubmitPending = false;
   private seenTingPlayers = new Set<string>();
+  /** 已播放过和牌庆功音乐的牌局，避免一炮多响重复播放 */
+  private winJingleRoundId: string | null = null;
   private chiMenuOpen = false;
   private chiClaimKey = '';
   private botsPaused = false;
@@ -1399,9 +1407,9 @@ export class MahjongSession {
   private recordMatchHistory(snap: GameSnapshot): void {
     if (this.recordedHistoryRoundIds.has(snap.roundId)) return;
     const view = snap.view;
-    const win = view.winResult;
+    const wins = allWinResults(view);
     const draw = view.drawResult;
-    if (!win && !draw) return;
+    if (wins.length === 0 && !draw) return;
     this.recordedHistoryRoundIds.add(snap.roundId);
     const endedAt = Date.now();
     const startedAt = this.roundStartedAt.get(snap.roundId) ?? endedAt;
@@ -1410,7 +1418,7 @@ export class MahjongSession {
     const bots = new Set(snap.scoreboard?.bots ?? []);
     const names: Record<string, string> = {};
     for (const pid of order) names[pid] = this.historyPlayerName(snap, pid);
-    const deltas = win?.settlement.deltas ?? {};
+    const deltas = wins.length > 0 ? aggregateWinDeltas(wins) : {};
     const players: MatchHistoryPlayer[] = order.map((pid, index) => ({
       id: pid,
       name: names[pid] ?? pid,
@@ -1421,37 +1429,53 @@ export class MahjongSession {
     }));
 
     const handGroups: MatchHistoryHandGroup[] = [];
-    const hand = snap.winningHand;
-    if (win && hand) {
-      const concealed = sortTiles(hand.concealed).map((tile) => ({
-        face: tile.face,
-        ...(tile.id === hand.winningTileId ? { highlight: true } : {}),
-      }));
-      if (concealed.length > 0) handGroups.push({ label: '暗手', tiles: concealed });
-      hand.melds.forEach((meld, index) => {
-        const kindLabel = meld.kind === MeldKind.Kong ? '杠' : meld.kind === MeldKind.Pung ? '碰' : '吃';
-        handGroups.push({
-          label: `副露 ${index + 1} · ${kindLabel}`,
-          tiles: sortTiles(meld.tiles).map((tile) => ({ face: tile.face })),
+    const hands = snap.winningHands?.length
+      ? snap.winningHands
+      : snap.winningHand
+        ? [snap.winningHand]
+        : [];
+    const multi = wins.length > 1;
+    if (wins.length > 0) {
+      hands.forEach((hand, handIndex) => {
+        const winnerId = wins[handIndex]?.winnerId;
+        const prefix = multi && winnerId ? `${names[winnerId] ?? winnerId} · ` : '';
+        const concealed = sortTiles(hand.concealed).map((tile) => ({
+          face: tile.face,
+          ...(tile.id === hand.winningTileId ? { highlight: true } : {}),
+        }));
+        if (concealed.length > 0) handGroups.push({ label: `${prefix}暗手`, tiles: concealed });
+        hand.melds.forEach((meld, index) => {
+          const kindLabel = meld.kind === MeldKind.Kong ? '杠' : meld.kind === MeldKind.Pung ? '碰' : '吃';
+          handGroups.push({
+            label: `${prefix}副露 ${index + 1} · ${kindLabel}`,
+            tiles: sortTiles(meld.tiles).map((tile) => ({ face: tile.face })),
+          });
         });
+        if (hand.flowers?.length) {
+          handGroups.push({
+            label: `${prefix}花牌`,
+            tiles: hand.flowers.map((tile) => ({ face: tile.face })),
+          });
+        }
       });
-      if (hand.flowers?.length) {
-        handGroups.push({ label: '花牌', tiles: hand.flowers.map((tile) => ({ face: tile.face })) });
-      }
     }
 
-    const analysis = win?.analysis as unknown as
-      | { total?: number; occurrences?: Array<{ fanCode?: string; name: string; points: number }> }
-      | undefined;
     const groupedFans = new Map<string, MatchHistoryFan>();
-    for (const occ of analysis?.occurrences ?? []) {
-      const key = `${occ.fanCode ?? occ.name}:${occ.name}`;
-      const existing = groupedFans.get(key);
-      if (existing) existing.count += 1;
-      else groupedFans.set(key, { name: normalizeFanName(occ.name), points: occ.points, count: 1 });
+    for (const win of wins) {
+      const analysis = win.analysis as unknown as {
+        occurrences?: Array<{ fanCode?: string; name: string; points: number }>;
+      };
+      for (const occ of analysis.occurrences ?? []) {
+        const key = `${occ.fanCode ?? occ.name}:${occ.name}`;
+        const existing = groupedFans.get(key);
+        if (existing) existing.count += 1;
+        else groupedFans.set(key, { name: normalizeFanName(occ.name), points: occ.points, count: 1 });
+      }
     }
     const fans = [...groupedFans.values()].sort((a, b) => b.points * b.count - a.points * a.count);
 
+    const primary = wins[0];
+    const primaryAnalysis = primary?.analysis as unknown as { total?: number } | undefined;
     const record: MatchHistoryRecord = {
       id: snap.roundId,
       roundId: snap.roundId,
@@ -1461,13 +1485,22 @@ export class MahjongSession {
       handNumber: snap.scoreboard?.handNumber ?? 1,
       startedAt,
       endedAt,
-      outcome: win ? HandOutcome.Win : HandOutcome.Draw,
-      winnerId: win?.winnerId ?? null,
-      winnerName: win ? names[win.winnerId] ?? win.winnerId : null,
-      winMethod: win ? (win.winMethod as WinMethod) : null,
-      discarderId: win?.discarderId ?? null,
-      discarderName: win?.discarderId ? names[win.discarderId] ?? win.discarderId : null,
-      totalFan: analysis?.total ?? win?.settlement.totalFan ?? 0,
+      outcome: wins.length > 0 ? HandOutcome.Win : HandOutcome.Draw,
+      winnerId: primary?.winnerId ?? null,
+      winnerName: primary ? names[primary.winnerId] ?? primary.winnerId : null,
+      ...(wins.length > 1
+        ? {
+            winners: wins.map((win) => ({
+              id: win.winnerId,
+              name: names[win.winnerId] ?? win.winnerId,
+              totalFan: win.settlement.totalFan,
+            })),
+          }
+        : {}),
+      winMethod: primary ? (primary.winMethod as WinMethod) : null,
+      discarderId: primary?.discarderId ?? null,
+      discarderName: primary?.discarderId ? names[primary.discarderId] ?? primary.discarderId : null,
+      totalFan: primaryAnalysis?.total ?? primary?.settlement.totalFan ?? 0,
       players,
       handGroups,
       fans,
@@ -1488,17 +1521,29 @@ export class MahjongSession {
   private scheduleResult(snap: GameSnapshot): void {
     if (this.resultRoundId === snap.roundId) return;
     this.resultRoundId = snap.roundId;
-    const isWin = Boolean(snap.view.winResult);
-    const winnerId = snap.view.winResult?.winnerId ?? null;
+    const wins = allWinResults(snap.view);
+    const isWin = wins.length > 0;
+    const primary = wins[0];
+    const winnerId = primary?.winnerId ?? null;
     const summary = isWin
-      ? `${winnerId ? roleLabel(snap, winnerId) : '玩家'} 和牌 · ${snap.view.winResult?.settlement.totalFan ?? 0} 番`
+      ? wins.length > 1
+        ? `${wins.map((win) => roleLabel(snap, win.winnerId)).join('、')} 一炮多响 · ${wins.map((win) => win.settlement.totalFan).join('/')} 番`
+        : `${winnerId ? roleLabel(snap, winnerId) : '玩家'} 和牌 · ${primary?.settlement.totalFan ?? 0} 番`
       : '流局';
     const env = this.port.emit('hand_finished', {
       roundId: snap.roundId,
       winnerId,
-      winMethod: snap.view.winResult?.winMethod ?? null,
-      totalFan: snap.view.winResult?.settlement.totalFan ?? null,
-      deltas: snap.view.winResult?.settlement.deltas ?? null,
+      ...(wins.length > 1
+        ? {
+            winners: wins.map((win) => ({
+              winnerId: win.winnerId,
+              totalFan: win.settlement.totalFan,
+            })),
+          }
+        : {}),
+      winMethod: primary?.winMethod ?? null,
+      totalFan: primary?.settlement.totalFan ?? null,
+      deltas: isWin ? aggregateWinDeltas(wins) : null,
       drawReason: snap.view.drawResult?.reason ?? null,
     });
     this.hud.appendPortEntry({
@@ -1531,23 +1576,24 @@ export class MahjongSession {
 
   /** 局末台词：自己和出高番牌时夸赞一句 */
   private playHandEndLines(snap: GameSnapshot): void {
-    const win = snap.view.winResult;
-    if (!win || win.winnerId !== this.selfId()) return;
-    if (win.settlement.totalFan < PRAISE_FAN) return;
+    const selfWin = allWinResults(snap.view).find((win) => win.winnerId === this.selfId());
+    if (!selfWin) return;
+    if (selfWin.settlement.totalFan < PRAISE_FAN) return;
     this.voice.playLine(VoiceLine.Praise, this.selfGender(), { delayMs: 1100 });
   }
 
   /** 结算弹窗音效：大牌成就 / 自己扣分 / 分数滚动 */
   private playResultSound(snap: GameSnapshot): void {
-    const win = snap.view.winResult;
+    const wins = allWinResults(snap.view);
     this.voice.playWinningHandSlide({ delayMs: 120 });
-    if (!win) {
+    if (wins.length === 0) {
       this.voice.playSystem(SystemSound.GameOver, { delayMs: 240, volume: 0.5 });
       return;
     }
     const selfId = this.selfId();
-    const delta = win.settlement.deltas[selfId] ?? 0;
-    if (win.winnerId === selfId && win.settlement.totalFan >= ACHIEVEMENT_FAN) {
+    const delta = aggregateWinDeltas(wins)[selfId] ?? 0;
+    const selfWin = wins.find((win) => win.winnerId === selfId);
+    if (selfWin && selfWin.settlement.totalFan >= ACHIEVEMENT_FAN) {
       this.voice.playSystem(SystemSound.Achievement, { delayMs: 240 });
     } else if (delta < 0) {
       this.voice.playSystem(SystemSound.Penalty, { delayMs: 240 });
@@ -1558,29 +1604,45 @@ export class MahjongSession {
 
   /** 把结算公开的和牌牌组转换为缩略图分组：暗手（含和牌张）、副露、花牌。 */
   private buildResultHandGroups(snap: GameSnapshot): ResultHandGroup[] {
-    const hand = snap.winningHand;
-    if (!hand) return [];
+    const wins = allWinResults(snap.view);
+    const hands = snap.winningHands?.length
+      ? snap.winningHands
+      : snap.winningHand
+        ? [snap.winningHand]
+        : [];
+    if (hands.length === 0) return [];
+    const multi = wins.length > 1;
+    const selfIndex = wins.findIndex((win) => win.winnerId === snap.view.viewerId);
+    // 一炮多响：结算只展示自己胡的那副牌，不展示其他赢家的牌
+    const visibleHands = multi
+      ? selfIndex >= 0 && hands[selfIndex]
+        ? [{ hand: hands[selfIndex]!, winnerId: wins[selfIndex]!.winnerId }]
+        : []
+      : hands.map((hand, index) => ({ hand, winnerId: wins[index]?.winnerId }));
     const groups: ResultHandGroup[] = [];
     const tileIcon = (tile: McrPhysicalTile, highlight = false) => ({
       src: this.thumbForFace(tile.face),
       alt: faceLabel(tile.face),
       highlight,
     });
-    const concealed = sortTiles(hand.concealed).map((tile) => tileIcon(tile, tile.id === hand.winningTileId));
-    if (concealed.length > 0) groups.push({ label: '暗手', tiles: concealed });
-    hand.melds.forEach((meld, index) => {
-      const kindLabel = meld.kind === MeldKind.Kong ? '杠' : meld.kind === MeldKind.Pung ? '碰' : '吃';
-      groups.push({
-        label: `副露 ${index + 1} · ${kindLabel}`,
-        tiles: sortTiles(meld.tiles).map((tile) => tileIcon(tile)),
+    visibleHands.forEach(({ hand, winnerId }) => {
+      const prefix = multi && winnerId ? `${roleLabel(snap, winnerId)} · ` : '';
+      const concealed = sortTiles(hand.concealed).map((tile) => tileIcon(tile, tile.id === hand.winningTileId));
+      if (concealed.length > 0) groups.push({ label: `${prefix}暗手`, tiles: concealed });
+      hand.melds.forEach((meld, index) => {
+        const kindLabel = meld.kind === MeldKind.Kong ? '杠' : meld.kind === MeldKind.Pung ? '碰' : '吃';
+        groups.push({
+          label: `${prefix}副露 ${index + 1} · ${kindLabel}`,
+          tiles: sortTiles(meld.tiles).map((tile) => tileIcon(tile)),
+        });
       });
+      if (hand.flowers?.length) {
+        groups.push({
+          label: `${prefix}花牌`,
+          tiles: hand.flowers.map((tile) => ({ src: this.thumbForFace(tile.face), alt: faceLabel(tile.face) })),
+        });
+      }
     });
-    if (hand.flowers?.length) {
-      groups.push({
-        label: '花牌',
-        tiles: hand.flowers.map((tile) => ({ src: this.thumbForFace(tile.face), alt: faceLabel(tile.face) })),
-      });
-    }
     return groups;
   }
 
@@ -1614,7 +1676,11 @@ export class MahjongSession {
           event.result.winMethod as WinMethod,
           this.genderOf(event.result.winnerId),
         );
-        this.voice.playWinJingle({ delayMs: 260 });
+        // 一炮多响会连续收到多个 hand-won 事件：每个赢家都喊胡，但庆功音乐每局只播一次
+        if (this.winJingleRoundId !== (this.snapshot?.roundId ?? null)) {
+          this.winJingleRoundId = this.snapshot?.roundId ?? null;
+          this.voice.playWinJingle({ delayMs: 260 });
+        }
         break;
       case RuleEventType.HandDrawn:
         this.audio.play(AudioCue.Pass);

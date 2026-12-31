@@ -1,11 +1,11 @@
 diff --git a/node_modules/miaoda-game-mcr-mahjong-rules/dist/rules.js b/node_modules/miaoda-game-mcr-mahjong-rules/dist/rules.js
+index 2b393e4..8f19a56 100644
 --- a/node_modules/miaoda-game-mcr-mahjong-rules/dist/rules.js
 +++ b/node_modules/miaoda-game-mcr-mahjong-rules/dist/rules.js
-@@ -37,6 +37,52 @@
-         if (!replaceFlowers(remaining, hands[playerId], flowers[playerId])) {
+@@ -38,6 +38,52 @@ export function createMcrRound(config) {
              throw new Error('mcr-mahjong-rules: wall exhausted during initial flower replacement.');
          }
-+    }
+     }
 +    if (config.testWinnerId !== undefined) {
 +        if (typeof config.testWinnerId !== 'string' || !config.playerIds.includes(config.testWinnerId)) {
 +            throw new Error('mcr-mahjong-rules: testWinnerId must be one of playerIds.');
@@ -51,10 +51,11 @@ diff --git a/node_modules/miaoda-game-mcr-mahjong-rules/dist/rules.js b/node_mod
 +        }
 +        remaining.length = 0;
 +        remaining.push(...pool, ...wallFlowers);
-     }
++    }
      const players = Object.fromEntries(config.playerIds.map((id, index) => [
          id,
-@@ -73,6 +119,7 @@
+         {
+@@ -73,6 +119,7 @@ export function createMcrRound(config) {
          winResult: null,
          drawResult: null,
      };
@@ -62,7 +63,15 @@ diff --git a/node_modules/miaoda-game-mcr-mahjong-rules/dist/rules.js b/node_mod
      assertValid(state);
      return structuredClone(state);
  }
-@@ -451,6 +498,7 @@
+@@ -393,6 +440,7 @@ export function createMcrRoundPlayerView(state, viewerId) {
+                 : { kind: 'concealed-kong', tileCount: 4 }),
+         ])),
+         winResult: state.winResult,
++        ...(state.winResults ? { winResults: state.winResults } : {}),
+         drawResult: state.drawResult,
+         wallCount: state.wall.length,
+         legalActions: getMcrRoundLegalActions(state, viewerId),
+@@ -451,6 +499,7 @@ export function restoreMcrRoundState(snapshot) {
          dealerId: state.dealerId,
          seed: state.initialSeed,
          roundWind: state.roundWind,
@@ -70,7 +79,62 @@ diff --git a/node_modules/miaoda-game-mcr-mahjong-rules/dist/rules.js b/node_mod
      }, state.actionHistory);
      if (!replay.ok) {
          return {
-@@ -740,7 +788,7 @@
+@@ -547,6 +596,54 @@ function resolveClaimWindow(state, events) {
+         .sort(([leftId, left], [rightId, right]) => claimPriority(right.kind) - claimPriority(left.kind) ||
+         seatDistance(state, window.sourcePlayerId, leftId) -
+             seatDistance(state, window.sourcePlayerId, rightId));
++    const winClaims = claims.filter(([, option]) => option.kind === 'win');
++    if (winClaims.length > 1) {
++        const sourceHand = state.hands[window.sourcePlayerId];
++        const sourceIndex = window.kind === 'discard'
++            ? state.discardPile.findIndex((tile) => tile.id === window.tileId)
++            : sourceHand.findIndex((tile) => tile.id === window.tileId);
++        if (sourceIndex < 0)
++            throw new Error('mcr-mahjong-rules: claimed tile is missing.');
++        const [discard] = window.kind === 'discard'
++            ? state.discardPile.splice(sourceIndex, 1)
++            : sourceHand.splice(sourceIndex, 1);
++        const results = [];
++        winClaims.forEach(([playerId, option], index) => {
++            events.push({
++                type: 'claim-resolved',
++                kind: window.kind,
++                sourcePlayerId: window.sourcePlayerId,
++                playerId,
++                claim: 'win',
++                tileId: window.tileId,
++            });
++            // 一炮多响：实体牌只归属离放炮者最近的一家，其余赢家的和牌张记录在各自 winResult 中
++            if (index === 0)
++                state.hands[playerId].push(discard);
++            results.push({
++                winnerId: playerId,
++                discarderId: window.sourcePlayerId,
++                winMethod: 'discard',
++                winningTile: structuredClone(discard),
++                analysis: structuredClone(option.analysis),
++                settlement: settlementFor(state, playerId, window.sourcePlayerId, option.analysis),
++            });
++        });
++        state.claimWindow = null;
++        state.activePlayerId = results[0].winnerId;
++        state.phase = 'finished';
++        state.drewThisTurn = true;
++        state.turnSource = 'claim';
++        state.winResult = results[0];
++        state.winResults = results;
++        for (const result of results) {
++            events.push({
++                type: 'hand-won',
++                result: structuredClone(result),
++            });
++        }
++        return;
++    }
+     const winner = claims[0];
+     if (!winner) {
+         events.push({
+@@ -740,7 +837,7 @@ function analyzeDiscardWin(state, playerId, discard) {
          declaredMelds,
          winningTile: discard.face,
          roundWind: state.roundWind,
@@ -79,7 +143,7 @@ diff --git a/node_modules/miaoda-game-mcr-mahjong-rules/dist/rules.js b/node_mod
          event: {
              source: 'discard',
              lastWallEvent: state.wall.length === 0 && state.turnSource === 'wall',
-@@ -769,7 +817,7 @@
+@@ -769,7 +866,7 @@ function analyzeSelfDraw(state, playerId) {
          declaredMelds: analysisDeclaredMelds(state, playerId),
          winningTile: winningTile.face,
          roundWind: state.roundWind,
@@ -88,7 +152,7 @@ diff --git a/node_modules/miaoda-game-mcr-mahjong-rules/dist/rules.js b/node_mod
          event: {
              source,
              lastWallEvent: source === 'wall' && state.wall.length === 0,
-@@ -790,7 +838,7 @@
+@@ -790,7 +887,7 @@ function analyzeRobbedKongWin(state, playerId, winningTile) {
          declaredMelds: analysisDeclaredMelds(state, playerId),
          winningTile: winningTile.face,
          roundWind: state.roundWind,
@@ -97,15 +161,88 @@ diff --git a/node_modules/miaoda-game-mcr-mahjong-rules/dist/rules.js b/node_mod
          event: {
              source: 'robbed-kong',
              lastWallEvent: false,
-@@ -845,6 +893,11 @@
- }
+@@ -846,6 +943,11 @@ function sameIds(left, right) {
  function seatWind(seat) {
      return { east: 'E', south: 'S', west: 'W', north: 'N' }[seat];
-+}
+ }
 +/** 门风固定按牌桌风位顺序（playerOrder 第 0~3 位 = 东、南、西、北），不随庄家变化。 */
 +function fixedSeatWind(state, playerId) {
 +    const index = state.playerOrder.indexOf(playerId);
 +    return seatWind(SEATS[index] ?? 'east');
- }
++}
  function settlementFor(state, winnerId, discarderId, analysis) {
      const winner = state.playerOrder.indexOf(winnerId);
+     const discarder = discarderId === null ? null : state.playerOrder.indexOf(discarderId);
+@@ -1068,6 +1170,50 @@ function assertValid(state) {
+             throw new Error('mcr-mahjong-rules: invalid win provenance.');
+         }
+     }
++    if (state.winResults !== undefined) {
++        if (!Array.isArray(state.winResults) || state.winResults.length < 2) {
++            throw new Error('mcr-mahjong-rules: winResults requires at least two winners.');
++        }
++        if (!state.winResult || !deepEqual(state.winResults[0], state.winResult)) {
++            throw new Error('mcr-mahjong-rules: winResult must match the first winResults entry.');
++        }
++        const winnerIds = new Set();
++        for (const result of state.winResults) {
++            if (winnerIds.has(result.winnerId)) {
++                throw new Error('mcr-mahjong-rules: duplicate multi-win winner.');
++            }
++            winnerIds.add(result.winnerId);
++            if (result.winMethod !== 'discard' ||
++                result.discarderId === null ||
++                !state.players[result.discarderId] ||
++                result.discarderId === result.winnerId ||
++                result.discarderId !== state.winResult.discarderId) {
++                throw new Error('mcr-mahjong-rules: invalid multi-win provenance.');
++            }
++            if (!deepEqual(result.winningTile, state.winResult.winningTile)) {
++                throw new Error('mcr-mahjong-rules: multi-win results must share the winning tile.');
++            }
++            let deltaTotal = 0;
++            for (const id of state.playerOrder) {
++                const delta = result.settlement.deltas[id];
++                if (!Number.isSafeInteger(delta)) {
++                    throw new Error('mcr-mahjong-rules: settlement contains an invalid delta.');
++                }
++                deltaTotal += delta;
++            }
++            if (deltaTotal !== 0) {
++                throw new Error('mcr-mahjong-rules: settlement is not zero-sum.');
++            }
++            if (!sameStringSet(Object.keys(result.settlement.deltas), state.playerOrder) ||
++                !sameStringSet(Object.keys(result.settlement.payments), state.playerOrder)) {
++                throw new Error('mcr-mahjong-rules: settlement player ids are invalid.');
++            }
++            const expected = settlementFor(state, result.winnerId, result.discarderId, result.analysis);
++            if (!deepEqual(expected, result.settlement)) {
++                throw new Error('mcr-mahjong-rules: settlement does not match the authorized formula.');
++            }
++        }
++    }
+     if (state.drawResult && state.wall.length !== 0) {
+         throw new Error('mcr-mahjong-rules: wall-exhausted result requires an empty wall.');
+     }
+diff --git a/node_modules/miaoda-game-mcr-mahjong-rules/dist/types.d.ts b/node_modules/miaoda-game-mcr-mahjong-rules/dist/types.d.ts
+index 1381f1c..41744e8 100644
+--- a/node_modules/miaoda-game-mcr-mahjong-rules/dist/types.d.ts
++++ b/node_modules/miaoda-game-mcr-mahjong-rules/dist/types.d.ts
+@@ -141,6 +141,8 @@ export interface McrRoundState {
+     readonly flowers: Readonly<Record<string, readonly McrPhysicalTile[]>>;
+     readonly melds: Readonly<Record<string, readonly McrDeclaredPhysicalMeld[]>>;
+     readonly winResult: McrWinResult | null;
++    /** 一炮多响：全部和牌者的结果（首个与 winResult 相同），仅多响时存在。 */
++    readonly winResults?: readonly McrWinResult[];
+     readonly drawResult: McrDrawResult | null;
+ }
+ export interface CreateMcrRoundConfig {
+@@ -337,6 +339,8 @@ export interface McrRoundPlayerView {
+         readonly tileCount: 4;
+     })[]>>;
+     readonly winResult: McrWinResult | null;
++    /** 一炮多响：全部和牌者的结果，仅多响时存在。 */
++    readonly winResults?: readonly McrWinResult[];
+     readonly drawResult: McrDrawResult | null;
+     readonly wallCount: number;
+     readonly legalActions: McrRoundLegalActions;

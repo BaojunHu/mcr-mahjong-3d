@@ -32,6 +32,7 @@ import { ACTION_SPRITE_ALT, ACTION_SPRITE_SRC } from './actionSprites';
 import { resolveShareUrl } from '../net/nativeHost';
 import { getUiScale, isCompactUi } from './screenOrientation';
 import { faceLabel, normalizeFanName } from '../rules/faces';
+import { aggregateWinDeltas, allWinResults } from '../rules/ting';
 
 /** 联机大厅每页房间数：矮屏 3 列 × 3 行正好一屏放下，房间再多也翻页而不是滚动 */
 const LOBBY_PAGE_SIZE = 9;
@@ -46,6 +47,25 @@ const VOICE_DIALECT_OPTIONS: ReadonlyArray<readonly [VoiceDialect, string]> = [
 /** 首次进入等待房间页时加载层的最短展示时长（ms）与淡出时长（ms） */
 const ROOM_LOADING_MIN_MS = 300;
 const ROOM_LOADING_FADE_MS = 180;
+
+/** 对局记录中的和牌者 id 集合（兼容单家与一炮多响） */
+function historyWinnerIds(record: MatchHistoryRecord): Set<string> {
+  if (record.winners && record.winners.length > 0) {
+    return new Set(record.winners.map((winner) => winner.id));
+  }
+  return record.winnerId ? new Set([record.winnerId]) : new Set();
+}
+
+/** 对局记录的和牌摘要文本（一炮多响时列出全部和牌者与各自番数） */
+function historyWinSummary(record: MatchHistoryRecord): string {
+  if (record.winners && record.winners.length > 1) {
+    return `${record.winners.map((winner) => winner.name).join('、')} 一炮多响 · ${record.winners
+      .map((winner) => winner.totalFan)
+      .join('/')} 番`;
+  }
+  const method = record.winMethod === WinMethod.SelfDraw ? '自摸' : '点和';
+  return `${record.winnerName ?? '玩家'} ${method} · ${record.totalFan} 番`;
+}
 
 export interface ActionTileIcon {
   src: string;
@@ -332,6 +352,8 @@ export class Hud {
   private readonly modalTitle: HTMLElement;
   private readonly modalTags: HTMLElement;
   private readonly modalBadgeValue: HTMLElement;
+  private readonly modalBadgeLabel: HTMLElement;
+  private readonly modalBadgeUnit: HTMLElement;
   private readonly resultTopFan: HTMLElement;
   private readonly resultTopFanName: HTMLElement;
   private readonly resultTopFanPts: HTMLElement;
@@ -1022,7 +1044,9 @@ export class Hud {
       '</svg>';
     const disc = el('div', 'a-badge-disc');
     this.modalBadgeValue = el('span', 'a-badge-value', '0');
-    disc.append(el('span', 'a-badge-label', '总番数'), this.modalBadgeValue, el('span', 'a-badge-unit', '番'));
+    this.modalBadgeLabel = el('span', 'a-badge-label', '总番数');
+    this.modalBadgeUnit = el('span', 'a-badge-unit', '番');
+    disc.append(this.modalBadgeLabel, this.modalBadgeValue, this.modalBadgeUnit);
     badge.append(disc);
 
     // 超过 8 番的单个大番种：水墨纸笺 + 毛笔大字，额外醒目展示在 hero 区域
@@ -2640,10 +2664,11 @@ export class Hud {
     for (const record of this.pcRecords) {
       if (record.outcome !== HandOutcome.Win) continue;
       const self = record.players.find((player) => player.isSelf);
-      if (self && record.winnerId === self.id) {
-        wins += 1;
-        if (record.totalFan > maxFan) maxFan = record.totalFan;
-      }
+      if (!self || !historyWinnerIds(record).has(self.id)) continue;
+      wins += 1;
+      const selfWinner = record.winners?.find((winner) => winner.id === self.id);
+      const fan = selfWinner ? selfWinner.totalFan : record.totalFan;
+      if (fan > maxFan) maxFan = fan;
     }
     this.pcStatGames.textContent = String(this.pcRecords.length);
     this.pcStatWins.textContent = String(wins);
@@ -2719,10 +2744,7 @@ export class Hud {
         el('span', 'pc-rec-tag', `${WIND_CHARS[record.roundWind] ?? '东'}圈 · 第 ${record.handNumber} 局`),
       );
       const playerNames = record.players.map((player) => player.name).join('、');
-      const method = record.winMethod === WinMethod.SelfDraw ? '自摸' : '点和';
-      const resultText = isDraw
-        ? '荒牌流局'
-        : `${record.winnerName ?? '玩家'} ${method} · ${record.totalFan} 番`;
+      const resultText = isDraw ? '荒牌流局' : historyWinSummary(record);
       main.append(
         top,
         el('span', 'pc-rec-players', `同桌：${playerNames}`),
@@ -2752,6 +2774,7 @@ export class Hud {
       el('span', 'pc-d-date', this.formatPcDate(record.startedAt)),
     );
     const tags = el('div', 'pc-d-tags');
+    const multiWin = Boolean(record.winners && record.winners.length > 1);
     tags.append(
       el('span', 'pc-d-tag', `${WIND_CHARS[record.roundWind] ?? '东'}风圈 · 第 ${record.handNumber} 局`),
       el(
@@ -2759,7 +2782,9 @@ export class Hud {
         `pc-d-tag${isDraw ? '' : ' is-hot'}`,
         isDraw
           ? '荒牌流局'
-          : `${record.winMethod === WinMethod.SelfDraw ? '自摸' : '点和'} · ${record.totalFan} 番`,
+          : multiWin
+            ? `一炮多响 · ${record.winners!.map((winner) => winner.totalFan).join('/')} 番`
+            : `${record.winMethod === WinMethod.SelfDraw ? '自摸' : '点和'} · ${record.totalFan} 番`,
       ),
     );
     if (record.roomName) tags.append(el('span', 'pc-d-tag', record.roomName));
@@ -2836,9 +2861,11 @@ export class Hud {
     const foot = el('div', 'pc-d-foot');
     const resultText = isDraw
       ? '流局 · 无人和牌'
-      : record.winMethod === WinMethod.Discard && record.discarderName
-        ? `${record.discarderName} 放炮 · ${record.winnerName ?? '玩家'} 点和`
-        : `${record.winnerName ?? '玩家'} 自摸`;
+      : multiWin
+        ? `${record.discarderName ?? '放炮者'} 放炮 · ${record.winners!.map((winner) => winner.name).join('、')} 一炮多响`
+        : record.winMethod === WinMethod.Discard && record.discarderName
+          ? `${record.discarderName} 放炮 · ${record.winnerName ?? '玩家'} 点和`
+          : `${record.winnerName ?? '玩家'} 自摸`;
     foot.append(el('span', 'pc-d-foot-result', resultText));
     if (!isDraw && record.winMethod === WinMethod.SelfDraw) {
       foot.append(el('span', 'pc-d-foot-note', '三家共付'));
@@ -2853,16 +2880,17 @@ export class Hud {
   }
 
   private buildPersonalPlayerRow(record: MatchHistoryRecord, player: MatchHistoryPlayer): HTMLElement {
+    const isWinner = historyWinnerIds(record).has(player.id);
     const row = el(
       'div',
-      `pc-d-player${record.winnerId === player.id ? ' is-winner' : ''}${player.isSelf ? ' is-self' : ''}`,
+      `pc-d-player${isWinner ? ' is-winner' : ''}${player.isSelf ? ' is-self' : ''}`,
     );
     row.append(el('span', 'pc-d-wind', WIND_CHARS[player.wind] ?? '东'));
     const nameWrap = el('span', 'pc-d-pname');
     nameWrap.append(player.name);
     if (player.isSelf) nameWrap.append(el('i', 'pc-d-ptag you', '你'));
     if (player.isBot) nameWrap.append(el('i', 'pc-d-ptag bot', '电脑'));
-    if (record.winnerId === player.id) nameWrap.append(el('i', 'pc-d-ptag win', '和'));
+    if (isWinner) nameWrap.append(el('i', 'pc-d-ptag win', '和'));
     const deltaTone = player.delta > 0 ? 'plus' : player.delta < 0 ? 'minus' : 'zero';
     const deltaText =
       player.delta === 0 ? '±0' : player.delta > 0 ? `+${player.delta}` : `${player.delta}`;
@@ -3100,6 +3128,11 @@ export class Hud {
         let subText = '四家不输不赢';
         if (isDraw) {
           main.textContent = '荒牌流局';
+        } else if (record.winners && record.winners.length > 1) {
+          const names = record.winners.map((winner) => displayName(winner.winnerId)).join('、');
+          const fans = record.winners.map((winner) => winner.totalFan).join('/');
+          main.append(el('b', '', names), ` 一炮多响 · ${fans} 番`);
+          subText = record.discarderId ? `${displayName(record.discarderId)} 出牌` : '一炮多响';
         } else {
           const winnerName = displayName(record.winnerId);
           const method = record.winMethod === WinMethod.SelfDraw ? '自摸' : '点和';
@@ -3325,6 +3358,8 @@ export class Hud {
         this.playerRows.set(pid, { row, badge, name, dealerTag, dot, score });
       });
     }
+    const winDeltas =
+      allWinResults(view).length > 0 ? aggregateWinDeltas(allWinResults(view)) : null;
     order.forEach((pid, i) => {
       const refs = this.playerRows.get(pid);
       if (!refs) return;
@@ -3348,7 +3383,7 @@ export class Hud {
         scoreEl.textContent = totalScore > 0 ? `+${totalScore}` : `${totalScore}`;
         scoreEl.className = `player-score ${totalScore > 0 ? 'plus' : totalScore < 0 ? 'minus' : ''}`;
       } else {
-        const delta = view.winResult?.settlement.deltas[pid];
+        const delta = winDeltas?.[pid];
         if (typeof delta === 'number') {
           scoreEl.textContent = delta > 0 ? `+${delta}` : `${delta}`;
           scoreEl.className = `player-score ${delta > 0 ? 'plus' : delta < 0 ? 'minus' : ''}`;
@@ -3628,7 +3663,8 @@ export class Hud {
   ): void {
     if (this.resultVisible) return;
     const view = snap.view;
-    const win = view.winResult;
+    const wins = allWinResults(view);
+    const win = wins[0] ?? null;
     const draw = view.drawResult;
     if (!win && !draw) return;
     this.resultVisible = true;
@@ -3642,6 +3678,8 @@ export class Hud {
     this.resultHandGroups.innerHTML = '';
     this.modalTags.innerHTML = '';
     this.resultTopFan.classList.add('hidden');
+    this.modalBadgeLabel.textContent = '总番数';
+    this.modalBadgeUnit.textContent = '番';
 
     const order = view.playerOrder;
     this.modal.classList.toggle('is-draw', !win);
@@ -3653,26 +3691,38 @@ export class Hud {
     this.drawEmpty.classList.add('hidden');
 
     if (win) {
-      const winnerLabel = this.seatName(snap, win.winnerId);
-      const discarderLabel = win.discarderId === null ? null : this.seatName(snap, win.discarderId);
-      const isSelfDraw = win.winMethod === WinMethod.SelfDraw;
-      const methodLabel = isSelfDraw ? '自摸' : '点炮';
-      this.modalKicker.textContent = `本局结束 · ${methodLabel}`;
-      this.modalTitle.textContent = `${winnerLabel} 和牌`;
+      const multi = wins.length > 1;
+      const winnerNames = wins.map((item) => this.seatName(snap, item.winnerId));
+      const winnerIds = new Set(wins.map((item) => item.winnerId));
+      const deltas = aggregateWinDeltas(wins);
 
-      const analysis = win.analysis as unknown as {
+      type FanOccurrence = { fanCode?: string; name: string; points: number };
+      type WinAnalysis = {
         total?: number;
         nonFlowerTotal?: number;
         flowerPoints?: number;
-        occurrences?: Array<{ fanCode?: string; name: string; points: number }>;
+        occurrences?: Array<FanOccurrence>;
       };
-      const totalFan = analysis.total ?? win.settlement.totalFan;
-      const nonFlower = analysis.nonFlowerTotal;
-      const deltas = win.settlement.deltas;
+      const analyses = wins.map(
+        (item) => item.analysis as unknown as WinAnalysis,
+      );
+      const selfWinIndex = wins.findIndex((item) => item.winnerId === view.viewerId);
+      // a-hero 始终按当前玩家视角展示单家和牌信息：自己胡了展示自己，未胡则展示首位和牌者
+      const heroIndex = selfWinIndex >= 0 ? selfWinIndex : 0;
+      const heroWin = wins[heroIndex]!;
+      const heroAnalysis = analyses[heroIndex];
+      const heroName = winnerNames[heroIndex]!;
+      const heroDeltas = heroWin.settlement.deltas;
+      const discarderId = heroWin.discarderId;
+      const discarderLabel = discarderId === null ? null : this.seatName(snap, discarderId);
+      const isSelfDraw = heroWin.winMethod === WinMethod.SelfDraw;
+      const methodLabel = isSelfDraw ? '自摸' : '点炮';
+      this.modalKicker.textContent = `本局结束 · ${methodLabel}`;
+      this.modalTitle.textContent = `${heroName} 和牌`;
 
       // 单个番种超过 8 番时，取番数最大的一个额外展示在水墨 hero 区域
       let topFan: { name: string; points: number } | null = null;
-      for (const occ of analysis.occurrences ?? []) {
+      for (const occ of heroAnalysis?.occurrences ?? []) {
         if (occ.points <= 8) continue;
         if (!topFan || occ.points > topFan.points) {
           topFan = { name: normalizeFanName(occ.name), points: occ.points };
@@ -3685,22 +3735,30 @@ export class Hud {
       }
 
       // 顶部标签：和牌方式 / 牌型与花牌构成 / 付分说明
+      const totalFan = heroAnalysis?.total ?? heroWin.settlement.totalFan;
+      const nonFlower = heroAnalysis?.nonFlowerTotal;
       this.modalTags.append(el('span', 'a-tag is-hot', methodLabel));
       if (typeof nonFlower === 'number' && totalFan !== nonFlower) {
         this.modalTags.append(el('span', 'a-tag', `牌型 ${nonFlower} + 花牌 ${totalFan - nonFlower}`));
       }
       if (isSelfDraw) {
-        const payers = order.filter((pid) => pid !== win.winnerId);
-        const pays = payers.map((pid) => Math.max(0, -(deltas[pid] ?? 0)));
+        const payers = order.filter((pid) => pid !== heroWin.winnerId);
+        const pays = payers.map((pid) => Math.max(0, -(heroDeltas[pid] ?? 0)));
         const same = pays.every((p) => p === pays[0]);
         this.modalTags.append(
           el('span', 'a-tag', same ? `三家各付 ${pays[0] ?? 0} 分` : `三家共付 ${pays.reduce((s, p) => s + p, 0)} 分`),
         );
         this.settleSub.textContent = same ? '自摸 · 三家各付' : '自摸 · 按番结算';
       } else {
-        const pay = win.discarderId ? Math.max(0, -(deltas[win.discarderId] ?? 0)) : 0;
+        const pay = discarderId ? Math.max(0, -(heroDeltas[discarderId] ?? 0)) : 0;
         this.modalTags.append(el('span', 'a-tag', `放炮者付 ${pay} 分`));
-        this.settleSub.textContent = discarderLabel ? `点炮 · ${discarderLabel} 放炮` : '点炮';
+        this.settleSub.textContent = multi
+          ? discarderLabel
+            ? `一炮多响 · ${discarderLabel} 放炮`
+            : '一炮多响'
+          : discarderLabel
+            ? `点炮 · ${discarderLabel} 放炮`
+            : '点炮';
       }
 
       // 总番数徽章（滚动数字由 runResultCounts 驱动）
@@ -3737,36 +3795,58 @@ export class Hud {
         this.resultHandSec.classList.remove('hidden');
       }
 
-      // 番种明细
-      const grouped = new Map<string, { name: string; points: number; count: number }>();
-      for (const occ of analysis.occurrences ?? []) {
-        const key = `${occ.fanCode ?? occ.name}:${occ.name}`;
-        const existing = grouped.get(key);
-        if (existing) existing.count += 1;
-        else grouped.set(key, { name: normalizeFanName(occ.name), points: occ.points, count: 1 });
+      // 番种明细：一炮多响只展示自己胡牌的番种，不展示其他赢家的明细
+      const fanSections = multi
+        ? selfWinIndex >= 0
+          ? [
+              {
+                label: winnerNames[selfWinIndex] ?? this.seatName(snap, wins[selfWinIndex]!.winnerId),
+                totalFan: analyses[selfWinIndex]?.total ?? wins[selfWinIndex]!.settlement.totalFan,
+                occurrences: analyses[selfWinIndex]?.occurrences ?? [],
+              },
+            ]
+          : []
+        : [
+            {
+              label: winnerNames[0] ?? '',
+              totalFan: analyses[0]?.total ?? win.settlement.totalFan,
+              occurrences: analyses[0]?.occurrences ?? [],
+            },
+          ];
+      if (fanSections.length > 0) {
+        this.fanSub.textContent = `合计 ${fanSections[0]?.totalFan ?? 0} 番`;
+        for (const section of fanSections) {
+          if (multi) this.fanList.append(el('div', 'a-fan-winner', section.label));
+          const grouped = new Map<string, { name: string; points: number; count: number }>();
+          for (const occ of section.occurrences) {
+            const key = `${occ.fanCode ?? occ.name}:${occ.name}`;
+            const existing = grouped.get(key);
+            if (existing) existing.count += 1;
+            else grouped.set(key, { name: normalizeFanName(occ.name), points: occ.points, count: 1 });
+          }
+          const rows = [...grouped.values()].sort((a, b) => b.points * b.count - a.points * a.count);
+          if (rows.length === 0) {
+            this.fanList.append(el('div', 'a-empty', '无番种明细'));
+          } else {
+            rows.forEach((row, index) => {
+              const tier = row.points >= 4 ? 't-hi' : row.points >= 2 ? 't-mid' : 't-low';
+              const chip = el('span', `a-fan ${tier}`);
+              chip.style.setProperty('--i', String(index));
+              const nameWrap = el('span', '', row.name);
+              if (row.count > 1) nameWrap.append(el('em', '', `×${row.count}`));
+              chip.append(nameWrap, el('span', 'a-fan-pts', `${row.points * row.count} 番`));
+              this.fanList.append(chip);
+            });
+          }
+        }
+        this.fanSec.classList.remove('hidden');
       }
-      const rows = [...grouped.values()].sort((a, b) => b.points * b.count - a.points * a.count);
-      this.fanSub.textContent = `合计 ${totalFan} 番`;
-      if (rows.length === 0) {
-        this.fanList.append(el('div', 'a-empty', '无番种明细'));
-      } else {
-        rows.forEach((row, index) => {
-          const tier = row.points >= 4 ? 't-hi' : row.points >= 2 ? 't-mid' : 't-low';
-          const chip = el('span', `a-fan ${tier}`);
-          chip.style.setProperty('--i', String(index));
-          const nameWrap = el('span', '', row.name);
-          if (row.count > 1) nameWrap.append(el('em', '', `×${row.count}`));
-          chip.append(nameWrap, el('span', 'a-fan-pts', `${row.points * row.count} 番`));
-          this.fanList.append(chip);
-        });
-      }
-      this.fanSec.classList.remove('hidden');
 
-      // 结算四家
+      // 结算四家：一炮多响时各家与放炮者分别结算后汇总
       let idx = 0;
       for (const pid of order) {
-        const delta = win.settlement.deltas[pid] ?? 0;
-        const isWinner = pid === win.winnerId;
+        const delta = deltas[pid] ?? 0;
+        const isWinner = winnerIds.has(pid);
         const cardEl = el('div', `a-scard${isWinner ? ' is-winner' : ''}`);
         cardEl.style.setProperty('--i', String(idx));
         if (isWinner) cardEl.append(el('span', 'a-crown', '和牌'));

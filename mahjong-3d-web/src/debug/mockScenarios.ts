@@ -179,6 +179,8 @@ export enum MockScenarioId {
   DeclareTing = 'declare-ting',
   OtherTing = 'other-ting',
   DiscardWin = 'discard-win',
+  MultiWin = 'multi-win',
+  MultiWinTriple = 'multi-win-triple',
   SelfDraw = 'self-draw',
   BelowEight = 'below-eight',
   DrawGame = 'draw-game',
@@ -226,6 +228,16 @@ export const MOCK_SCENARIOS: readonly MockScenarioInfo[] = [
     declareTingPlayer: 'p2',
   },
   { id: MockScenarioId.DiscardWin, label: '胡（点炮）', description: '他家打出 7万，你的清一色可点和' },
+  {
+    id: MockScenarioId.MultiWin,
+    label: '一炮多响',
+    description: '上家打出 7万，你和对家同时可点和：点「胡」后两家一起和牌',
+  },
+  {
+    id: MockScenarioId.MultiWinTriple,
+    label: '一炮多响 · 三家胡',
+    description: '上家打出 7万，你、下家、对家三家同时可点和：点「胡」后三家一起和牌',
+  },
   { id: MockScenarioId.SelfDraw, label: '胡（自摸）', description: '轮到你出牌，清一色自摸和牌' },
   { id: MockScenarioId.BelowEight, label: '不足8番形似胡', description: '牌型已成但只有 4 番：开启「8 番起胡」时只给吃+解释；默认关闭时可胡并只按 4 番结算' },
   { id: MockScenarioId.DrawGame, label: '流局', description: '牌墙摸完，直接展示流局结算' },
@@ -336,6 +348,55 @@ export function buildMockScenario(id: MockScenarioId): McrRoundState {
       b.addPung('p0', '1m', 'p2');
       b.addPung('p0', '9m', 'p3');
       return buildDiscardClaim(b, '7m', 'p1', ['2m', '3m', '4m', '5m', '6m', '7m', '7m']);
+    }
+    case MockScenarioId.MultiWin: {
+      // p0 与 p2 同时听 7m 清一色：上家 p3 打出 7m 触发一炮多响
+      b.addPung('p0', '8m', 'p2');
+      b.addPung('p0', '9m', 'p3');
+      b.addPung('p2', '1m', 'p0');
+      b.addPung('p2', '2m', 'p3');
+      const discard = b.addDiscard('7m');
+      b.addFaces('p0', ['1m', '2m', '3m', '4m', '5m', '6m', '7m']);
+      b.addFaces('p2', ['3m', '4m', '5m', '6m', '7m', '7m', '8m']);
+      return b.build({
+        phase: RoundPhase.Claim,
+        activePlayerId: 'p3',
+        targets: { p0: 13, p1: 13, p2: 13, p3: 13 },
+        claimWindow: {
+          kind: ClaimWindowKind.Discard,
+          sourcePlayerId: 'p3',
+          tileId: discard.id,
+          meldIndex: null,
+          responses: {},
+        },
+        actionHistory: [{ type: ClientActionType.Discard, playerId: 'p3', tileId: discard.id }],
+      });
+    }
+    case MockScenarioId.MultiWinTriple: {
+      // p0 / p1 / p2 三家同时听 7m（混一色 + 碰碰胡）：上家 p3 打出 7m 触发三家一炮多响
+      b.addPung('p0', '1m', 'p2');
+      b.addPung('p0', '9m', 'p3');
+      b.addFaces('p0', ['E', 'E', 'E', 'S', 'S', 'S', '7m']);
+      b.addPung('p1', '1p', 'p0');
+      b.addPung('p1', '9p', 'p3');
+      b.addFaces('p1', ['W', 'W', 'W', 'N', 'N', 'N', '7m']);
+      b.addPung('p2', '1s', 'p0');
+      b.addPung('p2', '9s', 'p1');
+      b.addFaces('p2', ['C', 'C', 'C', 'F', 'F', 'F', '7m']);
+      const discard = b.addDiscard('7m');
+      return b.build({
+        phase: RoundPhase.Claim,
+        activePlayerId: 'p3',
+        targets: { p0: 13, p1: 13, p2: 13, p3: 13 },
+        claimWindow: {
+          kind: ClaimWindowKind.Discard,
+          sourcePlayerId: 'p3',
+          tileId: discard.id,
+          meldIndex: null,
+          responses: {},
+        },
+        actionHistory: [{ type: ClientActionType.Discard, playerId: 'p3', tileId: discard.id }],
+      });
     }
     case MockScenarioId.SelfDraw: {
       b.addPung('p0', '1m', 'p2');

@@ -87,6 +87,8 @@ export interface PlayerViewPayload {
   scoreboard: ScoreboardState;
   /** 仅结算时提供：和牌者的完整牌组（暗手、副露、花牌）。 */
   winningHand?: WinningHandInfo | null;
+  /** 仅结算时提供：一炮多响时全部和牌者的完整牌组。 */
+  winningHands?: WinningHandInfo[] | null;
   /** 仅结算时提供：牌墙上尚未被取走的剩余牌（供终局亮牌展示）。 */
   remainingWall?: McrPhysicalTile[];
   /** 仅结算时提供：所有玩家的手牌（供终局翻开全部手牌）。 */

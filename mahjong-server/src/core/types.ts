@@ -62,11 +62,18 @@ export interface PersistedPlayer {
   ready: boolean;
 }
 
+export interface HandWinnerRecord {
+  winnerId: string;
+  totalFan: number;
+}
+
 export interface HandRecord {
   index: number;
   endedAt: number;
   outcome: HandOutcome;
   winnerId: string | null;
+  /** 一炮多响：全部和牌者及各自番数，仅多响时存在 */
+  winners?: HandWinnerRecord[];
   discarderId: string | null;
   winMethod: WinMethod | null;
   totalFan: number;

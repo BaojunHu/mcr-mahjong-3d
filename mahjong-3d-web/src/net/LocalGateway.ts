@@ -9,6 +9,7 @@ import type {
   McrRoundPlayerView,
   McrRoundRejection,
   McrRoundState,
+  McrWinResult,
 } from 'miaoda-game-mcr-mahjong-rules';
 import {
   PROTOCOL_VERSION,
@@ -39,7 +40,7 @@ import {
 } from './enums';
 import { parseTileId } from '../rules/faces';
 import { applyFanGate, RELAXED_MIN_FAN, STANDARD_MIN_FAN } from '../rules/ruleGate';
-import { applyTingToView, canDeclareTing } from '../rules/ting';
+import { allWinResults, applyTingToView, canDeclareTing } from '../rules/ting';
 import { calcDealerTransition, planHandStart } from '../rules/windRound';
 
 export interface LocalGatewayOptions {
@@ -359,8 +360,13 @@ export class LocalGateway implements GameGateway {
 
   /** 每局结束后记录下一局的换庄/换圈/整盘结束结果。 */
   private updateDealerTransition(): void {
-    const win = this.state.winResult;
-    const winnerId = win?.winnerId ?? null;
+    const wins = allWinResults(this.state);
+    const winnerId =
+      wins.length === 0
+        ? null
+        : wins.some((win) => win.winnerId === this.dealerId)
+          ? this.dealerId
+          : wins[0]!.winnerId;
     const next = calcDealerTransition({
       windOrder: this.windOrder,
       dealerId: this.dealerId,
@@ -425,6 +431,10 @@ export class LocalGateway implements GameGateway {
     const baseView = applyTingToView(createMcrRoundPlayerView(this.state, this.viewerId), declaredTing);
     // 本局结束后公开所有副露（含暗杠牌面），供前端终局翻开全部手牌
     const view = finished ? { ...baseView, melds: this.buildRevealedMelds() } : baseView;
+    const winResults = allWinResults(this.state);
+    const winningHands = winResults
+      .map((win) => this.buildWinningHand(win))
+      .filter((hand): hand is NonNullable<GameSnapshot['winningHand']> => Boolean(hand));
     return {
       roomId: this.roomId,
       roundId: this.roundId,
@@ -447,7 +457,8 @@ export class LocalGateway implements GameGateway {
         minFan: this.requireEightFan ? STANDARD_MIN_FAN : RELAXED_MIN_FAN,
       },
       declaredTing,
-      winningHand: this.buildWinningHand(),
+      winningHand: winningHands[0] ?? null,
+      ...(winningHands.length > 1 ? { winningHands } : {}),
       ...(finished
         ? {
             remainingWall: this.state.wall.map((tile) => ({ ...tile })),
@@ -483,11 +494,15 @@ export class LocalGateway implements GameGateway {
     );
   }
 
-  private buildWinningHand(): GameSnapshot['winningHand'] {
-    const win = this.state.winResult;
+  private buildWinningHand(win: McrWinResult | null = this.state.winResult): GameSnapshot['winningHand'] {
     if (!win) return null;
+    const concealed = (this.state.hands[win.winnerId] ?? []).map((tile) => ({ ...tile }));
+    // 一炮多响时实体和牌张只归属最近的一家，其余赢家把和牌张补进暗手用于展示
+    if (!concealed.some((tile) => tile.id === win.winningTile.id)) {
+      concealed.push({ ...win.winningTile });
+    }
     return {
-      concealed: (this.state.hands[win.winnerId] ?? []).map((tile) => ({ ...tile })),
+      concealed,
       winningTileId: win.winningTile.id,
       melds: (this.state.melds[win.winnerId] ?? []).map((meld) => ({
         kind: meld.kind,

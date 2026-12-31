@@ -23,7 +23,7 @@ import {
 } from './enums.js';
 import { GameController } from './gameController.js';
 import type { ViewMeta } from './gameController.js';
-import { effectiveWinResult } from './ting.js';
+import { allWinResults, effectiveWinResults } from './ting.js';
 import type {
   ActionResultPayload,
   ClientAction,
@@ -695,29 +695,43 @@ export class RoomManager {
     const game = room.game;
     if (!game) return;
     const deltas = emptyScores();
-    const win = game.state.winResult
-      ? effectiveWinResult(game.state.winResult, game.state.playerOrder, [...game.tingPlayers])
-      : null;
-    if (win) {
-      for (const id of SEAT_IDS) {
-        const delta = win.settlement.deltas[id];
-        deltas[id] = typeof delta === 'number' ? delta : 0;
+    const wins = effectiveWinResults(
+      allWinResults(game.state),
+      game.state.playerOrder,
+      [...game.tingPlayers],
+    );
+    if (wins.length > 0) {
+      for (const win of wins) {
+        for (const id of SEAT_IDS) {
+          const delta = win.settlement.deltas[id];
+          if (typeof delta === 'number') deltas[id] = (deltas[id] ?? 0) + delta;
+        }
       }
       for (const id of SEAT_IDS) {
         room.scores[id] = (room.scores[id] ?? 0) + deltas[id];
       }
+      const primary = wins[0]!;
+      const dealerWon = wins.some((win) => win.winnerId === room.dealerId);
       room.history.push({
         index: room.handNumber,
         endedAt: this.deps.clock.now(),
         outcome: HandOutcome.Win,
-        winnerId: win.winnerId,
-        discarderId: win.discarderId,
-        winMethod: win.winMethod as WinMethod,
-        totalFan: win.settlement.totalFan,
+        winnerId: primary.winnerId,
+        ...(wins.length > 1
+          ? {
+              winners: wins.map((win) => ({
+                winnerId: win.winnerId,
+                totalFan: win.settlement.totalFan,
+              })),
+            }
+          : {}),
+        discarderId: primary.discarderId,
+        winMethod: primary.winMethod as WinMethod,
+        totalFan: primary.settlement.totalFan,
         deltas,
         scoresAfter: { ...room.scores },
       });
-      this.advanceDealerState(room, win.winnerId);
+      this.advanceDealerState(room, dealerWon ? room.dealerId : primary.winnerId);
       return;
     }
     room.history.push({

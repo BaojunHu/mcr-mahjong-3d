@@ -53,6 +53,15 @@ export function isDeclaredTing(declared: readonly string[] | undefined, playerId
   return Boolean(declared?.includes(playerId));
 }
 
+/** 取牌局全部和牌结果（一炮多响时包含全部赢家，否则仅单家和牌结果）。 */
+export function allWinResults(state: {
+  winResult: McrWinResult | null;
+  winResults?: readonly McrWinResult[];
+}): McrWinResult[] {
+  if (state.winResults && state.winResults.length > 0) return [...state.winResults];
+  return state.winResult ? [state.winResult] : [];
+}
+
 /** 若和牌者已听牌，补充「听牌 +1 番」并按新番数重算结算。 */
 export function effectiveWinResult(
   win: McrWinResult,
@@ -82,23 +91,36 @@ export function effectiveWinResult(
   };
 }
 
+/** 对全部和牌结果应用听牌加成。 */
+export function effectiveWinResults(
+  results: readonly McrWinResult[],
+  playerOrder: readonly string[],
+  declaredTing: readonly string[] | undefined,
+): McrWinResult[] {
+  return results.map((result) => effectiveWinResult(result, playerOrder, declaredTing));
+}
+
 /** 为视图应用听牌规则：听牌者只保留胡/自摸并可摸切，其余玩家看到听牌加成后的和牌结果。 */
 export function applyTingToView(
   view: McrRoundPlayerView,
   declaredTing: readonly string[] | undefined,
-  sharedWinResult?: McrWinResult | null,
+  sharedWinResults?: readonly McrWinResult[] | null,
 ): McrRoundPlayerView {
   const declared = declaredTing ?? [];
   if (declared.length === 0) return view;
   const viewerTing = isDeclaredTing(declared, view.viewerId);
   const legal = view.legalActions;
-  const winResult = view.winResult
-    ? sharedWinResult !== undefined
-      ? sharedWinResult
-      : effectiveWinResult(view.winResult, view.playerOrder, declared)
-    : null;
+  const rawResults = allWinResults(view);
+  const effectiveResults =
+    sharedWinResults && sharedWinResults.length > 0
+      ? [...sharedWinResults]
+      : effectiveWinResults(rawResults, view.playerOrder, declared);
+  const winResult = effectiveResults[0] ?? null;
+  const winFields = view.winResults?.length
+    ? { winResult, winResults: effectiveResults }
+    : { winResult };
   if (!viewerTing) {
-    return winResult === view.winResult ? view : { ...view, winResult };
+    return { ...view, ...winFields };
   }
   const winClaims = legal.claimOptions
     .filter((option): option is Extract<McrClaimOption, { kind: `${ClaimKind.Win}` }> => option.kind === ClaimKind.Win)
@@ -112,7 +134,7 @@ export function applyTingToView(
         : [];
   return {
     ...view,
-    winResult,
+    ...winFields,
     legalActions: {
       ...legal,
       selfDrawAnalysis: legal.selfDrawAnalysis ? applyTingFanToAnalysis(legal.selfDrawAnalysis) : null,

@@ -30,6 +30,13 @@ export interface MatchHistoryPlayer {
   delta: number;
 }
 
+/** 一炮多响时的一位和牌者摘要 */
+export interface MatchHistoryWinner {
+  id: string;
+  name: string;
+  totalFan: number;
+}
+
 /** 个人中心「对局记录」单条数据：一局从开局到结算的完整摘要 */
 export interface MatchHistoryRecord {
   /** 以 roundId 去重 */
@@ -46,6 +53,8 @@ export interface MatchHistoryRecord {
   outcome: HandOutcome;
   winnerId: string | null;
   winnerName: string | null;
+  /** 一炮多响：全部和牌者，仅多响时存在 */
+  winners?: MatchHistoryWinner[];
   winMethod: WinMethod | null;
   discarderId: string | null;
   discarderName: string | null;

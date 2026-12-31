@@ -13,7 +13,7 @@ import type {
 } from 'miaoda-game-mcr-mahjong-rules';
 import type { Clock } from '../ports/clock.js';
 import { applyFanGate } from './fanGate.js';
-import { applyTingToView, canDeclareTing as canDeclareTingState, effectiveWinResult } from './ting.js';
+import { applyTingToView, canDeclareTing as canDeclareTingState, allWinResults, effectiveWinResults } from './ting.js';
 import { ClientActionType, ErrorCode, RejectionCode, Wind } from './enums.js';
 import { RULES_VERSION, toMcrRoundAction } from './protocol.js';
 import type { ClientAction, PlayerViewPayload, ProjectedRuleEvent } from './protocol.js';
@@ -57,8 +57,10 @@ export interface SharedViewData {
   discardsByPlayer: Record<string, McrPhysicalTile[]>;
   flowersByPlayer: Record<string, McrPhysicalTile[]>;
   winningHand: WinningHandInfo | null;
+  /** 一炮多响：全部和牌者的牌组，仅多响时存在 */
+  winningHands?: WinningHandInfo[];
   /** 已听牌时的和牌加成结果；无需计算时为 undefined */
-  effectiveWinResult?: McrWinResult | null;
+  effectiveWinResults?: McrWinResult[];
   remainingWall?: McrPhysicalTile[];
   revealedHands?: Record<string, McrPhysicalTile[]>;
 }
@@ -68,16 +70,24 @@ export function buildSharedViewData(
   declaredTing?: readonly string[],
 ): SharedViewData {
   const finished = Boolean(state.winResult || state.drawResult);
+  const winResults = allWinResults(state);
   const shared: SharedViewData = {
     finished,
     discardsByPlayer: deriveDiscards(state),
     flowersByPlayer: deriveFlowers(state),
-    winningHand: buildWinningHand(state),
+    winningHand: buildWinningHand(state, winResults[0] ?? null),
+    ...(winResults.length > 1
+      ? {
+          winningHands: winResults
+            .map((win) => buildWinningHand(state, win))
+            .filter((hand): hand is WinningHandInfo => Boolean(hand)),
+        }
+      : {}),
   };
   if (finished) {
-    if (state.winResult && declaredTing && declaredTing.length > 0) {
-      shared.effectiveWinResult = effectiveWinResult(
-        state.winResult,
+    if (winResults.length > 0 && declaredTing && declaredTing.length > 0) {
+      shared.effectiveWinResults = effectiveWinResults(
+        winResults,
         state.playerOrder,
         declaredTing,
       );
@@ -170,7 +180,7 @@ export class GameController {
     const baseView = applyTingToView(
       createMcrRoundPlayerView(state, viewerId),
       meta.tingPlayers,
-      sharedData.effectiveWinResult,
+      sharedData.effectiveWinResults,
     );
     // 本局结束后公开所有副露（含暗杠牌面），供前端终局翻开全部手牌
     const view = finished
@@ -216,6 +226,7 @@ export class GameController {
       scoreboard: meta.scoreboard,
       declaredTing: [...(meta.tingPlayers ?? [])],
       winningHand: sharedData.winningHand,
+      ...(sharedData.winningHands ? { winningHands: sharedData.winningHands } : {}),
       ...(finished
         ? {
             remainingWall: sharedData.remainingWall,
@@ -246,13 +257,20 @@ export class GameController {
 }
 
 /** 结算时构造和牌者牌组：暗手（含和牌张）+ 副露 + 花牌，供前端结算画面展示。 */
-export function buildWinningHand(state: McrRoundState): WinningHandInfo | null {
-  const win = state.winResult;
+export function buildWinningHand(
+  state: McrRoundState,
+  win: McrWinResult | null = state.winResult,
+): WinningHandInfo | null {
   if (!win) return null;
   const hand = state.hands[win.winnerId] ?? [];
+  const concealed = hand.map((tile) => ({ ...tile }));
+  // 一炮多响时实体和牌张只归属最近的一家，其余赢家把和牌张补进暗手用于展示
+  if (!concealed.some((tile) => tile.id === win.winningTile.id)) {
+    concealed.push({ ...win.winningTile });
+  }
   const melds = state.melds[win.winnerId] ?? [];
   return {
-    concealed: hand.map((tile) => ({ ...tile })),
+    concealed,
     winningTileId: win.winningTile.id,
     melds: melds.map((meld) => ({
       kind: meld.kind,

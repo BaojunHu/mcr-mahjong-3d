@@ -6,11 +6,12 @@ import {
   isMcrStructureTile,
   type McrPhysicalTile,
 } from 'miaoda-game-mcr-mahjong-analysis-core';
-import { createMcrRound, type McrRoundState } from 'miaoda-game-mcr-mahjong-rules';
+import { createMcrRound, type McrClaimOption, type McrRoundState } from 'miaoda-game-mcr-mahjong-rules';
 import { FakeClock } from '../../src/adapters/memory/fakeClock.js';
 import { MemorySnapshotStore } from '../../src/adapters/memory/memorySnapshotStore.js';
 import {
   ClaimKind,
+  ClaimWindowKind,
   ClientActionType,
   MeldKind,
   RoomStatus,
@@ -126,9 +127,9 @@ interface ConflictHarness {
   ): ActionResultPayload;
 }
 
-function startConflictRoom(): ConflictHarness {
+function startConflictRoom(state: McrRoundState = buildConflictState()): ConflictHarness {
   const clock = new FakeClock();
-  const game = new ScriptedGameController(clock, buildConflictState());
+  const game = new ScriptedGameController(clock, state);
   const inbox = new Map<string, SentMessage[]>();
   const notifier: RoomNotifier = {
     roomListChanged: () => {},
@@ -346,5 +347,251 @@ describe('吃 / 碰 / 胡 冲突场景（四筒）', () => {
     const next = h.view('p0');
     expect(next.view.activePlayerId).toBe('p3');
     expect(next.view.phase).toBe(RoundPhase.Draw);
+  });
+});
+
+/** 构造一炮多响牌局：上家 p3 打出 7m，p0 与对家 p2 同时可点和（均为清一色）。 */
+function buildMultiWinState(): McrRoundState {
+  const template = createMcrRound({
+    playerIds: [...PLAYER_IDS],
+    seed: 20261231,
+    roundWind: Wind.East,
+    dealerId: 'p0',
+  });
+  const pool = [...createMcrTileSet()];
+  const take = (face: string): McrPhysicalTile => {
+    const index = pool.findIndex((tile) => tile.face === face);
+    if (index < 0) throw new Error(`构造一炮多响牌局缺少 ${face}`);
+    return pool.splice(index, 1)[0]!;
+  };
+  const takeAll = (faces: readonly string[]): McrPhysicalTile[] => faces.map(take);
+  const makePung = (face: string, from: SeatId) => {
+    const tiles = takeAll([face, face, face]);
+    return {
+      kind: MeldKind.Pung,
+      exposure: 'melded' as const,
+      tiles,
+      claimedTileId: tiles[0]!.id,
+      fromPlayerId: from,
+    };
+  };
+  const melds = {
+    p0: [makePung('8m', 'p2'), makePung('9m', 'p3')],
+    p1: [],
+    p2: [makePung('1m', 'p0'), makePung('2m', 'p3')],
+    p3: [],
+  };
+  const discard = take('7m');
+  const hands: Record<SeatId, McrPhysicalTile[]> = {
+    p0: takeAll(['1m', '2m', '3m', '4m', '5m', '6m', '7m']),
+    p1: [],
+    p2: takeAll(['3m', '4m', '5m', '6m', '7m', '7m', '8m']),
+    p3: [],
+  };
+  const takeStructure = (): McrPhysicalTile => {
+    const index = pool.findIndex((tile) => isMcrStructureTile(tile.face));
+    if (index < 0) throw new Error('构造一炮多响牌局余牌不足');
+    return pool.splice(index, 1)[0]!;
+  };
+  for (const seat of ['p1', 'p3'] as const) {
+    while (hands[seat].length < 13) hands[seat].push(takeStructure());
+  }
+  const flowers: Record<SeatId, McrPhysicalTile[]> = { p0: [], p1: [], p2: [], p3: [] };
+  pool
+    .filter((tile) => isMcrFlowerTile(tile.face))
+    .forEach((tile, index) => {
+      flowers[index % 2 === 0 ? 'p1' : 'p3'].push(tile);
+    });
+  const wall = pool.filter((tile) => isMcrStructureTile(tile.face));
+  return {
+    ...template,
+    hands,
+    flowers,
+    melds,
+    discardPile: [discard],
+    wall,
+    phase: RoundPhase.Claim,
+    activePlayerId: 'p3',
+    drewThisTurn: false,
+    lastDrawnTileId: null,
+    turnSource: null,
+    pendingFlowerTileId: null,
+    claimWindow: {
+      kind: ClaimWindowKind.Discard,
+      sourcePlayerId: 'p3',
+      tileId: discard.id,
+      meldIndex: null,
+      responses: {},
+    },
+    winResult: null,
+    drawResult: null,
+    actionHistory: [{ type: ClientActionType.Discard, playerId: 'p3', tileId: discard.id }],
+  };
+}
+
+describe('一炮多响（多家同时和同一张弃牌）', () => {
+  it('p0 与对家 p2 同时点和 7m：两家都算和牌、分别结算、记分汇总', () => {
+    const h = startConflictRoom(buildMultiWinState());
+    const p0View = h.view('p0');
+    const p2View = h.view('p2');
+    expect(p0View.view.phase).toBe(RoundPhase.Claim);
+    expect(p2View.view.phase).toBe(RoundPhase.Claim);
+    const p0Win = p0View.view.legalActions.claimOptions.find((option) => option.kind === ClaimKind.Win);
+    const p2Win = p2View.view.legalActions.claimOptions.find((option) => option.kind === ClaimKind.Win);
+    expect(p0Win).toBeTruthy();
+    expect(p2Win).toBeTruthy();
+
+    expect(h.submit('p0', ClientActionType.ClaimDiscard, { option: p0Win }).ok).toBe(true);
+    expect(h.submit('p1', ClientActionType.PassClaim).ok).toBe(true);
+    expect(h.submit('p2', ClientActionType.ClaimDiscard, { option: p2Win }).ok).toBe(true);
+
+    const finished = h.view('p0');
+    expect(finished.view.phase).toBe(RoundPhase.Finished);
+    const results = finished.view.winResults;
+    expect(results).toHaveLength(2);
+    expect(results?.map((result) => result.winnerId)).toEqual(['p0', 'p2']);
+    expect(finished.view.winResult?.winnerId).toBe('p0');
+    expect(results?.every((result) => result.discarderId === 'p3' && result.winMethod === 'discard')).toBe(true);
+    expect(finished.winningHands).toHaveLength(2);
+    expect(finished.winningHands?.every((hand) => hand.concealed.length === 8)).toBe(true);
+    expect(finished.winningHand?.concealed).toHaveLength(8);
+
+    // 两家分别与放炮者 p3 结算，分数汇总后仍为零和
+    const expectedDeltas: Record<SeatId, number> = { p0: 0, p1: 0, p2: 0, p3: 0 };
+    for (const result of results ?? []) {
+      expect(result.settlement.totalFan).toBeGreaterThanOrEqual(8);
+      for (const id of PLAYER_IDS) expectedDeltas[id] += result.settlement.deltas[id] ?? 0;
+    }
+    expect(expectedDeltas.p0).toBeGreaterThan(0);
+    expect(expectedDeltas.p2).toBeGreaterThan(0);
+    expect(expectedDeltas.p3).toBe(-(expectedDeltas.p0 + expectedDeltas.p2));
+    expect(expectedDeltas.p1).toBe(0);
+    expect(Object.values(expectedDeltas).reduce((sum, value) => sum + value, 0)).toBe(0);
+
+    const roomState = h.roomState('p0');
+    expect(roomState?.status).toBe(RoomStatus.Finished);
+    expect(roomState?.scores.p0).toBe(expectedDeltas.p0);
+    expect(roomState?.scores.p2).toBe(expectedDeltas.p2);
+    expect(roomState?.scores.p3).toBe(expectedDeltas.p3);
+  });
+});
+
+/** 构造三家一炮多响牌局：上家 p3 打出 7m，p0 / p1 / p2 三家同时可点和（均为混一色 + 碰碰胡）。 */
+function buildTripleWinState(): McrRoundState {
+  const template = createMcrRound({
+    playerIds: [...PLAYER_IDS],
+    seed: 20261232,
+    roundWind: Wind.East,
+    dealerId: 'p0',
+  });
+  const pool = [...createMcrTileSet()];
+  const take = (face: string): McrPhysicalTile => {
+    const index = pool.findIndex((tile) => tile.face === face);
+    if (index < 0) throw new Error(`构造三家一炮多响牌局缺少 ${face}`);
+    return pool.splice(index, 1)[0]!;
+  };
+  const takeAll = (faces: readonly string[]): McrPhysicalTile[] => faces.map(take);
+  const makePung = (face: string, from: SeatId) => {
+    const tiles = takeAll([face, face, face]);
+    return {
+      kind: MeldKind.Pung,
+      exposure: 'melded' as const,
+      tiles,
+      claimedTileId: tiles[0]!.id,
+      fromPlayerId: from,
+    };
+  };
+  const melds = {
+    p0: [makePung('1m', 'p2'), makePung('9m', 'p3')],
+    p1: [makePung('1p', 'p0'), makePung('9p', 'p3')],
+    p2: [makePung('1s', 'p0'), makePung('9s', 'p1')],
+    p3: [],
+  };
+  const discard = take('7m');
+  const hands: Record<SeatId, McrPhysicalTile[]> = {
+    p0: takeAll(['E', 'E', 'E', 'S', 'S', 'S', '7m']),
+    p1: takeAll(['W', 'W', 'W', 'N', 'N', 'N', '7m']),
+    p2: takeAll(['C', 'C', 'C', 'F', 'F', 'F', '7m']),
+    p3: [],
+  };
+  const takeStructure = (): McrPhysicalTile => {
+    const index = pool.findIndex((tile) => isMcrStructureTile(tile.face));
+    if (index < 0) throw new Error('构造三家一炮多响牌局余牌不足');
+    return pool.splice(index, 1)[0]!;
+  };
+  while (hands.p3.length < 13) hands.p3.push(takeStructure());
+  const flowers: Record<SeatId, McrPhysicalTile[]> = { p0: [], p1: [], p2: [], p3: [] };
+  pool
+    .filter((tile) => isMcrFlowerTile(tile.face))
+    .forEach((tile, index) => {
+      flowers[index % 2 === 0 ? 'p1' : 'p3'].push(tile);
+    });
+  const wall = pool.filter((tile) => isMcrStructureTile(tile.face));
+  return {
+    ...template,
+    hands,
+    flowers,
+    melds,
+    discardPile: [discard],
+    wall,
+    phase: RoundPhase.Claim,
+    activePlayerId: 'p3',
+    drewThisTurn: false,
+    lastDrawnTileId: null,
+    turnSource: null,
+    pendingFlowerTileId: null,
+    claimWindow: {
+      kind: ClaimWindowKind.Discard,
+      sourcePlayerId: 'p3',
+      tileId: discard.id,
+      meldIndex: null,
+      responses: {},
+    },
+    winResult: null,
+    drawResult: null,
+    actionHistory: [{ type: ClientActionType.Discard, playerId: 'p3', tileId: discard.id }],
+  };
+}
+
+describe('一炮多响（三家同时和同一张弃牌）', () => {
+  it('p0 / p1 / p2 三家同时点和 7m：三家都算和牌、分别结算、记分汇总', () => {
+    const h = startConflictRoom(buildTripleWinState());
+    const claims: Array<{ id: SeatId; option: McrClaimOption }> = [];
+    for (const id of ['p0', 'p1', 'p2'] as const) {
+      const view = h.view(id).view;
+      expect(view.phase).toBe(RoundPhase.Claim);
+      const option = view.legalActions.claimOptions.find((item) => item.kind === ClaimKind.Win);
+      expect(option).toBeTruthy();
+      claims.push({ id, option });
+    }
+    for (const { id, option } of claims) {
+      expect(h.submit(id, ClientActionType.ClaimDiscard, { option }).ok).toBe(true);
+    }
+
+    const finished = h.view('p3');
+    expect(finished.view.phase).toBe(RoundPhase.Finished);
+    const results = finished.view.winResults;
+    expect(results).toHaveLength(3);
+    expect(results?.map((result) => result.winnerId)).toEqual(['p0', 'p1', 'p2']);
+    expect(finished.winningHands).toHaveLength(3);
+    expect(finished.winningHands?.every((hand) => hand.concealed.length === 8)).toBe(true);
+
+    // 三家分别与放炮者 p3 结算，分数汇总后仍为零和
+    const expectedDeltas: Record<SeatId, number> = { p0: 0, p1: 0, p2: 0, p3: 0 };
+    for (const result of results ?? []) {
+      expect(result.settlement.totalFan).toBeGreaterThanOrEqual(8);
+      for (const id of PLAYER_IDS) expectedDeltas[id] += result.settlement.deltas[id] ?? 0;
+    }
+    expect(expectedDeltas.p0).toBeGreaterThan(0);
+    expect(expectedDeltas.p1).toBeGreaterThan(0);
+    expect(expectedDeltas.p2).toBeGreaterThan(0);
+    expect(expectedDeltas.p3).toBe(-(expectedDeltas.p0 + expectedDeltas.p1 + expectedDeltas.p2));
+
+    const roomState = h.roomState('p3');
+    expect(roomState?.status).toBe(RoomStatus.Finished);
+    expect(roomState?.scores.p0).toBe(expectedDeltas.p0);
+    expect(roomState?.scores.p1).toBe(expectedDeltas.p1);
+    expect(roomState?.scores.p2).toBe(expectedDeltas.p2);
+    expect(roomState?.scores.p3).toBe(expectedDeltas.p3);
   });
 });
