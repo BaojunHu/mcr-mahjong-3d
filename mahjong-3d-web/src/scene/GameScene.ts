@@ -98,8 +98,18 @@ const AMBIENT_MOTE_HEIGHT = 5.2;
 const ACTIVE_FRAME_INTERVAL_MS = 1000 / 60;
 /** 完全静止后环境氛围降频到的帧间隔（约 15fps，缓慢云雾/光尘无需 30fps 持续绘制） */
 const IDLE_FRAME_INTERVAL_MS = 1000 / 15;
-/** 无交互/无动画持续多久后进入低帧率模式 */
-const IDLE_DELAY_MS = 1200;
+/** 无交互/无动画持续多久后进入低帧率模式（快照触发后无补间不再长时间保持 60fps） */
+const IDLE_DELAY_MS = 250;
+/** 移动端像素比上限：DPR 3 设备封顶到 2 仍会产生过多像素，限制到 1.5 降低填充压力 */
+const MOBILE_MAX_PIXEL_RATIO = 1.5;
+const DESKTOP_MAX_PIXEL_RATIO = 2;
+
+function resolvePixelRatio(): number {
+  const dpr = window.devicePixelRatio || 1;
+  const coarsePointer = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+  const mobileUa = /iPhone|iPad|iPod|Android|Mobile/i.test(navigator.userAgent);
+  return Math.min(dpr, coarsePointer || mobileUa ? MOBILE_MAX_PIXEL_RATIO : DESKTOP_MAX_PIXEL_RATIO);
+}
 /** 悬浮命中的节流间隔 */
 const HOVER_PICK_INTERVAL_MS = 50;
 /** 性能诊断日志聚合窗口（毫秒） */
@@ -282,7 +292,7 @@ export class GameScene {
       antialias: true,
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(resolvePixelRatio());
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.NeutralToneMapping;
     this.renderer.toneMappingExposure = 1.02;
@@ -625,13 +635,15 @@ export class GameScene {
         float fbm2(vec2 p) {
           float v = 0.0;
           float amp = 0.5;
+          float norm = 0.0;
           mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
-          for (int i = 0; i < 5; i++) {
+          for (int i = 0; i < 3; i++) {
             v += amp * noise2(p);
+            norm += amp;
             p = rot * p * 2.03;
             amp *= 0.5;
           }
-          return v;
+          return v / norm;
         }
         void main() {
           float t = uTime * 0.022;
@@ -641,7 +653,7 @@ export class GameScene {
           float warpY = fbm2(p * 1.35 + vec2(3.4, t * 0.8));
           vec2 warped = p + vec2(warpX - 0.5, warpY - 0.5) * vec2(2.1, 1.25);
           float cloud = fbm2(warped + vec2(t * 1.5, t * 0.35));
-          float detail = fbm2(warped * 2.2 - vec2(t * 1.1, 0.6));
+          float detail = noise2(warped * 2.2 - vec2(t * 1.1, 0.6));
           float body = smoothstep(0.36, 0.7, cloud) * (0.62 + 0.38 * detail);
           float env = smoothstep(0.34, 0.6, vUv.y) * smoothstep(1.0, 0.74, vUv.y);
           float alpha = body * env * 0.62;
@@ -853,14 +865,14 @@ export class GameScene {
           float t = uTime * 0.045;
 
           // 近桌底色：玉青与暖霞随方位缓慢变化
-          float az = atan(vWorld.y, vWorld.x);
-          vec3 nearCol = mix(uMistA, uMistB, 0.45 + 0.25 * sin(az * 2.0 + t * 3.0));
+          vec2 dir = vWorld / max(r, 0.0001);
+          float nearTone = 0.45 + 0.25 * sin(dir.x * dir.y * 4.0 + t * 3.0);
+          vec3 nearCol = mix(uMistA, uMistB, nearTone);
           vec3 col = mix(nearCol, uHorizon, smoothstep(7.0, 22.0, r));
 
           // 大块流动薄雾
-          float w1 = sin(p.x * 1.6 + t * 1.8 + sin(p.y * 1.3 - t * 1.2) * 1.5)
-            * cos(p.y * 1.7 - t * 1.1 + sin(p.x * 1.2 + t) * 1.2);
-          float w2 = sin(p.y * 1.4 + p.x * 0.9 - t * 1.3 + sin(p.x * 2.0 + t * 0.7) * 1.4);
+          float w1 = sin(p.x * 1.6 + t * 1.8) * cos(p.y * 1.7 - t * 1.1);
+          float w2 = sin(p.y * 1.4 + p.x * 0.9 - t * 1.3 + sin(p.x * 1.2 + t * 0.7) * 1.2);
           float nearFade = smoothstep(24.0, 6.0, r);
           col = mix(col, uMistA, smoothstep(0.35, 0.95, w1) * 0.36 * nearFade);
           col = mix(col, uMistB, smoothstep(0.45, 0.98, w2) * 0.3 * nearFade);
@@ -868,7 +880,9 @@ export class GameScene {
 
           // 从牌桌向外扩散的柔和水波
           float ripple = sin(r * 1.15 - uTime * 0.85) * 0.5 + 0.5;
-          col += vec3(1.0, 0.97, 0.9) * pow(ripple, 6.0) * 0.045 * smoothstep(18.0, 3.0, r);
+          float ripple2 = ripple * ripple;
+          float rippleGlow = ripple2 * ripple2 * ripple2;
+          col += vec3(1.0, 0.97, 0.9) * rippleGlow * 0.045 * smoothstep(18.0, 3.0, r);
 
           // 远处融入地平线暖雾，并在牌桌外圈渐隐，露出后方的山水远景
           col = mix(col, uHorizon, smoothstep(20.0, 40.0, r));
@@ -1231,7 +1245,7 @@ export class GameScene {
     const el = this.canvas.parentElement ?? document.body;
     const w = Math.max(1, el.clientWidth || window.innerWidth);
     const h = Math.max(1, el.clientHeight || window.innerHeight);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(resolvePixelRatio());
     this.renderer.setSize(w, h, false);
     const resizeKey = `${w}x${h}@${this.renderer.getPixelRatio()}`;
     if (resizeKey !== this.lastResizeLogKey) {
@@ -2040,6 +2054,7 @@ export class GameScene {
     // 选中光环/落点提示仍在脉动时保持流畅帧率
     if (this.selectionRing.visible || this.dropHint.visible) return false;
     if (this.elapsed - this.diceShakeStart < 1.0) return false;
+    if (this.discardMarker.visible && this.markerPop < 1) return false;
     return now - this.lastActivityAt > IDLE_DELAY_MS;
   }
 
