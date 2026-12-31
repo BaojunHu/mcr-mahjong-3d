@@ -694,6 +694,13 @@ export class Hud {
       this.closeMenu();
       this.togglePort();
     });
+    const btnCopyLogs = el('button', 'menu-item copy-logs-btn', '复制日志');
+    btnCopyLogs.type = 'button';
+    btnCopyLogs.title = '复制本次运行期间的性能与调试日志';
+    btnCopyLogs.addEventListener('click', () => {
+      this.closeMenu();
+      void this.copyDebugLogs();
+    });
     this.btnLeaveMatch = el('button', 'menu-item danger hidden leave-match-btn', '离开对局');
     this.btnLeaveMatch.type = 'button';
     this.btnLeaveMatch.title = '离开当前对局并退出房间';
@@ -754,6 +761,7 @@ export class Hud {
       mockBtn,
       this.viewDebugToggleBtn,
       this.btnPort,
+      btnCopyLogs,
     );
     menuBody.append(groupPlay, groupSystem);
     this.menuDrawer.append(menuHead, menuBody);
@@ -4047,7 +4055,9 @@ export class Hud {
       area.style.top = '-1000px';
       area.style.opacity = '0';
       document.body.append(area);
+      area.focus();
       area.select();
+      area.setSelectionRange(0, text.length);
       const copied = document.execCommand('copy');
       area.remove();
       return copied;

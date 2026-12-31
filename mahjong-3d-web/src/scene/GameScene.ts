@@ -102,6 +102,14 @@ const IDLE_FRAME_INTERVAL_MS = 1000 / 15;
 const IDLE_DELAY_MS = 1200;
 /** 悬浮命中的节流间隔 */
 const HOVER_PICK_INTERVAL_MS = 50;
+/** 性能诊断日志聚合窗口（毫秒） */
+const PERF_LOG_INTERVAL_MS = 2000;
+/** 活动状态下超过该间隔视为掉帧 */
+const PERF_LONG_FRAME_MS = 25;
+
+function roundMs(value: number): number {
+  return Math.round(value * 10) / 10;
+}
 
 const SCENERY_ASPECT = 16 / 9;
 const BIRD_ASPECT = 160 / 96;
@@ -251,6 +259,19 @@ export class GameScene {
   private lastRenderAt = 0;
   private lastActivityAt = 0;
   private lastHoverPickAt = 0;
+  /** 性能诊断：按固定窗口聚合实际渲染帧间隔、JS 耗时与绘制统计 */
+  private perfWindowStart = 0;
+  private perfActiveFrames = 0;
+  private perfIdleFrames = 0;
+  private perfActiveGapSum = 0;
+  private perfActiveGapCount = 0;
+  private perfMaxGapMs = 0;
+  private perfLongFrames = 0;
+  private perfWorkSum = 0;
+  private perfMaxWorkMs = 0;
+  private perfLastFrameStart = 0;
+  private perfLastFrameIdle = false;
+  private lastResizeLogKey = '';
   /** 当前仍在播放补间的牌，静止牌不再每帧遍历更新落影 */
   private readonly activeViews = new Set<TileView>();
 
@@ -267,6 +288,8 @@ export class GameScene {
     this.renderer.toneMappingExposure = 1.02;
     this.renderer.setClearColor(COLORS.horizon, 1);
     this.renderer.autoClear = false;
+    // 手动重置绘制统计，确保背景与主场景两个 pass 的 draw call 都被累计
+    this.renderer.info.autoReset = false;
 
     this.scene = new THREE.Scene();
     this.scene.fog = new THREE.Fog(COLORS.horizon, 15, 38);
@@ -384,7 +407,10 @@ export class GameScene {
 
     this.bindPointer();
     this.bindResize();
+    this.canvas.addEventListener('webglcontextlost', this.onContextLost);
+    this.canvas.addEventListener('webglcontextrestored', this.onContextRestored);
     this.resize();
+    this.logPerfDevice();
     this.lastActivityAt = performance.now();
     this.rafId = requestAnimationFrame(this.frame);
   }
@@ -783,6 +809,7 @@ export class GameScene {
   }
 
   private renderFrame(): void {
+    this.renderer.info.reset();
     this.renderer.clear();
     if (this.backdropScene && this.backdropCamera) {
       this.renderer.render(this.backdropScene, this.backdropCamera);
@@ -1185,6 +1212,7 @@ export class GameScene {
   }
 
   private onVisibility = (): void => {
+    debugLog('perf.visibility', document.hidden ? 'hidden' : 'visible');
     if (document.hidden) {
       if (this.idleTimer !== null) {
         window.clearTimeout(this.idleTimer);
@@ -1205,11 +1233,134 @@ export class GameScene {
     const h = Math.max(1, el.clientHeight || window.innerHeight);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(w, h, false);
+    const resizeKey = `${w}x${h}@${this.renderer.getPixelRatio()}`;
+    if (resizeKey !== this.lastResizeLogKey) {
+      this.lastResizeLogKey = resizeKey;
+      debugLog('perf.resize', {
+        css: `${w}x${h}`,
+        canvas: `${this.canvas.width}x${this.canvas.height}`,
+        pixelRatio: this.renderer.getPixelRatio(),
+        windowDpr: window.devicePixelRatio,
+        screen: `${window.screen.width}x${window.screen.height}`,
+      });
+    }
     this.camera.aspect = w / h;
     this.fitCamera();
     this.layoutBackdrop();
     this.lastActivityAt = performance.now();
     this.lastRenderAt = performance.now();
+    this.renderFrame();
+  };
+
+  /** 页面启动时记录一次设备、WebGL 与像素比信息，便于定位机型相关卡顿 */
+  private logPerfDevice(): void {
+    const gl = this.renderer.getContext();
+    let gpu = 'unknown';
+    let vendor = 'unknown';
+    try {
+      const debugInfo = gl.getExtension('WEBGL_debug_renderer_info');
+      if (debugInfo) {
+        gpu = String(gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL) ?? 'unknown');
+        vendor = String(gl.getParameter(debugInfo.UNMASKED_VENDOR_WEBGL) ?? 'unknown');
+      } else {
+        gpu = String(gl.getParameter(gl.RENDERER) ?? 'unknown');
+        vendor = String(gl.getParameter(gl.VENDOR) ?? 'unknown');
+      }
+    } catch {
+      // 部分 WebView 禁用调试扩展，保留 unknown
+    }
+    const navigatorWithMemory = navigator as Navigator & { deviceMemory?: number };
+    debugLog('perf.device', {
+      ua: navigator.userAgent,
+      platform: navigator.platform,
+      pixelRatio: this.renderer.getPixelRatio(),
+      windowDpr: window.devicePixelRatio,
+      screen: `${window.screen.width}x${window.screen.height}`,
+      viewport: `${window.innerWidth}x${window.innerHeight}`,
+      canvas: `${this.canvas.width}x${this.canvas.height}`,
+      cores: navigator.hardwareConcurrency ?? null,
+      deviceMemoryGb: navigatorWithMemory.deviceMemory ?? null,
+      webgl: gl.getParameter(gl.VERSION),
+      glsl: gl.getParameter(gl.SHADING_LANGUAGE_VERSION),
+      maxTextureSize: gl.getParameter(gl.MAX_TEXTURE_SIZE),
+      gpu,
+      vendor,
+      nativeHost: Boolean(window.MahjongHost),
+      standalone: window.matchMedia?.('(display-mode: standalone)').matches ?? false,
+      reducedMotion: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false,
+    });
+  }
+
+  /** 聚合每个窗口内的真实渲染帧间隔、JS 耗时与绘制统计，按固定周期写入日志 */
+  private recordPerfFrame(frameStart: number, frameEnd: number, idle: boolean): void {
+    if (this.perfWindowStart === 0) this.perfWindowStart = frameEnd;
+    if (idle) {
+      this.perfIdleFrames += 1;
+    } else {
+      this.perfActiveFrames += 1;
+      if (this.perfLastFrameStart > 0 && !this.perfLastFrameIdle) {
+        const gap = frameStart - this.perfLastFrameStart;
+        if (gap > 0) {
+          this.perfActiveGapSum += gap;
+          this.perfActiveGapCount += 1;
+          if (gap > this.perfMaxGapMs) this.perfMaxGapMs = gap;
+          if (gap > PERF_LONG_FRAME_MS) this.perfLongFrames += 1;
+        }
+      }
+    }
+    const workMs = Math.max(0, frameEnd - frameStart);
+    this.perfWorkSum += workMs;
+    if (workMs > this.perfMaxWorkMs) this.perfMaxWorkMs = workMs;
+    this.perfLastFrameStart = frameStart;
+    this.perfLastFrameIdle = idle;
+
+    const windowMs = frameEnd - this.perfWindowStart;
+    if (windowMs < PERF_LOG_INTERVAL_MS) return;
+
+    const frames = this.perfActiveFrames + this.perfIdleFrames;
+    const info = this.renderer.info;
+    const memory = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory;
+    debugLog('perf.scene', {
+      windowMs: Math.round(windowMs),
+      fps: frames > 0 ? roundMs((frames * 1000) / windowMs) : 0,
+      activeFrames: this.perfActiveFrames,
+      idleFrames: this.perfIdleFrames,
+      activeGapAvgMs: this.perfActiveGapCount > 0 ? roundMs(this.perfActiveGapSum / this.perfActiveGapCount) : null,
+      activeGapMaxMs: this.perfActiveGapCount > 0 ? roundMs(this.perfMaxGapMs) : null,
+      longFrames: this.perfLongFrames,
+      workAvgMs: frames > 0 ? roundMs(this.perfWorkSum / frames) : 0,
+      workMaxMs: roundMs(this.perfMaxWorkMs),
+      drawCalls: info.render.calls,
+      triangles: info.render.triangles,
+      geometries: info.memory.geometries,
+      textures: info.memory.textures,
+      pixelRatio: this.renderer.getPixelRatio(),
+      canvas: `${this.canvas.width}x${this.canvas.height}`,
+      activeViews: this.activeViews.size,
+      heapMB: memory ? roundMs(memory.usedJSHeapSize / 1048576) : null,
+    });
+
+    this.perfWindowStart = frameEnd;
+    this.perfActiveFrames = 0;
+    this.perfIdleFrames = 0;
+    this.perfActiveGapSum = 0;
+    this.perfActiveGapCount = 0;
+    this.perfMaxGapMs = 0;
+    this.perfLongFrames = 0;
+    this.perfWorkSum = 0;
+    this.perfMaxWorkMs = 0;
+    this.perfLastFrameStart = 0;
+    this.perfLastFrameIdle = false;
+  }
+
+  private onContextLost = (): void => {
+    debugLog('perf.webgl', 'context lost');
+  };
+
+  private onContextRestored = (): void => {
+    debugLog('perf.webgl', 'context restored');
+    this.lastActivityAt = performance.now();
+    this.lastRenderAt = 0;
     this.renderFrame();
   };
 
@@ -1912,16 +2063,17 @@ export class GameScene {
     this.rafId = null;
     // 页面不可见时停止调度，可见后由 visibilitychange 恢复，避免后台空转
     if (document.hidden) return;
-    const idle = this.isIdle(now);
+    const frameStart = performance.now();
+    const idle = this.isIdle(frameStart);
     const minInterval = idle ? IDLE_FRAME_INTERVAL_MS : ACTIVE_FRAME_INTERVAL_MS;
-    if (now - this.lastRenderAt < minInterval * 0.9) {
+    if (frameStart - this.lastRenderAt < minInterval * 0.9) {
       this.scheduleNextFrame(idle);
       return;
     }
     const maxDt = idle ? (IDLE_FRAME_INTERVAL_MS / 1000) * 1.5 : 0.05;
     const dt = Math.min(Math.max((now - this.lastTime) / 1000, 0), maxDt);
     this.lastTime = now;
-    this.lastRenderAt = now;
+    this.lastRenderAt = frameStart;
     this.elapsed += dt;
 
     this.stepAnimations(dt);
@@ -1939,6 +2091,7 @@ export class GameScene {
     this.updateSceneAmbience();
 
     this.renderFrame();
+    this.recordPerfFrame(frameStart, performance.now(), idle);
     this.scheduleNextFrame(this.isIdle(performance.now()));
   };
 
@@ -2096,6 +2249,8 @@ export class GameScene {
     this.canvas.removeEventListener('pointerup', this.onPointerUp);
     this.canvas.removeEventListener('pointercancel', this.onPointerCancel);
     this.canvas.removeEventListener('lostpointercapture', this.onPointerCancel);
+    this.canvas.removeEventListener('webglcontextlost', this.onContextLost);
+    this.canvas.removeEventListener('webglcontextrestored', this.onContextRestored);
     for (const view of this.views.values()) view.dispose();
     this.views.clear();
     this.activeViews.clear();
