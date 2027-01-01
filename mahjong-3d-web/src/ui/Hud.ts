@@ -2,6 +2,8 @@ import {
   DEFAULT_FELT_THEME,
   FELT_THEME_LABELS,
   FELT_THEME_ORDER,
+  TING_MARKER_PLACEMENT_LABELS,
+  TING_MARKER_PLACEMENT_OPTIONS,
   WIND_CHARS,
 } from '../config';
 import { MOCK_SCENARIOS } from '../debug/mockScenarios';
@@ -23,6 +25,7 @@ import {
   RoomStatus,
   RoundPhase,
   SystemSound,
+  TingMarkerPlacement,
   ToastTone,
   VoiceDialect,
   Wind,
@@ -111,6 +114,12 @@ export interface TingHintView {
   qualified: boolean;
 }
 
+/** 打出一张即可听牌的手牌提示：记录该牌以及打出后可以和的牌 */
+export interface TingDiscardHintView {
+  tileId: string;
+  waits: TingHintView[];
+}
+
 /** 对手听牌后挂在其座位一侧的小标识 */
 export interface SeatTingMark {
   playerId: string;
@@ -138,6 +147,10 @@ export interface HudUpdate {
   /** 自己这侧牌桌右外边缘 x 坐标（听牌控件放在桌外边缘） */
   tableRightEdgeX: number;
   tingHints: TingHintView[];
+  /** 打出一张即可听牌的手牌及对应可和牌张 */
+  discardTingHints: TingDiscardHintView[];
+  /** 当前选中手牌的屏幕锚点（本地画布坐标，用于定位听牌气泡） */
+  discardTingAnchor: { x: number; y: number } | null;
   notice?: string;
   /** 当前是否轮到自己在出牌阶段（用于持续高亮轮次提示与底部提示条） */
   myTurn: boolean;
@@ -246,6 +259,10 @@ export interface HudCallbacks {
   onCenterPlateSizeChange: (percent: number | null) => void;
   /** 当前中央转盘大小百分比 */
   getCenterPlateSizePercent: () => number;
+  /** 调试：设置打牌听牌提示菱形标识在牌体（六面体）上的放置面；传 null 恢复默认 */
+  onTingMarkerPlacementChange: (placement: TingMarkerPlacement | null) => void;
+  /** 当前菱形标识放置位置 */
+  getTingMarkerPlacement: () => TingMarkerPlacement;
   /** 界面音效（按钮点击 / 弹窗 / 记分板等） */
   onUiSound: (sound: SystemSound) => void;
   /** 打开最外层个人中心（对局记录） */
@@ -337,6 +354,9 @@ export class Hud {
   private readonly tingDock: HTMLElement;
   private readonly tingFab: HTMLButtonElement;
   private readonly tingFabCount: HTMLElement;
+  private readonly discardTingBubble: HTMLElement;
+  private readonly discardTingBubbleList: HTMLElement;
+  private discardTingBubbleKey = '';
   private tingOpen = false;
   private tingHasHints = false;
   private tingHideTimer: number | null = null;
@@ -349,6 +369,8 @@ export class Hud {
   private readonly actionDock: HTMLElement;
   private readonly actionNotice: HTMLElement;
   private readonly actionRow: HTMLElement;
+  /** 自己手牌行上边缘的屏幕 y 坐标（本地画布坐标），用于让操作区与听牌气泡跟随手牌 */
+  private handTopY: number | null = null;
   private readonly tileDock: HTMLElement;
   private readonly tileRow: HTMLElement;
   private readonly modal: HTMLElement;
@@ -543,6 +565,8 @@ export class Hud {
   private readonly viewDebugRevealValue: HTMLElement;
   private readonly viewDebugPlateSlider: HTMLInputElement;
   private readonly viewDebugPlateValue: HTMLElement;
+  private readonly viewDebugMarkerValue: HTMLElement;
+  private readonly viewDebugMarkerButtons = new Map<TingMarkerPlacement, HTMLButtonElement>();
   private menuOpen = false;
   private currentRoute: AppRoute | null = null;
 
@@ -894,17 +918,35 @@ export class Hud {
       this.viewDebugPlateValue.textContent = `${percent}%`;
       this.callbacks.onCenterPlateSizeChange(percent);
     });
+    const markerDebugHead = el('div', 'view-debug-head');
+    this.viewDebugMarkerValue = el('span', 'view-debug-value', '');
+    markerDebugHead.append(el('span', 'view-debug-label', '菱形位置'), this.viewDebugMarkerValue);
+    const markerDebugGrid = el('div', 'view-debug-marker-grid');
+    for (const placement of TING_MARKER_PLACEMENT_OPTIONS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'view-debug-marker-btn';
+      btn.textContent = TING_MARKER_PLACEMENT_LABELS[placement];
+      btn.title = `菱形放在牌体${TING_MARKER_PLACEMENT_LABELS[placement]}`;
+      btn.addEventListener('click', () => {
+        this.callbacks.onTingMarkerPlacementChange(placement);
+        this.syncViewDebugSliders();
+      });
+      this.viewDebugMarkerButtons.set(placement, btn);
+      markerDebugGrid.append(btn);
+    }
     const viewDebugFoot = el('div', 'view-debug-foot');
     viewDebugFoot.append(el('span', 'view-debug-hint', '手牌 0° 平放 · 90° 竖立'));
     const viewDebugAuto = el('button', 'view-debug-auto', '默认');
     viewDebugAuto.type = 'button';
-    viewDebugAuto.title = '恢复视角 40°、手牌 75°、转盘 150%、默认牌河与翻开牌大小';
+    viewDebugAuto.title = '恢复视角 40°、手牌 75°、转盘 150%、默认牌河与翻开牌大小、菱形上面';
     viewDebugAuto.addEventListener('click', () => {
       this.callbacks.onCameraElevationChange(null);
       this.callbacks.onHandTiltChange(null);
       this.callbacks.onRiverSizeChange(null);
       this.callbacks.onRevealSizeChange(null);
       this.callbacks.onCenterPlateSizeChange(null);
+      this.callbacks.onTingMarkerPlacementChange(null);
       this.syncViewDebugSliders();
     });
     viewDebugFoot.append(viewDebugAuto);
@@ -920,6 +962,8 @@ export class Hud {
       this.viewDebugRevealSlider,
       plateDebugHead,
       this.viewDebugPlateSlider,
+      markerDebugHead,
+      markerDebugGrid,
       viewDebugFoot,
     );
     this.root.append(this.viewDebugPanel);
@@ -968,6 +1012,14 @@ export class Hud {
       this.syncTingVisibility();
     });
     this.tingDock.append(this.tingFab);
+
+    // 点击可打牌听牌的手牌后弹出的听牌大气泡（横向排列可和牌张，牌下方展示番数）
+    this.discardTingBubble = el('div', 'discard-ting-bubble hidden');
+    this.discardTingBubble.setAttribute('role', 'status');
+    this.discardTingBubble.setAttribute('aria-live', 'polite');
+    this.discardTingBubbleList = el('div', 'dtb-list');
+    this.discardTingBubble.append(el('span', 'dtb-seal', '听'), this.discardTingBubbleList);
+    this.root.append(this.discardTingBubble);
 
     // 左侧座位面板
     const players = el('aside', 'players panel');
@@ -1999,6 +2051,11 @@ export class Hud {
     const platePercent = Math.max(80, Math.min(200, Math.round(this.callbacks.getCenterPlateSizePercent())));
     this.viewDebugPlateSlider.value = String(platePercent);
     this.viewDebugPlateValue.textContent = `${platePercent}%`;
+    const markerPlacement = this.callbacks.getTingMarkerPlacement();
+    this.viewDebugMarkerValue.textContent = TING_MARKER_PLACEMENT_LABELS[markerPlacement] ?? '';
+    for (const [placement, btn] of this.viewDebugMarkerButtons) {
+      btn.classList.toggle('active', placement === markerPlacement);
+    }
   }
 
   /** 读取弹窗容器可用于放置卡片的内部尺寸 */
@@ -3320,6 +3377,7 @@ export class Hud {
     this.actionDock.classList.toggle('hidden', !showDock);
     this.tileDock.classList.toggle('hidden', update.tileButtons.length === 0);
     this.renderTingHints(update.tingHints);
+    this.renderDiscardTingBubble(update.discardTingHints, update.selectedTileId, update.discardTingAnchor);
   }
 
   /** 轮到自己出牌：从屏幕底部弹出「轮到你出牌」提示并在手牌下方漂浮（约 2.6 秒后淡出） */
@@ -3361,8 +3419,9 @@ export class Hud {
     y /= uiScale;
     const width = this.root.clientWidth || window.innerWidth / uiScale;
     const height = this.root.clientHeight || window.innerHeight / uiScale;
-    const anchorY =
-      typeof handTopY === 'number' && Number.isFinite(handTopY) ? handTopY / uiScale : y;
+    const rawHandTop = typeof handTopY === 'number' && Number.isFinite(handTopY) ? handTopY : null;
+    this.handTopY = rawHandTop;
+    const anchorY = rawHandTop !== null ? rawHandTop / uiScale : y;
     const clampedY = Math.min(height - 40, Math.max(110, anchorY));
     this.actionDock.style.top = `${clampedY}px`;
     if (typeof handRightX === 'number' && Number.isFinite(handRightX)) {
@@ -3674,6 +3733,119 @@ export class Hud {
     const show = this.tingHasHints && this.tingOpen;
     this.tingHint.classList.toggle('hidden', !show);
     this.tingFab.classList.toggle('active', show);
+  }
+
+  /** 点击打牌听牌的手牌后展示大气泡：横向排列可和牌张，牌下方显示胡的番数 */
+  private renderDiscardTingBubble(
+    hints: TingDiscardHintView[],
+    selectedTileId: string | null,
+    anchor: { x: number; y: number } | null,
+  ): void {
+    const hint = selectedTileId ? hints.find((h) => h.tileId === selectedTileId) : undefined;
+    if (!hint || !anchor || hint.waits.length === 0) {
+      this.discardTingBubble.classList.add('hidden');
+      this.discardTingBubble.classList.remove('bubble-pop');
+      this.discardTingBubbleKey = '';
+      return;
+    }
+    const key = `${hint.tileId}:${hint.waits
+      .map((w) => `${w.face}:${w.fanText}:${w.qualified ? 1 : 0}`)
+      .join(',')}`;
+    const changed = key !== this.discardTingBubbleKey;
+    if (changed) {
+      this.discardTingBubbleKey = key;
+      this.discardTingBubbleList.innerHTML = '';
+      this.discardTingBubble.classList.toggle('many', hint.waits.length > 8);
+      for (const wait of hint.waits) {
+        const item = el('div', `dtb-item${wait.qualified ? '' : ' unqualified'}`);
+        const img = new Image();
+        img.src = wait.src;
+        img.alt = faceLabel(wait.face);
+        img.className = 'dtb-tile';
+        img.draggable = false;
+        const fan = el('span', 'dtb-fan', wait.fanText);
+        item.title = `${faceLabel(wait.face)} · ${wait.fanText} · 余 ${wait.remaining} 张`;
+        item.append(img, fan);
+        this.discardTingBubbleList.append(item);
+      }
+    }
+    const wasHidden = this.discardTingBubble.classList.contains('hidden');
+    this.discardTingBubble.classList.remove('hidden');
+    if (wasHidden || changed) {
+      this.discardTingBubble.classList.remove('bubble-pop');
+      void this.discardTingBubble.offsetWidth;
+      this.discardTingBubble.classList.add('bubble-pop');
+    }
+    this.positionDiscardTingBubble(anchor.x);
+  }
+
+  /** 窗口尺寸变化时重新定位听牌气泡 */
+  repositionDiscardTingBubble(anchorCanvasX: number | null): void {
+    if (this.discardTingBubble.classList.contains('hidden')) return;
+    this.positionDiscardTingBubble(anchorCanvasX);
+  }
+
+  private positionDiscardTingBubble(anchorCanvasX: number | null): void {
+    const uiScale = getUiScale();
+    const width = this.root.clientWidth || window.innerWidth / uiScale;
+    const height = this.root.clientHeight || window.innerHeight / uiScale;
+    const margin = 12;
+    const bubbleW = this.discardTingBubble.offsetWidth || 240;
+    const bubbleH = this.discardTingBubble.offsetHeight || 110;
+    const anchorX = (anchorCanvasX ?? (width * uiScale) / 2) / uiScale;
+    const half = Math.min(bubbleW / 2, Math.max(0, width / 2 - margin));
+    const minCenter = half + margin;
+    const maxCenter = Math.max(minCenter, width - half - margin);
+    let center = Math.min(Math.max(anchorX, minCenter), maxCenter);
+    const handTop = this.handTopY !== null ? this.handTopY / uiScale : null;
+    const dockVisible = !this.actionDock.classList.contains('hidden');
+    const dockHeight = dockVisible ? this.actionDock.offsetHeight : 0;
+    const dockGap = 8;
+    let bubbleBottomEdge: number;
+    if (handTop !== null) {
+      // 优先与操作区处于同一水平带（底边贴近手牌上沿），让气泡尽量低；
+      // 若与居中的操作按钮横向重叠，则平移到按钮左侧或右侧，避免互相遮挡。
+      let placed = false;
+      if (dockVisible) {
+        const dockCenter = width / 2;
+        const dockHalf = (this.actionDock.offsetWidth || 0) / 2;
+        const clearance = 8;
+        const overlapsDock = Math.abs(center - dockCenter) < half + dockHalf + clearance;
+        if (!overlapsDock) {
+          placed = true;
+        } else {
+          const rightCenter = dockCenter + dockHalf + clearance + half;
+          const leftCenter = dockCenter - dockHalf - clearance - half;
+          const rightFits = rightCenter + half <= width - margin;
+          const leftFits = leftCenter - half >= margin;
+          if (rightFits && leftFits) {
+            center =
+              Math.abs(center - rightCenter) <= Math.abs(center - leftCenter) ? rightCenter : leftCenter;
+            placed = true;
+          } else if (rightFits) {
+            center = rightCenter;
+            placed = true;
+          } else if (leftFits) {
+            center = leftCenter;
+            placed = true;
+          }
+        }
+      } else {
+        placed = true;
+      }
+      bubbleBottomEdge = placed ? handTop - 10 : handTop - dockGap - dockHeight - 10;
+    } else {
+      bubbleBottomEdge = height * 0.53;
+    }
+    const minTop = 56;
+    let bottomPx = height - bubbleBottomEdge;
+    if (height - bottomPx - bubbleH < minTop) {
+      bottomPx = height - minTop - bubbleH;
+    }
+    this.discardTingBubble.style.left = `${center}px`;
+    this.discardTingBubble.style.bottom = `${Math.max(8, Math.min(height - 8, bottomPx))}px`;
+    const arrowX = Math.max(-(bubbleW / 2 - 22), Math.min(bubbleW / 2 - 22, anchorX - center));
+    this.discardTingBubble.style.setProperty('--dtb-arrow-x', `${arrowX}px`);
   }
 
   /** 更新对手听牌小标识：只保留当前仍在听牌的对手 */

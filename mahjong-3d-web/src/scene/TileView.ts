@@ -215,6 +215,203 @@ export class TileShadowBatch {
   }
 }
 
+export interface TingMarkerAssets {
+  diamondGeometry: THREE.BufferGeometry;
+  diamondMaterial: THREE.MeshPhysicalMaterial;
+  outlineMaterial: THREE.MeshBasicMaterial;
+  sparkleTexture: THREE.Texture;
+  haloTexture: THREE.Texture;
+}
+
+const TING_DIAMOND_SCALE_XZ = 0.62;
+const TING_DIAMOND_SCALE_Y = 1.55;
+
+interface TingSparkleSeed {
+  x: number;
+  y: number;
+  z: number;
+  size: number;
+  speed: number;
+  phase: number;
+  sprite: THREE.Sprite;
+  material: THREE.SpriteMaterial;
+}
+
+export function createTingMarkerAssets(sparkleTexture: THREE.Texture, haloTexture: THREE.Texture): TingMarkerAssets {
+  return {
+    diamondGeometry: new THREE.OctahedronGeometry(0.08, 0),
+    diamondMaterial: new THREE.MeshPhysicalMaterial({
+      color: '#f6c24c',
+      emissive: '#a85c08',
+      emissiveIntensity: 0.22,
+      metalness: 0.28,
+      roughness: 0.34,
+      clearcoat: 0.35,
+      clearcoatRoughness: 0.2,
+      envMapIntensity: 0.8,
+      flatShading: true,
+      transparent: false,
+      opacity: 1,
+      depthTest: false,
+    }),
+    outlineMaterial: new THREE.MeshBasicMaterial({
+      color: '#3b2409',
+      side: THREE.BackSide,
+      depthTest: false,
+      depthWrite: false,
+    }),
+    sparkleTexture,
+    haloTexture,
+  };
+}
+
+export function disposeTingMarkerAssets(assets: TingMarkerAssets): void {
+  assets.diamondGeometry.dispose();
+  assets.diamondMaterial.dispose();
+  assets.outlineMaterial.dispose();
+  assets.sparkleTexture.dispose();
+  assets.haloTexture.dispose();
+}
+
+/** 打出一张即可听牌的手牌上的细长立体菱形标识（挂在牌视图根节点下随牌移动） */
+export class TingDiscardMarker {
+  readonly group: THREE.Group;
+  private readonly diamond: THREE.Mesh;
+  private readonly haloMaterial: THREE.SpriteMaterial;
+  private readonly glow: THREE.Sprite;
+  private readonly glowMaterial: THREE.SpriteMaterial;
+  private readonly sparkles: TingSparkleSeed[] = [];
+  private readonly phase: number;
+  private readonly basePosition = new THREE.Vector3();
+  private age = 0;
+
+  constructor(assets: TingMarkerAssets, phase: number) {
+    this.phase = phase;
+    this.group = new THREE.Group();
+    this.group.name = 'ting-discard-marker';
+    this.group.scale.setScalar(0.001);
+
+    // 柔和底托 + 偏移投影：轻量阴影避免菱形与背景融为一体，同时不过度发黑
+    this.haloMaterial = new THREE.SpriteMaterial({
+      map: assets.haloTexture,
+      color: '#1a1007',
+      transparent: true,
+      opacity: 0.22,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    const halo = new THREE.Sprite(this.haloMaterial);
+    halo.position.set(0, 0, -0.014);
+    halo.scale.setScalar(0.34);
+    halo.renderOrder = 4;
+    this.group.add(halo);
+    const castShadow = new THREE.Sprite(this.haloMaterial);
+    castShadow.position.set(0.022, -0.038, -0.018);
+    castShadow.scale.setScalar(0.22);
+    castShadow.renderOrder = 3;
+    this.group.add(castShadow);
+
+    // 深色描边轮廓，让菱形看起来更实心、不透明
+    const outline = new THREE.Mesh(assets.diamondGeometry, assets.outlineMaterial);
+    outline.scale.set(
+      TING_DIAMOND_SCALE_XZ * 1.22,
+      TING_DIAMOND_SCALE_Y * 1.16,
+      TING_DIAMOND_SCALE_XZ * 1.22,
+    );
+    outline.renderOrder = 5;
+    this.group.add(outline);
+
+    this.diamond = new THREE.Mesh(assets.diamondGeometry, assets.diamondMaterial);
+    this.diamond.scale.set(TING_DIAMOND_SCALE_XZ, TING_DIAMOND_SCALE_Y, TING_DIAMOND_SCALE_XZ);
+    this.diamond.renderOrder = 6;
+    this.group.add(this.diamond);
+
+    // 柔和光晕（低透明度，只做轻微呼吸，不抢眼）
+    this.glowMaterial = new THREE.SpriteMaterial({
+      map: assets.sparkleTexture,
+      color: '#ffe6b0',
+      transparent: true,
+      opacity: 0.28,
+      depthWrite: false,
+      depthTest: false,
+      blending: THREE.AdditiveBlending,
+      toneMapped: false,
+    });
+    this.glow = new THREE.Sprite(this.glowMaterial);
+    this.glow.position.set(0, 0, 0.012);
+    this.glow.scale.setScalar(0.32);
+    this.glow.renderOrder = 7;
+    this.group.add(this.glow);
+
+    // 少量柔和星芒，在菱形尖端轻微闪烁
+    const seeds = [
+      { x: 0.036, y: 0.122, z: 0.03, size: 0.12, speed: 1.9, phase: 0.3 },
+      { x: -0.03, y: -0.098, z: 0.03, size: 0.09, speed: 2.4, phase: 2.1 },
+    ];
+    for (const seed of seeds) {
+      const material = new THREE.SpriteMaterial({
+        map: assets.sparkleTexture,
+        color: '#fff3cc',
+        transparent: true,
+        opacity: 0.55,
+        depthWrite: false,
+        depthTest: false,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false,
+      });
+      const sprite = new THREE.Sprite(material);
+      sprite.position.set(seed.x, seed.y, seed.z);
+      sprite.scale.setScalar(seed.size);
+      sprite.renderOrder = 8;
+      this.group.add(sprite);
+      this.sparkles.push({ ...seed, sprite, material });
+    }
+  }
+
+  setBasePosition(x: number, y: number, z: number): void {
+    this.basePosition.set(x, y, z);
+    this.group.position.copy(this.basePosition);
+  }
+
+  update(dt: number, elapsed: number): void {
+    this.age = Math.min(0.3, this.age + dt);
+    const k = this.age / 0.3;
+    const c1 = 1.70158;
+    const c3 = c1 + 1;
+    const pop = k >= 1 ? 1 : 1 + c3 * Math.pow(k - 1, 3) + c1 * Math.pow(k - 1, 2);
+    const t = elapsed + this.phase;
+    this.group.scale.setScalar(Math.max(0.001, pop));
+    this.group.position.set(
+      this.basePosition.x,
+      this.basePosition.y,
+      this.basePosition.z + Math.sin(t * 1.7) * 0.012,
+    );
+    this.diamond.rotation.y = t * 0.85;
+    this.diamond.rotation.x = Math.sin(t * 1.1) * 0.07;
+
+    this.glowMaterial.opacity = 0.24 + Math.sin(t * 1.8) * 0.09;
+    this.glow.scale.setScalar(0.3 + Math.sin(t * 1.6) * 0.025);
+    this.glowMaterial.rotation = t * 0.25;
+
+    for (const s of this.sparkles) {
+      const wave = Math.sin(t * s.speed + s.phase);
+      const twinkle = Math.max(0, wave);
+      const pulse = twinkle * twinkle * twinkle;
+      s.material.opacity = 0.08 + pulse * 0.5;
+      s.sprite.scale.setScalar(s.size * (0.55 + pulse * 0.55));
+      s.material.rotation = t * 0.7 + s.phase;
+    }
+  }
+
+  dispose(): void {
+    this.group.removeFromParent();
+    this.haloMaterial.dispose();
+    this.glowMaterial.dispose();
+    for (const s of this.sparkles) s.material.dispose();
+    this.sparkles.length = 0;
+  }
+}
+
 export class TileView {
   readonly id: string;
   readonly root: THREE.Group;

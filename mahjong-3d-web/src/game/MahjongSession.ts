@@ -93,6 +93,7 @@ import {
   type ResultHandGroup,
   type RoomFormSettings,
   type SeatTingMark,
+  type TingDiscardHintView,
   type TingHintView,
   type WindSwapEntry,
 } from '../ui/Hud';
@@ -255,6 +256,10 @@ export class MahjongSession {
   private disposed = false;
   private tingCacheKey = '';
   private tingCache: TingHintView[] = [];
+  private discardTingCacheKey = '';
+  private discardTingTileIds = new Set<string>();
+  private discardTingWaitsByFace = new Map<string, Array<{ face: string; remaining: number }>>();
+  private discardTingHintsByTileId = new Map<string, TingHintView[]>();
   private tingSubmitPending = false;
   private seenTingPlayers = new Set<string>();
   /** 已播放过和牌庆功音乐的牌局，避免一炮多响重复播放 */
@@ -346,6 +351,8 @@ export class MahjongSession {
       getRevealSizePercent: () => this.scene.getRevealSizePercent(),
       onCenterPlateSizeChange: (percent) => this.scene.setCenterPlateSizePercent(percent),
       getCenterPlateSizePercent: () => this.scene.getCenterPlateSizePercent(),
+      onTingMarkerPlacementChange: (placement) => this.scene.setTingMarkerPlacement(placement),
+      getTingMarkerPlacement: () => this.scene.getTingMarkerPlacement(),
       onUiSound: (sound) => this.voice.playSystem(sound),
       onOpenPersonalCenter: () => this.openPersonalCenter(),
       getTileThumbnail: (face) => this.scene.getFaceThumbnail(face),
@@ -846,6 +853,10 @@ export class MahjongSession {
       this.scene.getTableRightEdgePosition().x,
     );
     this.hud.setSeatTingMarks(this.buildSeatTingMarks());
+    const selectedAnchor = this.selectedTileId
+      ? this.scene.getTileCanvasPosition(this.selectedTileId)
+      : null;
+    this.hud.repositionDiscardTingBubble(selectedAnchor?.x ?? null);
   };
 
   /** 其他已宣言听牌的对手：计算其座位一侧的小标识屏幕坐标 */
@@ -1559,6 +1570,10 @@ export class MahjongSession {
       this.roundAborted = false;
       this.tableResultConfirmedRoundId = null;
       this.declaredTingHints = [];
+      this.discardTingCacheKey = '';
+      this.discardTingTileIds = new Set();
+      this.discardTingWaitsByFace = new Map();
+      this.discardTingHintsByTileId = new Map();
       this.lastTableNextLogKey = '';
       this.markRoundStarted(snap.roundId);
     }
@@ -2441,12 +2456,14 @@ export class MahjongSession {
       !view.drawResult &&
       !selfDeclared;
     const discardable = new Set<string>(canDiscard ? view.legalActions.discardTileIds : []);
+    const discardTingIds = this.pending ? new Set<string>() : this.getDiscardTingIds(snap);
     this.scene.applySnapshot(
       snap,
       {
         selectableIds: discardable,
         draggableIds: new Set(discardable),
         selectedId: this.selectedTileId,
+        discardTingIds,
       },
       animate,
     );
@@ -2682,6 +2699,19 @@ export class MahjongSession {
     const engineLabel = this.mode === AppMode.Remote ? '联机服务端' : '本地规则引擎';
     const modeText = `${engineLabel} · ${snap.rulesetId} · 圈风${roundWind} · ${requireEight ? '8番起胡' : '不足8番可胡'}`;
     const tingHints = this.getTingHints(snap);
+    const selectedTileId = this.selectedTileId;
+    const discardTingWaits =
+      !this.pending && selectedTileId && this.getDiscardTingIds(snap).has(selectedTileId)
+        ? this.getDiscardTingWaits(snap, selectedTileId)
+        : [];
+    const discardTingHints: TingDiscardHintView[] =
+      selectedTileId && discardTingWaits.length > 0
+        ? [{ tileId: selectedTileId, waits: discardTingWaits }]
+        : [];
+    const discardTingAnchor =
+      selectedTileId && discardTingHints.length > 0
+        ? this.scene.getTileCanvasPosition(selectedTileId)
+        : null;
     const handBounds = this.scene.getHandRowBounds();
     const myDiscardTurn =
       !finished &&
@@ -2749,6 +2779,8 @@ export class MahjongSession {
       handRowY: this.scene.getHandRowPosition().y,
       tableRightEdgeX: this.scene.getTableRightEdgePosition().x,
       tingHints,
+      discardTingHints,
+      discardTingAnchor,
       notice,
       myTurn: myDiscardTurn,
       seatTingMarks: this.buildSeatTingMarks(),
@@ -2927,6 +2959,193 @@ export class MahjongSession {
       });
     } catch {
       return [];
+    }
+  }
+
+  /** 打出一张即可听牌的手牌 ID 集合：仅在轮到自己出牌且手牌数为 13 - 3×副露 + 1 时计算 */
+  private getDiscardTingIds(snap: GameSnapshot): Set<string> {
+    this.syncDiscardTingCache(snap);
+    return new Set(this.discardTingTileIds);
+  }
+
+  /** 某张可打出即听牌的手牌对应的可和牌张与番数（仅点击选中时按需算番，避免整手牌全量算番） */
+  private getDiscardTingWaits(snap: GameSnapshot, tileId: string): TingHintView[] {
+    this.syncDiscardTingCache(snap);
+    if (!this.discardTingTileIds.has(tileId)) return [];
+    const cached = this.discardTingHintsByTileId.get(tileId);
+    if (cached) return cached;
+    const view = snap.view;
+    const tile = view.ownHand.find((item) => item.id === tileId);
+    if (!tile) return [];
+    const waits = this.discardTingWaitsByFace.get(tile.face);
+    if (!waits || waits.length === 0) return [];
+    const melds = toDeclaredMelds(view, this.selfId());
+    if (!melds) return [];
+    applyFanGate(Boolean(snap.roomSettings?.requireEightFan));
+    const concealedFaces = view.ownHand
+      .filter((item) => item.id !== tileId)
+      .map((item) => item.face as McrStructureTile);
+    const order = view.playerOrder;
+    const viewerIdx = Math.max(0, order.indexOf(view.viewerId));
+    const winds = [Wind.East, Wind.South, Wind.West, Wind.North] as const;
+    const seatWind = winds[viewerIdx] ?? Wind.East;
+    const hints: TingHintView[] = waits.map((wait) => {
+      let fanText = '未成 8 番';
+      let qualified = false;
+      try {
+        const analysis = analyzeMcrHand({
+          concealedTilesBeforeWin: concealedFaces,
+          declaredMelds: melds,
+          winningTile: wait.face as McrStructureTile,
+          roundWind: view.roundWind as Wind,
+          seatWind,
+          event: { source: WinEventSource.Discard, flowerCount: view.ownFlowers.length },
+        });
+        if (analysis.ok) {
+          qualified = true;
+          fanText = `${analysis.analysis.total} 番`;
+        }
+      } catch {
+        // 忽略算番异常，保留基础提示
+      }
+      return {
+        face: wait.face,
+        src: this.thumbForFace(wait.face),
+        fanText,
+        remaining: wait.remaining,
+        qualified,
+      };
+    });
+    this.discardTingHintsByTileId.set(tileId, hints);
+    return hints;
+  }
+
+  private syncDiscardTingCache(snap: GameSnapshot): void {
+    const view = snap.view;
+    const selfId = this.selfId();
+    const selfDeclared = Boolean(snap.declaredTing?.includes(selfId));
+    if (
+      this.roundAborted ||
+      this.isFinished() ||
+      view.winResult ||
+      view.drawResult ||
+      selfDeclared ||
+      view.phase !== RoundPhase.Discard ||
+      view.activePlayerId !== selfId
+    ) {
+      this.discardTingCacheKey = '';
+      this.discardTingTileIds = new Set();
+      this.discardTingWaitsByFace = new Map();
+      this.discardTingHintsByTileId = new Map();
+      return;
+    }
+    const key = [
+      snap.roundId,
+      snap.lastEventSeq,
+      selfId,
+      view.viewerId,
+      view.ownHand.map((tile) => `${tile.id}:${tile.face}`).join(','),
+      view.ownFlowers.length,
+      JSON.stringify(view.melds[selfId] ?? []),
+      view.legalActions.discardTileIds.join(','),
+      view.roundWind,
+      view.playerOrder.join(','),
+      snap.roomSettings?.requireEightFan ? '1' : '0',
+    ].join('|');
+    if (key === this.discardTingCacheKey) return;
+    this.discardTingCacheKey = key;
+    this.discardTingTileIds = new Set();
+    this.discardTingWaitsByFace = new Map();
+    this.discardTingHintsByTileId = new Map();
+    this.computeDiscardTingAnalysis(snap);
+  }
+
+  private computeDiscardTingAnalysis(snap: GameSnapshot): void {
+    const view = snap.view;
+    const requireEight = Boolean(snap.roomSettings?.requireEightFan);
+    applyFanGate(requireEight);
+    const selfId = this.selfId();
+    const melds = toDeclaredMelds(view, selfId);
+    if (!melds) return;
+    const expected = 13 - 3 * melds.length;
+    const hand = view.ownHand;
+    if (hand.length !== expected + 1) return;
+    const discardIds = new Set(view.legalActions.discardTileIds);
+    if (discardIds.size === 0) return;
+
+    const visible: McrStructureTile[] = [];
+    const pushVisible = (face: string): void => {
+      if (!isFlowerFace(face)) visible.push(face as McrStructureTile);
+    };
+    for (const tile of view.discardPile) pushVisible(tile.face);
+    for (const pid of view.playerOrder) {
+      if (pid === selfId) continue;
+      for (const meld of view.melds[pid] ?? []) {
+        if ('tiles' in meld) {
+          for (const tile of meld.tiles) pushVisible(tile.face);
+        }
+      }
+    }
+
+    const order = view.playerOrder;
+    const viewerIdx = Math.max(0, order.indexOf(view.viewerId));
+    const winds = [Wind.East, Wind.South, Wind.West, Wind.North] as const;
+    const seatWind = winds[viewerIdx] ?? Wind.East;
+
+    // 相同牌面的不同张打出后结果一致，按牌面缓存避免重复分析
+    const qualifiedByFace = new Map<string, boolean>();
+    for (const tile of hand) {
+      if (!discardIds.has(tile.id)) continue;
+      let qualified = qualifiedByFace.get(tile.face);
+      if (qualified === undefined) {
+        const concealedFaces = hand
+          .filter((t) => t.id !== tile.id)
+          .map((t) => t.face as McrStructureTile);
+        const visibleAfter = [...visible, tile.face as McrStructureTile];
+        let waits: Array<{ face: string; remaining: number }> = [];
+        qualified = false;
+        try {
+          const progress = analyzeMcrHandProgress({
+            concealedTiles: concealedFaces,
+            declaredMelds: melds,
+            visibleTiles: visibleAfter,
+          });
+          if (progress.ok && progress.nextAction === ProgressAction.Draw && progress.shanten === 0) {
+            waits = progress.effectiveTiles
+              .filter((t) => t.resultingShanten === -1)
+              .map((t) => ({ face: t.tile as string, remaining: t.remainingCopies }));
+          }
+        } catch {
+          waits = [];
+        }
+        if (waits.length > 0) {
+          this.discardTingWaitsByFace.set(tile.face, waits);
+          if (!requireEight) {
+            qualified = true;
+          } else {
+            for (const wait of waits) {
+              try {
+                const analysis = analyzeMcrHand({
+                  concealedTilesBeforeWin: concealedFaces,
+                  declaredMelds: melds,
+                  winningTile: wait.face as McrStructureTile,
+                  roundWind: view.roundWind as Wind,
+                  seatWind,
+                  event: { source: WinEventSource.Discard, flowerCount: view.ownFlowers.length },
+                });
+                if (analysis.ok) {
+                  qualified = true;
+                  break;
+                }
+              } catch {
+                // 忽略算番异常，继续检查其余可和牌张
+              }
+            }
+          }
+        }
+        qualifiedByFace.set(tile.face, qualified);
+      }
+      if (qualified) this.discardTingTileIds.add(tile.id);
     }
   }
 

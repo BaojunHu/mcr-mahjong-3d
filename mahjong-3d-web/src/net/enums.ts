@@ -500,6 +500,22 @@ export enum TileZone {
   Flower = 'flower',
 }
 
+/** 打出一张即可听牌时，立体菱形标识放在牌体（六面体）的哪一面 */
+export enum TingMarkerPlacement {
+  /** 正面（牌面） */
+  Front = 'front',
+  /** 背面（牌背） */
+  Back = 'back',
+  /** 上面 */
+  Top = 'top',
+  /** 下面 */
+  Bottom = 'bottom',
+  /** 左侧面 */
+  Left = 'left',
+  /** 右侧面 */
+  Right = 'right',
+}
+
 export enum WinEventSource {
   /** 摸牌自摸（牌墙） */
   Wall = 'wall',

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { COLORS, TABLE, TILE } from '../config';
 import { debugLog } from '../debug/debugLog';
-import { FeltTheme, RoundPhase, TileSpecialFace, TileZone, Wind } from '../net/enums';
+import { FeltTheme, RoundPhase, TileSpecialFace, TileZone, TingMarkerPlacement, Wind } from '../net/enums';
 import type { GameSnapshot } from '../net/protocol';
 import {
   buildRenderModel,
@@ -9,6 +9,7 @@ import {
   getCenterPlateWorldSize,
   getRevealSizePercent,
   getRiverSizePercent,
+  getTingMarkerPlacement,
   getViewerHandTiltDeg,
   playAreaFramePoints,
   playerYaw,
@@ -18,15 +19,25 @@ import {
   setCenterPlateSizePercent,
   setRevealSizePercent,
   setRiverSizePercent,
+  setTingMarkerPlacement,
   setViewerHandTiltDeg,
+  tingMarkerAnchor,
   VIEWER_DISCARD_ZONE,
   viewerHandCenter,
   viewerTableRightEdge,
   wallDrawOrigin,
 } from './LayoutService';
 import type { TilePlacement } from './LayoutService';
-import { roundedRectShape, TileAssets, TileShadowBatch, TileView } from './TileView';
-import type { TileTransform } from './TileView';
+import {
+  createTingMarkerAssets,
+  disposeTingMarkerAssets,
+  roundedRectShape,
+  TileAssets,
+  TileShadowBatch,
+  TileView,
+  TingDiscardMarker,
+} from './TileView';
+import type { TileTransform, TingMarkerAssets } from './TileView';
 import {
   canvasLocalSize,
   canvasLocalToViewportPoint,
@@ -42,6 +53,7 @@ import {
   createMoteTexture,
   createSceneryBirdTexture,
   createShadowTexture,
+  createSparkleTexture,
   createTileAtlas,
   createWoodTexture,
 } from './textures';
@@ -50,6 +62,8 @@ export interface SceneInteraction {
   selectableIds: Set<string>;
   draggableIds: Set<string>;
   selectedId: string | null;
+  /** 打出一张即可听牌的手牌 ID（牌面显示立体菱形闪光标识） */
+  discardTingIds?: ReadonlySet<string>;
 }
 
 export interface SceneCallbacks {
@@ -59,6 +73,7 @@ export interface SceneCallbacks {
 }
 
 const SEAT_WINDS: readonly Wind[] = [Wind.East, Wind.South, Wind.West, Wind.North];
+const EMPTY_ID_SET: ReadonlySet<string> = new Set<string>();
 const DEFAULT_CAMERA_ELEVATION_DEG = 40;
 const DEFAULT_CAMERA_ELEVATION = THREE.MathUtils.degToRad(DEFAULT_CAMERA_ELEVATION_DEG);
 
@@ -171,6 +186,9 @@ export class GameScene {
   private readonly views = new Map<string, TileView>();
   private readonly targets = new Map<string, TileTransform>();
   private readonly placements = new Map<string, TilePlacement>();
+  private readonly tingMarkers = new Map<string, TingDiscardMarker>();
+  private tingMarkerAssets: TingMarkerAssets | null = null;
+  private tingMarkerPhaseSeq = 0;
 
   private snapshot: GameSnapshot | null = null;
   private interaction: SceneInteraction = {
@@ -1444,6 +1462,17 @@ export class GameScene {
     return getCenterPlateSizePercent();
   }
 
+  /** 调试：设置打牌听牌提示菱形标识在牌体上的放置面；传 null 恢复默认（上面） */
+  setTingMarkerPlacement(placement: TingMarkerPlacement | null): void {
+    setTingMarkerPlacement(placement);
+    this.refreshTingMarkerPositions();
+  }
+
+  /** 当前菱形标识放置位置 */
+  getTingMarkerPlacement(): TingMarkerPlacement {
+    return getTingMarkerPlacement();
+  }
+
   private fitCamera(): void {
     const aspect = this.camera.aspect;
     const portrait = aspect < 0.82;
@@ -1599,6 +1628,7 @@ export class GameScene {
     const modelIds = new Set(model.map((p) => p.id));
     for (const [id, view] of [...this.views]) {
       if (modelIds.has(id)) continue;
+      this.removeTingMarker(id);
       view.dispose();
       this.activeViews.delete(view);
       this.views.delete(id);
@@ -1721,6 +1751,61 @@ export class GameScene {
     this.updateDice(snapshot, revealMode);
     this.updateDiscardMarker(snapshot);
     this.updateSelectionAndHint();
+    this.syncTingMarkers(interaction.discardTingIds ?? EMPTY_ID_SET);
+  }
+
+  private ensureTingMarkerAssets(): TingMarkerAssets {
+    if (!this.tingMarkerAssets) {
+      this.tingMarkerAssets = createTingMarkerAssets(createSparkleTexture(), createMoteTexture());
+    }
+    return this.tingMarkerAssets;
+  }
+
+  private removeTingMarker(tileId: string): void {
+    const marker = this.tingMarkers.get(tileId);
+    if (!marker) return;
+    marker.dispose();
+    this.tingMarkers.delete(tileId);
+  }
+
+  /** 同步手牌上的打牌听牌菱形标识：仅给仍可打出且打后听牌的手牌挂载 */
+  private syncTingMarkers(targetIds: ReadonlySet<string>): void {
+    for (const [id, marker] of [...this.tingMarkers]) {
+      const placement = this.placements.get(id);
+      if (targetIds.has(id) && this.views.has(id) && placement?.zone === TileZone.Hand) continue;
+      marker.dispose();
+      this.tingMarkers.delete(id);
+    }
+    if (targetIds.size === 0) return;
+    const assets = this.ensureTingMarkerAssets();
+    const anchor = tingMarkerAnchor(getTingMarkerPlacement());
+    let changed = false;
+    for (const id of targetIds) {
+      const view = this.views.get(id);
+      const placement = this.placements.get(id);
+      if (!view || placement?.zone !== TileZone.Hand) continue;
+      let marker = this.tingMarkers.get(id);
+      if (!marker) {
+        marker = new TingDiscardMarker(assets, (this.tingMarkerPhaseSeq++ % 7) * 0.9);
+        view.root.add(marker.group);
+        this.tingMarkers.set(id, marker);
+        changed = true;
+      }
+      marker.setBasePosition(anchor.x, anchor.y, anchor.z);
+    }
+    if (changed) this.markActivity();
+  }
+
+  private refreshTingMarkerPositions(): void {
+    if (this.tingMarkers.size === 0) return;
+    const anchor = tingMarkerAnchor(getTingMarkerPlacement());
+    for (const marker of this.tingMarkers.values()) marker.setBasePosition(anchor.x, anchor.y, anchor.z);
+    this.markActivity();
+  }
+
+  private updateTingMarkers(dt: number): void {
+    if (this.tingMarkers.size === 0) return;
+    for (const marker of this.tingMarkers.values()) marker.update(dt, this.elapsed);
   }
 
   /** 悬浮预览：浮起指定手牌（传空数组取消） */
@@ -2080,6 +2165,7 @@ export class GameScene {
   /** 是否处于静止状态：没有补间/拖拽/落点交互，且距离上次交互已超过阈值 */
   private isIdle(now: number): boolean {
     if (this.activeViews.size > 0) return false;
+    if (this.tingMarkers.size > 0) return false;
     if (this.drag || this.pointerDown) return false;
     // 选中光环/落点提示仍在脉动时保持流畅帧率
     if (this.selectionRing.visible || this.dropHint.visible) return false;
@@ -2122,6 +2208,7 @@ export class GameScene {
     this.elapsed += dt;
 
     this.stepAnimations(dt);
+    this.updateTingMarkers(dt);
 
     if (this.selectionRing.visible) {
       const pulse = 0.72 + Math.sin(this.elapsed * 4.2) * 0.18;
@@ -2158,6 +2245,7 @@ export class GameScene {
     for (let i = 0; i < steps; i++) {
       this.stepAnimations(1 / fps);
       this.elapsed += 1 / fps;
+      this.updateTingMarkers(1 / fps);
       this.updateDiscardMarkerAnimation(1 / fps);
       this.updateSceneAmbience();
     }
@@ -2179,6 +2267,19 @@ export class GameScene {
   takeScreenshotDataUrl(): string {
     this.renderFrame();
     return this.canvas.toDataURL('image/png');
+  }
+
+  /** 某张牌当前（或目标）屏幕坐标（本地画布坐标，取牌中心） */
+  getTileCanvasPosition(tileId: string): { x: number; y: number } | null {
+    const view = this.views.get(tileId);
+    if (!view) return null;
+    const target = this.targets.get(tileId);
+    const v = (target?.position ?? view.root.position).clone().project(this.camera);
+    const size = canvasLocalSize(this.canvas);
+    return {
+      x: ((v.x + 1) / 2) * size.width,
+      y: ((1 - v.y) / 2) * size.height,
+    };
   }
 
   /** 测试/调试用：把某张牌的屏幕坐标返回出来 */
@@ -2296,6 +2397,12 @@ export class GameScene {
     this.canvas.removeEventListener('lostpointercapture', this.onPointerCancel);
     this.canvas.removeEventListener('webglcontextlost', this.onContextLost);
     this.canvas.removeEventListener('webglcontextrestored', this.onContextRestored);
+    for (const marker of this.tingMarkers.values()) marker.dispose();
+    this.tingMarkers.clear();
+    if (this.tingMarkerAssets) {
+      disposeTingMarkerAssets(this.tingMarkerAssets);
+      this.tingMarkerAssets = null;
+    }
     for (const view of this.views.values()) view.dispose();
     this.views.clear();
     this.activeViews.clear();

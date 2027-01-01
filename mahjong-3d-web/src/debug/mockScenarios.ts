@@ -327,6 +327,7 @@ export enum MockScenarioId {
   AddedKong = 'added-kong',
   RobbedKong = 'robbed-kong',
   Ting = 'ting',
+  DiscardTing = 'discard-ting',
   DeclareTing = 'declare-ting',
   OtherTing = 'other-ting',
   AllTing = 'all-ting',
@@ -377,6 +378,11 @@ export const MOCK_SCENARIOS: readonly MockScenarioInfo[] = [
   { id: MockScenarioId.AddedKong, label: '加杠', description: '已有明刻 5筒，手里第 4 张 5筒可加杠' },
   { id: MockScenarioId.RobbedKong, label: '抢杠胡', description: '他家加杠 3万，你的清一色可抢杠和' },
   { id: MockScenarioId.Ting, label: '听牌提示', description: '你已听 1筒 / 3筒，悬浮右侧电灯泡查看听牌提示（已暂停自动动作）', pauseBots: true },
+  {
+    id: MockScenarioId.DiscardTing,
+    label: '打牌听牌提示',
+    description: '轮到你出牌：2筒 / 5筒 / 7筒 打出一张即可听牌，牌面出现立体菱形闪光标识；点击该牌弹出听牌大气泡查看听的牌与番数',
+  },
   { id: MockScenarioId.DeclareTing, label: '听牌（点听）', description: '已打完牌且手牌听牌：点右侧「听」宣言听牌 +1 番（已暂停自动动作）', pauseBots: true },
   {
     id: MockScenarioId.OtherTing,
@@ -525,6 +531,14 @@ export function buildMockScenario(id: MockScenarioId): McrRoundState {
         phase: RoundPhase.Draw,
         activePlayerId: 'p1',
         targets: { p0: 13, p1: 13, p2: 13, p3: 13 },
+      });
+    }
+    case MockScenarioId.DiscardTing: {
+      b.addFaces('p0', ['1m', '2m', '3m', '4m', '5m', '6m', '7m', '8m', '9m', '2p', '3p', '4p', '5p', '7p']);
+      return b.build({
+        phase: RoundPhase.Discard,
+        activePlayerId: 'p0',
+        targets: { p0: 14, p1: 13, p2: 13, p3: 13 },
       });
     }
     case MockScenarioId.DeclareTing: {

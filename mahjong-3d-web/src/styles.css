@@ -1422,6 +1422,164 @@ html.compact-ui .seat-ting-mark {
   white-space: nowrap;
 }
 
+/* ---------- 打牌听牌提示大气泡（点击可打出即听牌的手牌后弹出） ---------- */
+#ui .discard-ting-bubble {
+  position: absolute;
+  left: 50%;
+  bottom: calc(47% + var(--safe-area-inset-bottom, env(safe-area-inset-bottom)));
+  transform: translateX(-50%);
+  z-index: 46;
+  pointer-events: none;
+  padding: 14px 20px 14px;
+  border-radius: 20px;
+  background:
+    radial-gradient(120% 100% at 18% 0%, rgba(255, 255, 255, 0.88) 0%, rgba(255, 255, 255, 0) 56%),
+    radial-gradient(95% 120% at 100% 100%, rgba(118, 84, 40, 0.14) 0%, rgba(118, 84, 40, 0) 62%),
+    linear-gradient(165deg, #fbf6ea 0%, #f3e8d2 58%, #e8d8b8 100%);
+  border: 1px solid rgba(96, 72, 38, 0.46);
+  box-shadow:
+    0 16px 38px rgba(18, 12, 5, 0.36),
+    0 4px 10px rgba(18, 12, 5, 0.22),
+    inset 0 0 0 3px rgba(255, 250, 236, 0.42),
+    inset 0 0 0 4px rgba(180, 148, 90, 0.26),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  color: #2a2117;
+  white-space: nowrap;
+}
+
+#ui .discard-ting-bubble.hidden {
+  display: none;
+}
+
+#ui .discard-ting-bubble::after {
+  content: '';
+  position: absolute;
+  left: calc(50% + var(--dtb-arrow-x, 0px));
+  bottom: -8px;
+  width: 15px;
+  height: 15px;
+  transform: translateX(-50%) rotate(45deg);
+  border-radius: 2px;
+  background: #e8d8b8;
+  border-right: 1px solid rgba(96, 72, 38, 0.46);
+  border-bottom: 1px solid rgba(96, 72, 38, 0.46);
+  box-shadow: 2px 2px 5px rgba(18, 12, 5, 0.18);
+}
+
+#ui .discard-ting-bubble::before {
+  content: '';
+  position: absolute;
+  left: calc(50% + var(--dtb-arrow-x, 0px));
+  bottom: -1px;
+  width: 20px;
+  height: 10px;
+  transform: translateX(-50%);
+  background: #e8d8b8;
+  z-index: 1;
+}
+
+/* 朱印「听」字印章：呼应全局水墨朱印主题 */
+#ui .dtb-seal {
+  position: absolute;
+  top: -11px;
+  left: -8px;
+  z-index: 3;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  background: linear-gradient(155deg, #c94b38 0%, #a53425 58%, #7f2418 100%);
+  border: 1px solid rgba(255, 224, 188, 0.55);
+  box-shadow: 0 4px 10px rgba(90, 26, 16, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.32);
+  color: #fff4e2;
+  font-family: var(--k-display, "STKaiti", "KaiTi", "Noto Serif SC", "SimSun", serif);
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1;
+  transform: rotate(-5deg);
+}
+
+#ui .discard-ting-bubble.bubble-pop {
+  animation: dtbPop 0.26s cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
+}
+
+@keyframes dtbPop {
+  0% {
+    opacity: 0;
+    transform: translateX(-50%) translateY(10px) scale(0.86);
+  }
+  60% {
+    opacity: 1;
+    transform: translateX(-50%) translateY(-2px) scale(1.02);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0) scale(1);
+  }
+}
+
+#ui .dtb-list {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 14px;
+}
+
+#ui .dtb-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+#ui .dtb-tile {
+  display: block;
+  width: 52px;
+  height: 72px;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid rgba(96, 72, 38, 0.38);
+  box-shadow: 0 6px 14px rgba(40, 28, 12, 0.28), 0 0 0 1px rgba(255, 255, 255, 0.55);
+}
+
+#ui .dtb-fan {
+  font-family: var(--k-display, "STKaiti", "KaiTi", "Noto Serif SC", "SimSun", serif);
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  color: #b43b2c;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.55);
+  white-space: nowrap;
+}
+
+#ui .dtb-item.unqualified .dtb-tile {
+  opacity: 0.65;
+  filter: grayscale(0.5);
+}
+
+#ui .dtb-item.unqualified .dtb-fan {
+  font-size: 11px;
+  color: rgba(42, 33, 23, 0.45);
+  text-shadow: none;
+}
+
+#ui .discard-ting-bubble.many .dtb-list {
+  gap: 8px;
+}
+
+#ui .discard-ting-bubble.many .dtb-tile {
+  width: 40px;
+  height: 56px;
+}
+
+#ui .discard-ting-bubble.many .dtb-fan {
+  font-size: 12px;
+}
+
 /* ---------- 创建房间 / 对局设置 ---------- */
 .room-card {
   width: min(540px, calc(var(--app-width) - 24px));
@@ -4984,6 +5142,69 @@ html.compact-ui .ting-item {
 html.compact-ui .ting-tile {
   width: 24px;
   height: 32px;
+}
+
+/* ---------- 打牌听牌提示大气泡（手机横屏） ---------- */
+html.compact-ui #ui .discard-ting-bubble {
+  bottom: calc(56% + var(--safe-area-inset-bottom, env(safe-area-inset-bottom)));
+  padding: 8px 12px 10px;
+  border-radius: 16px;
+}
+
+html.compact-ui #ui .discard-ting-bubble::after {
+  bottom: -7px;
+  width: 13px;
+  height: 13px;
+}
+
+html.compact-ui #ui .discard-ting-bubble::before {
+  bottom: -1px;
+  width: 17px;
+  height: 9px;
+}
+
+html.compact-ui #ui .dtb-seal {
+  top: -8px;
+  left: -6px;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  font-size: 11px;
+}
+
+html.compact-ui #ui .dtb-list {
+  gap: 8px;
+}
+
+html.compact-ui #ui .dtb-item {
+  gap: 4px;
+}
+
+html.compact-ui #ui .dtb-tile {
+  width: 36px;
+  height: 50px;
+  border-radius: 5px;
+}
+
+html.compact-ui #ui .dtb-fan {
+  font-size: 12px;
+}
+
+html.compact-ui #ui .dtb-item.unqualified .dtb-fan {
+  font-size: 9px;
+}
+
+html.compact-ui #ui .discard-ting-bubble.many .dtb-list {
+  gap: 5px;
+}
+
+html.compact-ui #ui .discard-ting-bubble.many .dtb-tile {
+  width: 28px;
+  height: 39px;
+}
+
+html.compact-ui #ui .discard-ting-bubble.many .dtb-fan {
+  font-size: 10px;
 }
 
 html.compact-ui .score-fab {

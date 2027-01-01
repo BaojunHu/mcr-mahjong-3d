@@ -1,4 +1,4 @@
-import { FeltTheme, Wind } from './net/enums';
+import { FeltTheme, TingMarkerPlacement, Wind } from './net/enums';
 
 export const COLORS = {
   horizon: '#f6ecdb',
@@ -76,3 +76,24 @@ export const INITIAL_WALL_COUNT_FALLBACK = 89;
 
 /** 默认 WebSocket 端口，需与服务端 DEFAULT_WS_PORT 保持一致 */
 export const DEFAULT_SERVER_PORT = 9527;
+
+/** 打牌听牌提示菱形标识在牌体（六面体）上的全部可选面 */
+export const TING_MARKER_PLACEMENT_OPTIONS: readonly TingMarkerPlacement[] = [
+  TingMarkerPlacement.Front,
+  TingMarkerPlacement.Back,
+  TingMarkerPlacement.Top,
+  TingMarkerPlacement.Bottom,
+  TingMarkerPlacement.Left,
+  TingMarkerPlacement.Right,
+];
+
+export const TING_MARKER_PLACEMENT_LABELS: Record<TingMarkerPlacement, string> = {
+  [TingMarkerPlacement.Front]: '正面',
+  [TingMarkerPlacement.Back]: '背面',
+  [TingMarkerPlacement.Top]: '上面',
+  [TingMarkerPlacement.Bottom]: '下面',
+  [TingMarkerPlacement.Left]: '左侧',
+  [TingMarkerPlacement.Right]: '右侧',
+};
+
+export const DEFAULT_TING_MARKER_PLACEMENT = TingMarkerPlacement.Top;

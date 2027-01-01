@@ -1439,6 +1439,47 @@ export function createGlowTexture(): THREE.CanvasTexture {
   return texture;
 }
 
+/** 菱形标识的柔和星芒贴图（中心亮核 + 四芒星，用于轻微闪光特效） */
+export function createSparkleTexture(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = makeCanvas(size, size);
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, size, size);
+  const cx = size / 2;
+  const cy = size / 2;
+  const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, size / 2);
+  glow.addColorStop(0, 'rgba(255,252,236,1)');
+  glow.addColorStop(0.18, 'rgba(255,236,170,0.72)');
+  glow.addColorStop(0.45, 'rgba(255,210,110,0.2)');
+  glow.addColorStop(1, 'rgba(255,210,110,0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, size, size);
+  const drawRay = (angle: number, length: number, width: number): void => {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(angle);
+    const grad = ctx.createLinearGradient(0, 0, length, 0);
+    grad.addColorStop(0, 'rgba(255,255,246,1)');
+    grad.addColorStop(0.55, 'rgba(255,238,180,0.75)');
+    grad.addColorStop(1, 'rgba(255,220,130,0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(0, -width);
+    ctx.quadraticCurveTo(length * 0.4, -width * 0.24, length, 0);
+    ctx.quadraticCurveTo(length * 0.4, width * 0.24, 0, width);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  };
+  drawRay(0, size * 0.46, 4.6);
+  drawRay(Math.PI / 2, size * 0.46, 4.6);
+  drawRay(Math.PI / 4, size * 0.22, 2.6);
+  drawRay(-Math.PI / 4, size * 0.22, 2.6);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
 export function createDropZoneTexture(): THREE.CanvasTexture {
   const w = 512;
   const h = 360;

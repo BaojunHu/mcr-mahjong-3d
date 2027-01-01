@@ -765,14 +765,13 @@ html:not(.compact-ui) #ui .player-row {
   line-height: 1.2;
 }
 
-/* ---------- 吃碰杠胡操作区：手牌上方居中的玻璃胶囊工具栏 ---------- */
+/* ---------- 吃碰杠胡操作区：跟随手牌位置、贴在手牌上方居中的工具栏 ---------- */
 #ui .action-dock {
   position: absolute;
   left: 50% !important;
   right: auto !important;
-  top: auto !important;
-  bottom: calc(37% + var(--safe-area-inset-bottom, env(safe-area-inset-bottom)));
-  transform: translateX(-50%);
+  top: 60%;
+  transform: translate(-50%, calc(-100% - 8px));
   z-index: 44;
   display: flex;
   flex-direction: column;
@@ -1241,6 +1240,36 @@ html.compact-ui #ui .menu-head {
   cursor: pointer;
 }
 
+#ui .view-debug-marker-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+
+#ui .view-debug-marker-btn {
+  padding: 5px 0;
+  border-radius: 6px;
+  border: 1px solid var(--g-line);
+  background: transparent;
+  color: var(--g-text-soft);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.2s var(--g-ease), color 0.2s var(--g-ease), border-color 0.2s var(--g-ease);
+}
+
+#ui .view-debug-marker-btn:hover {
+  color: var(--g-text);
+  border-color: var(--g-line-strong);
+}
+
+#ui .view-debug-marker-btn.active {
+  color: var(--g-gold-ink);
+  background: var(--g-gold);
+  border-color: var(--g-gold);
+  font-weight: 700;
+}
+
 #ui .view-debug-foot {
   display: flex;
   align-items: center;
@@ -1274,6 +1303,11 @@ html.compact-ui #ui .view-debug-panel {
   max-height: calc(var(--app-height) - 54px);
   padding: 8px 10px;
   gap: 6px;
+}
+
+html.compact-ui #ui .view-debug-marker-btn {
+  padding: 4px 0;
+  font-size: 10px;
 }
 
 /* 终局剩余牌弹窗（按牌墙原始顺序 + 序号，整屏无滚动条） */

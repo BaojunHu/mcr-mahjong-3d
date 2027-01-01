@@ -1,11 +1,45 @@
 import * as THREE from 'three';
-import { TABLE, TILE } from '../config';
-import { FlowerFace, MeldExposure, MeldKind, TileSpecialFace, TileZone } from '../net/enums';
+import { DEFAULT_TING_MARKER_PLACEMENT, TABLE, TILE } from '../config';
+import { FlowerFace, MeldExposure, MeldKind, TileSpecialFace, TileZone, TingMarkerPlacement } from '../net/enums';
 import type { GameSnapshot } from '../net/protocol';
 import { sortTiles } from '../rules/faces';
 import type { TileTransform } from './TileView';
 
 export { TileZone };
+
+let tingMarkerPlacement: TingMarkerPlacement = DEFAULT_TING_MARKER_PLACEMENT;
+
+/** 调试：设置打牌听牌提示菱形标识在牌体上的放置面；传 null 恢复默认（上面） */
+export function setTingMarkerPlacement(placement: TingMarkerPlacement | null): void {
+  tingMarkerPlacement = placement ?? DEFAULT_TING_MARKER_PLACEMENT;
+}
+
+/** 当前菱形标识放置面 */
+export function getTingMarkerPlacement(): TingMarkerPlacement {
+  return tingMarkerPlacement;
+}
+
+/** 菱形标识在牌体局部坐标系中的锚点：位于所选六面体面的中心并沿面法线向外浮出 */
+export function tingMarkerAnchor(placement: TingMarkerPlacement): { x: number; y: number; z: number } {
+  const offset = 0.2;
+  const halfW = TILE.w / 2;
+  const halfH = TILE.h / 2;
+  const halfD = TILE.d / 2;
+  switch (placement) {
+    case TingMarkerPlacement.Front:
+      return { x: 0, y: 0, z: halfD + offset };
+    case TingMarkerPlacement.Back:
+      return { x: 0, y: 0, z: -(halfD + offset) };
+    case TingMarkerPlacement.Top:
+      return { x: 0, y: halfH + offset, z: 0 };
+    case TingMarkerPlacement.Bottom:
+      return { x: 0, y: -(halfH + offset), z: 0 };
+    case TingMarkerPlacement.Left:
+      return { x: -(halfW + offset), y: 0, z: 0 };
+    case TingMarkerPlacement.Right:
+      return { x: halfW + offset, y: 0, z: 0 };
+  }
+}
 
 export interface TilePlacement extends TileTransform {
   id: string;
