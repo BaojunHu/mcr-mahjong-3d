@@ -257,6 +257,35 @@ describe('换庄 / 换圈 / 换风调座', () => {
     expect(view.windReveal).toBe(true);
   });
 
+  it('定风揭晓按座位回执：弹窗关闭回执后重连不再重播定风动画', () => {
+    const ctx = createTestContext();
+    const host = ctx.pool.connect('solo');
+    send(host, 'create_room', {
+      playerName: '房主',
+      seed: 20261222,
+      settings: { requireEightFan: false, roundWind: 'E', botLevel: 'easy' },
+    });
+    const created = payloadOf(host, 'room_created');
+    const roomId = created.roomId;
+    send(host, 'start_game', { roomId });
+    expect(currentView(host).windReveal).toBe(true);
+
+    // 弹窗尚未关闭时重连：仍需播放定风动画
+    host.close(1000, 'reload');
+    const first = ctx.pool.connect('reload-1');
+    send(first, 'reconnect', { roomId, playerId: created.playerId, token: created.token });
+    expect(currentView(first).windReveal).toBe(true);
+
+    // 回执关闭弹窗后重连：不再携带 windReveal，避免在已推进的牌局上重播定风动画
+    send(first, 'wind_reveal_done', { roomId });
+    first.close(1000, 'reload-again');
+    const second = ctx.pool.connect('reload-2');
+    send(second, 'reconnect', { roomId, playerId: created.playerId, token: created.token });
+    const view = currentView(second);
+    expect(view.viewerId).toBe('p0');
+    expect(view.windReveal).toBeUndefined();
+  });
+
   it('两个真人 + 机器人：真人全部准备后仍需房主点击开始', () => {
     const ctx = createTestContext();
     const host = ctx.pool.connect('solo-host');

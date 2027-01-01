@@ -621,6 +621,7 @@ export class MahjongSession {
       route: this.currentRoute,
       snapshotRoundId: this.snapshot?.roundId ?? null,
       snapshotPhase: this.snapshot?.view.phase ?? null,
+      windRevealRoundId: this.windRevealRoundId,
     });
     this.applyRemoteRoomDefaults(state);
     if (this.snapshot) this.hud.setPlayerPresence(this.buildPlayerPresence());
@@ -650,7 +651,12 @@ export class MahjongSession {
     }
     // 首次随机定风揭晓弹窗在牌局进行中自行收起，不随房间状态刷新提前关闭
     if (state.status !== RoomStatus.Playing || this.windRevealRoundId === null) {
-      this.hud.hideWindSwapConfirm();
+      this.hud.hideWindSwapConfirm(`room-state:${state.status}`);
+    } else {
+      debugLog('session.roomState.windRevealHold', {
+        status: state.status,
+        roundId: this.windRevealRoundId,
+      });
     }
     if (state.status === RoomStatus.Waiting) {
       // 仅开局前的等待房间：进入/创建房间后展示等待房间页面
@@ -709,10 +715,23 @@ export class MahjongSession {
       selfId,
     );
     this.windRevealRoundId = roundId;
+    debugLog('session.windReveal.show', {
+      roundId,
+      viewerId: selfId,
+      dealerId: snap.view.dealerId,
+      order: snap.view.playerOrder,
+      entries: entries.map((entry) => `${entry.wind}:${entry.name}`),
+      roomId: this.remoteGateway?.roomId ?? null,
+      playerId: this.remoteGateway?.playerId ?? null,
+    });
     this.hud.showWindSwapConfirm({
       entries,
       revealOnly: true,
       onRevealClosed: () => {
+        debugLog('session.windReveal.popupClosed', {
+          roundId,
+          activeRoundId: this.windRevealRoundId,
+        });
         if (this.windRevealRoundId !== roundId) return;
         this.windRevealRoundId = null;
         debugLog('session.windReveal.closed', { roundId });
@@ -1580,6 +1599,7 @@ export class MahjongSession {
         handNumber: snap.scoreboard?.handNumber ?? null,
         wallCount: snap.view.wallCount,
         windSwap: Boolean(snap.windSwap),
+        windReveal: Boolean(snap.windReveal),
         matchEnded: Boolean(snap.matchEnded),
         names: snap.scoreboard?.names ?? null,
         bots: snap.scoreboard?.bots ?? null,
@@ -1597,6 +1617,19 @@ export class MahjongSession {
     }
     this.lastSnapshotRoundId = snap.roundId;
     this.snapshot = snap;
+    if (!roundChanged && this.windRevealRoundId === snap.roundId) {
+      // 定风弹窗仍展示期间收到的状态更新：若 eventSeq 增长说明已有玩家/机器人动作发生
+      debugLog('session.windReveal.snapshotWhileOpen', {
+        roundId: snap.roundId,
+        eventSeq: snap.lastEventSeq,
+        phase: snap.view.phase,
+        active: snap.view.activePlayerId,
+        lastDiscard: snap.lastDiscard ?? null,
+        discards: Object.fromEntries(
+          Object.entries(snap.discardsByPlayer ?? {}).map(([pid, list]) => [pid, list.length]),
+        ),
+      });
+    }
     if (roundChanged && this.mode === AppMode.Remote) {
       this.roundToken += 1;
       if (this.resultTimer !== null) {
@@ -1619,7 +1652,20 @@ export class MahjongSession {
     if (roundChanged && this.mode === AppMode.Remote) {
       this.logRoundInit();
       this.goRoute(AppRoute.Game);
-      if (snap.windReveal) this.showRemoteWindReveal(snap);
+      if (snap.windReveal) {
+        if (snap.lastEventSeq === 0) {
+          this.showRemoteWindReveal(snap);
+        } else {
+          // 牌局已推进后重连/刷新：不再重播定风揭晓动画，直接回执关闭避免阻塞
+          debugLog('session.windReveal.skipReplay', {
+            roundId: snap.roundId,
+            eventSeq: snap.lastEventSeq,
+            phase: snap.view.phase,
+            active: snap.view.activePlayerId,
+          });
+          this.remoteGateway?.windRevealDone();
+        }
+      }
       // 换风调座阶段重连：恢复终局牌桌的同时补弹换风确认
       if (this.lobbyState?.status === RoomStatus.WindSwap) {
         this.showRemoteWindSwapConfirm(this.lobbyState, this.remoteGateway?.playerId ?? null);
@@ -2248,6 +2294,14 @@ export class MahjongSession {
   private async executeAction(input: HumanActionInput, source: ActionSource): Promise<boolean> {
     if (!this.snapshot) return false;
     const action = makeClientAction(input, this.snapshot);
+    if (this.windRevealRoundId === action.roundId) {
+      debugLog('session.windReveal.actionDuringOpen', {
+        roundId: action.roundId,
+        type: action.type,
+        playerId: action.playerId,
+        source,
+      });
+    }
     this.logAction(action, source);
     const result = await this.gateway.submit(action);
     if (

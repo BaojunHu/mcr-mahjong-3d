@@ -443,6 +443,8 @@ export class RemoteGateway implements GameGateway {
           view?.drawResult ? 'draw' : '',
           snapshot.remainingWall !== undefined ? 'reveal' : '',
           snapshot.matchEnded ? 'matchEnded' : '',
+          snapshot.windReveal ? 'windReveal' : '',
+          snapshot.windSwap ? 'windSwap' : '',
         ].join('|');
         if (viewKey !== this.lastPlayerViewLogKey) {
           this.lastPlayerViewLogKey = viewKey;
@@ -459,6 +461,8 @@ export class RemoteGateway implements GameGateway {
             draw: Boolean(view?.drawResult),
             remainingWall: snapshot.remainingWall?.length ?? null,
             matchEnded: Boolean(snapshot.matchEnded),
+            windReveal: Boolean(snapshot.windReveal),
+            windSwap: Boolean(snapshot.windSwap),
           });
         }
         this.snapshot = snapshot;

@@ -33,6 +33,8 @@ export interface ViewMeta {
   windSwap?: boolean;
   /** 首次开局随机风向，前端只播放换风动画 */
   windReveal?: boolean;
+  /** 尚未关闭定风揭晓弹窗的座位：仅这些玩家收到的视图带 windReveal 标记 */
+  windRevealPending?: ReadonlySet<string> | null;
   /** 满四圈整盘结束 */
   matchEnded?: boolean;
   /** 测试模式标记：天胡（庄家）/ 地胡（闲家） */
@@ -204,6 +206,9 @@ export class GameController {
       : baseView;
     // rulesetId 在两个包里都是 'mcr-single-hand-v1'，这里直接沿用视图字段。
     const rulesetId = String(view.rulesetId);
+    // 定风揭晓标记按座位下发：已回执关闭弹窗的玩家重连/刷新时不再重播定风动画
+    const showWindReveal =
+      Boolean(meta.windReveal) && Boolean(meta.windRevealPending?.has(viewerId));
     return {
       roomId: meta.roomId,
       roundId: meta.roundId,
@@ -236,7 +241,7 @@ export class GameController {
           }
         : {}),
       ...(meta.windSwap ? { windSwap: true } : {}),
-      ...(meta.windReveal ? { windReveal: true } : {}),
+      ...(showWindReveal ? { windReveal: true } : {}),
       ...(meta.matchEnded ? { matchEnded: true } : {}),
       ...(meta.testWinKind ? { testWinKind: meta.testWinKind } : {}),
     };

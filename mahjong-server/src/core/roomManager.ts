@@ -876,7 +876,8 @@ export class RoomManager {
     room.status = RoomStatus.Playing;
     const windReveal = options?.windReveal ?? false;
     const windRevealPending = new Set<SeatPlayerId>();
-    if (windReveal && room.players.size < MAX_PLAYERS) {
+    if (windReveal) {
+      // 记录尚未关闭定风弹窗的在线真人：用于延后机器人行动，并在重连时判断是否还需要播放定风动画
       for (const player of room.players.values()) {
         if (player.connected) windRevealPending.add(player.id);
       }
@@ -895,6 +896,17 @@ export class RoomManager {
       windRevealPending: windRevealPending.size > 0 ? windRevealPending : null,
       testWinnerId,
     };
+    if (windReveal) {
+      this.deps.logger.info('首次随机定风开局', {
+        roomId: room.id,
+        roundId: room.game.roundId,
+        handNumber: room.handNumber,
+        players: [...room.players.values()].map((p) => `${p.id}:${p.connected ? 'online' : 'offline'}`),
+        bots: SEAT_IDS.filter((id) => !room.players.has(id)),
+        pending: room.game.windRevealPending ? [...room.game.windRevealPending] : [],
+        fallbackMs: WIND_REVEAL_FALLBACK_MS,
+      });
+    }
     // 开局后断线宽限切换为更长的活跃牌局宽限：重排此前等待房间阶段启动的短定时器
     for (const player of room.players.values()) {
       if (!player.connected) this.scheduleDisconnectExpiry(room.id, player.id);
@@ -1002,33 +1014,98 @@ export class RoomManager {
   /** 客户端定风揭晓弹窗关闭回执：所有在线真人回执后立即放行机器人行动。 */
   confirmWindRevealDone(roomId: string, playerId: SeatPlayerId): void {
     const room = this.rooms.get(roomId);
-    if (!room || room.status !== RoomStatus.Playing) return;
+    if (!room) {
+      this.deps.logger.warn('定风回执忽略：房间不存在', { roomId, playerId });
+      return;
+    }
+    if (room.status !== RoomStatus.Playing) {
+      this.deps.logger.info('定风回执忽略：房间不在对局中', { roomId, playerId, status: room.status });
+      return;
+    }
     const game = room.game;
-    const pending = game?.windRevealPending;
-    if (!game || !pending || !pending.delete(playerId)) return;
+    if (!game) {
+      this.deps.logger.info('定风回执忽略：牌局不存在', { roomId, playerId });
+      return;
+    }
+    const pending = game.windRevealPending;
+    if (!pending) {
+      this.deps.logger.info('定风回执忽略：当前牌局无需等待定风', {
+        roomId,
+        playerId,
+        roundId: game.roundId,
+        windReveal: game.windReveal,
+      });
+      return;
+    }
+    if (!pending.delete(playerId)) {
+      this.deps.logger.warn('定风回执忽略：座位不在等待列表', {
+        roomId,
+        playerId,
+        roundId: game.roundId,
+        pending: [...pending],
+      });
+      return;
+    }
     this.deps.logger.info('收到定风弹窗关闭回执', {
       roomId,
+      roundId: game.roundId,
       playerId,
-      remaining: pending.size,
+      remaining: [...pending],
     });
     if (pending.size > 0) return;
     game.windRevealPending = null;
+    const hasBots = room.players.size < MAX_PLAYERS;
+    this.deps.logger.info(hasBots ? '定风回执已齐，放行机器人' : '定风回执已齐', {
+      roomId,
+      roundId: game.roundId,
+    });
     this.clearBotTimer(room);
-    this.scheduleBotStep(room);
+    if (hasBots) this.scheduleBotStep(room);
   }
 
   private scheduleBotStep(room: RoomRuntime, delayMs?: number): void {
     if (!room.game || room.status !== RoomStatus.Playing) return;
     if (room.players.size >= MAX_PLAYERS) return;
-    if (room.botTimer) return;
+    const windRevealRound = room.game.windReveal;
+    if (room.botTimer) {
+      if (windRevealRound) {
+        this.deps.logger.info('机器人已有待执行定时器，跳过调度', {
+          roomId: room.id,
+          roundId: room.game.roundId,
+          delayMs: delayMs ?? null,
+          pending: room.game.windRevealPending ? [...room.game.windRevealPending] : [],
+        });
+      }
+      return;
+    }
     // 未指定兜底延迟时，定风弹窗未关闭前不调度机器人
-    if (delayMs === undefined && this.isWindRevealPending(room)) return;
+    if (delayMs === undefined && this.isWindRevealPending(room)) {
+      this.deps.logger.info('定风弹窗未关闭，暂不调度机器人', {
+        roomId: room.id,
+        roundId: room.game.roundId,
+        pending: room.game.windRevealPending ? [...room.game.windRevealPending] : [],
+      });
+      return;
+    }
     const delay = delayMs ?? botDelayFor(room.settings.botLevel);
+    if (windRevealRound) {
+      this.deps.logger.info('调度机器人行动', {
+        roomId: room.id,
+        roundId: room.game.roundId,
+        delay,
+        fallback: delayMs !== undefined,
+        pending: room.game.windRevealPending ? [...room.game.windRevealPending] : [],
+      });
+    }
     room.botTimer = this.deps.clock.setTimeout(() => {
       room.botTimer = null;
       if (this.isWindRevealPending(room)) {
         // 兜底：超时仍未收到全部回执，直接放行机器人
-        this.deps.logger.warn('定风弹窗回执超时，兜底放行机器人', { roomId: room.id });
+        this.deps.logger.warn('定风弹窗回执超时，兜底放行机器人', {
+          roomId: room.id,
+          roundId: room.game?.roundId ?? null,
+          pending: room.game?.windRevealPending ? [...room.game.windRevealPending] : [],
+        });
         if (room.game) room.game.windRevealPending = null;
       }
       this.runBotStep(room);
@@ -1062,6 +1139,15 @@ export class RoomManager {
     }
 
     if (!action) return;
+    if (game.windReveal) {
+      this.deps.logger.info('机器人执行动作', {
+        roomId: room.id,
+        roundId: game.roundId,
+        playerId: action.playerId,
+        type: action.type,
+        pending: game.windRevealPending ? [...game.windRevealPending] : [],
+      });
+    }
     this.applyValidatedAction(room, action);
   }
 
@@ -1221,6 +1307,7 @@ export class RoomManager {
       tingPlayers: [...game.tingPlayers],
       windSwap: game.windSwap,
       windReveal: game.windReveal,
+      windRevealPending: game.windRevealPending,
       matchEnded: room.matchEnded,
       ...(game.testWinnerId
         ? {

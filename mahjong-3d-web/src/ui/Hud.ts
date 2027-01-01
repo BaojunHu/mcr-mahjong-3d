@@ -551,6 +551,8 @@ export class Hud {
   private windSwapTimers: number[] = [];
   /** 首次随机定风弹窗关闭回调：弹窗隐藏或被新内容替换时触发一次 */
   private windRevealClosedCallback: (() => void) | null = null;
+  /** 首次随机定风弹窗当前是否处于展示状态（用于诊断日志） */
+  private windRevealPopupOpen = false;
   private readonly tableNextBar: HTMLElement;
   private readonly tableRemainingBtn: HTMLButtonElement;
   private readonly tableNextBtn: HTMLButtonElement;
@@ -4344,6 +4346,14 @@ export class Hud {
     this.windSwapOverlay.innerHTML = '';
     const revealOnly = Boolean(options.revealOnly);
     this.windRevealClosedCallback = revealOnly ? options.onRevealClosed ?? null : null;
+    this.windRevealPopupOpen = revealOnly;
+    debugLog('ui.windSwap.show', {
+      revealOnly,
+      alreadyOpen,
+      animate,
+      entries: options.entries.length,
+      hasRevealCallback: Boolean(options.onRevealClosed),
+    });
     const card = el('div', `wind-swap-card${animate ? '' : ' wind-swap-card-static'}`);
     card.append(
       el('div', 'wind-swap-kicker', revealOnly ? '随机定风' : '换风调座'),
@@ -4408,16 +4418,24 @@ export class Hud {
     if (animate) {
       this.runWindSwapFlip(tiles, () => {
         if (revealOnly) {
+          debugLog('ui.windReveal.settled', { tiles: tiles.length, holdMs: WIND_SWAP_REVEAL_HOLD_MS });
           this.windSwapTimers.push(
-            window.setTimeout(() => this.hideWindSwapConfirm(), WIND_SWAP_REVEAL_HOLD_MS),
+            window.setTimeout(() => {
+              debugLog('ui.windReveal.autoHideTimer', { holdMs: WIND_SWAP_REVEAL_HOLD_MS });
+              this.hideWindSwapConfirm('reveal-timer');
+            }, WIND_SWAP_REVEAL_HOLD_MS),
           );
           return;
         }
         if (confirmBtn && !options.selfConfirmed) confirmBtn.disabled = false;
       });
     } else if (revealOnly) {
+      debugLog('ui.windReveal.autoHideTimer.scheduled', { holdMs: WIND_SWAP_REVEAL_HOLD_MS });
       this.windSwapTimers.push(
-        window.setTimeout(() => this.hideWindSwapConfirm(), WIND_SWAP_REVEAL_HOLD_MS),
+        window.setTimeout(() => {
+          debugLog('ui.windReveal.autoHideTimer', { holdMs: WIND_SWAP_REVEAL_HOLD_MS });
+          this.hideWindSwapConfirm('reveal-timer');
+        }, WIND_SWAP_REVEAL_HOLD_MS),
       );
     }
     if (!alreadyOpen) this.callbacks.onUiSound(SystemSound.UiButton);
@@ -4464,19 +4482,33 @@ export class Hud {
     this.windSwapTimers = [];
   }
 
-  hideWindSwapConfirm(): void {
+  hideWindSwapConfirm(reason = 'external'): void {
     this.clearWindSwapTimers();
-    if (!this.windSwapOverlay.classList.contains('hidden')) {
+    const wasOpen = !this.windSwapOverlay.classList.contains('hidden');
+    const revealOpen = this.windRevealPopupOpen;
+    if (wasOpen) {
       this.windSwapOverlay.classList.add('hidden');
       this.windSwapOverlay.innerHTML = '';
     }
+    if (wasOpen || revealOpen) {
+      debugLog('ui.windSwap.hide', {
+        reason,
+        wasOpen,
+        revealOpen,
+        hasRevealCallback: Boolean(this.windRevealClosedCallback),
+      });
+    }
+    this.windRevealPopupOpen = false;
     this.fireWindRevealClosed();
   }
 
   private fireWindRevealClosed(): void {
     const callback = this.windRevealClosedCallback;
     this.windRevealClosedCallback = null;
-    callback?.();
+    this.windRevealPopupOpen = false;
+    if (!callback) return;
+    debugLog('ui.windReveal.fireClosed');
+    callback();
   }
 
   /** 结算弹窗关闭后，在牌桌下方显示「开始 / 准备」按钮（联机与本地共用） */
