@@ -679,16 +679,31 @@ export function buildRenderModel(snapshot: GameSnapshot, selectedTileId: string 
   return placements;
 }
 
-/** 其他玩家手牌行靠屏幕上方的末端外侧坐标（用于对手听牌小标识的屏幕定位） */
+/** 其他玩家手牌行正中间上方的坐标（用于对手听牌小标识的屏幕定位） */
 export function seatSideTagAnchor(snapshot: GameSnapshot, playerId: string): THREE.Vector3 {
   const yaw = playerYaw(snapshot, playerId);
   const count = snapshot.view.otherHandCounts[playerId] ?? 0;
-  const spacing = TILE.w * OTHER_HAND_SCALE + OTHER_HAND_GAP;
-  const halfSpan = (Math.max(0, count - 1) * spacing + TILE.w * OTHER_HAND_SCALE) / 2;
-  const margin = 0.3;
-  const plus = localToWorld(yaw, halfSpan + margin, HAND_Z);
-  const minus = localToWorld(yaw, -(halfSpan + margin), HAND_Z);
-  const [wx, wz] = plus[1] <= minus[1] ? plus : minus;
+  const otherTileWidth = TILE.w * OTHER_HAND_SCALE;
+  const otherSpacing = otherTileWidth + OTHER_HAND_GAP;
+  const handBlockWidth = count > 0 ? otherTileWidth + (count - 1) * otherSpacing : 0;
+  // 手牌与副露排成同一行且整体居中，手牌块中心需扣除右侧副露占用的宽度
+  const meldList = snapshot.view.melds[playerId] ?? [];
+  const meldTileWidth = TILE.w * MELD_SCALE;
+  const groupWidth = (size: number): number =>
+    size > 0 ? meldTileWidth + (size - 1) * MELD_SPACING : 0;
+  let meldBlockWidth = 0;
+  let meldGroupCount = 0;
+  for (const meld of meldList) {
+    const size = 'tiles' in meld ? meld.tiles.length : meld.tileCount;
+    if (size <= 0) continue;
+    meldBlockWidth += groupWidth(size);
+    meldGroupCount += 1;
+  }
+  if (meldGroupCount > 1) meldBlockWidth += (meldGroupCount - 1) * MELD_GROUP_GAP;
+  const handMeldGap = handBlockWidth > 0 && meldGroupCount > 0 ? HAND_MELD_GAP : 0;
+  const rowLeft = -(handBlockWidth + handMeldGap + meldBlockWidth) / 2;
+  const handCenterX = rowLeft + handBlockWidth / 2;
+  const [wx, wz] = localToWorld(yaw, handCenterX, OTHER_HAND_Z);
   return new THREE.Vector3(wx, 0.32, wz);
 }
 

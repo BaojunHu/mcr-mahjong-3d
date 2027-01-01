@@ -2235,7 +2235,7 @@ export class GameScene {
     };
   }
 
-  /** 其他玩家座位一侧的屏幕坐标（对手手牌行远端外侧，用于挂听牌小标识） */
+  /** 其他玩家手牌行正中间上方的屏幕坐标（用于挂听牌小标识） */
   getSeatTagPosition(playerId: string): { x: number; y: number } | null {
     if (!this.snapshot) return null;
     const v = seatSideTagAnchor(this.snapshot, playerId).project(this.camera);

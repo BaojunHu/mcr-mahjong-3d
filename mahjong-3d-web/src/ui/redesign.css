@@ -811,6 +811,11 @@ html:not(.compact-ui) #ui .player-row {
   animation: gBtnIn 0.3s var(--g-ease) both;
 }
 
+/* 相同按钮集合在 HUD 刷新时重建：跳过入场动画，避免「听」字反复淡入闪烁 */
+#ui .action-btn.no-enter {
+  animation: none;
+}
+
 @keyframes gBtnIn {
   from {
     opacity: 0;

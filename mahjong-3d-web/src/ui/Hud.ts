@@ -5,7 +5,7 @@ import {
   WIND_CHARS,
 } from '../config';
 import { MOCK_SCENARIOS } from '../debug/mockScenarios';
-import { debugLog, getDebugLogs, getDebugLogsText } from '../debug/debugLog';
+import { clearDebugLogs, debugLog, getDebugLogs, getDebugLogsText } from '../debug/debugLog';
 import qrcode from 'qrcode-generator';
 import type { GameSnapshot, LobbyState, RoomSummary, ScoreboardState } from '../net/protocol';
 import type { MatchHistoryPlayer, MatchHistoryRecord } from '../game/matchHistory';
@@ -517,6 +517,10 @@ export class Hud {
   /** 左侧玩家列表状态点：按玩家 id 记录在线/离线/离开 */
   private playerPresence: Record<string, PlayerPresence> = {};
   private readonly seatTingMarks = new Map<string, HTMLElement>();
+  /** 操作按钮渲染日志：上一次按钮 key 签名、渲染序号与连续相同 key 的重建次数（定位「听」字闪烁） */
+  private lastActionButtonKeys = '';
+  private actionRenderSeq = 0;
+  private sameActionRenderCount = 0;
   private resultVisible = false;
   private resultCountFrame = 0;
   private readonly windSwapOverlay: HTMLElement;
@@ -1910,7 +1914,16 @@ export class Hud {
     this.logsSendBtn = el('button', 'btn ghost logs-send', '发送日志');
     this.logsSendBtn.type = 'button';
     this.logsSendBtn.addEventListener('click', () => void this.sendDebugLogs());
-    logsActions.append(this.logsCopyBtn, this.logsDownloadBtn, this.logsSendBtn);
+    const logsClearBtn = el('button', 'btn ghost logs-clear', '清空日志');
+    logsClearBtn.type = 'button';
+    logsClearBtn.title = '清空本机调试日志';
+    logsClearBtn.addEventListener('click', () => {
+      const cleared = getDebugLogs().length;
+      clearDebugLogs();
+      this.logsSub.textContent = cleared > 0 ? `已清空 ${cleared} 条日志` : '暂无日志';
+      this.showToast(cleared > 0 ? `已清空 ${cleared} 条日志` : '暂无日志可清空', ToastTone.Info);
+    });
+    logsActions.append(this.logsCopyBtn, this.logsDownloadBtn, this.logsSendBtn, logsClearBtn);
     const logsNote = el('p', 'logs-note', '日志仅包含本机运行信息；发送后可在服务端 /api/client-logs 查看');
     logsCard.append(logsHead, logsActions, logsNote);
     this.logsModal.append(logsCard);
@@ -3492,12 +3505,13 @@ export class Hud {
     });
   }
 
-  private createActionButton(b: ActionButton, pending: boolean): HTMLButtonElement {
+  private createActionButton(b: ActionButton, pending: boolean, animateIn = true): HTMLButtonElement {
     const btn = el(
       'button',
-      `btn ${b.tone ?? ActionTone.Ghost} action-btn${b.tiles?.length ? ' has-tiles' : ''}${b.sprite ? ' has-sprite' : ''}${b.tileOnly ? ' tile-only' : ''}`,
+      `btn ${b.tone ?? ActionTone.Ghost} action-btn${animateIn ? '' : ' no-enter'}${b.tiles?.length ? ' has-tiles' : ''}${b.sprite ? ' has-sprite' : ''}${b.tileOnly ? ' tile-only' : ''}`,
     );
     btn.type = 'button';
+    btn.dataset.key = b.key;
     if (b.title) btn.title = b.title;
     if (b.tiles?.length) {
       const strip = el('div', 'btn-tiles');
@@ -3548,9 +3562,50 @@ export class Hud {
   }
 
   private renderButtons(buttons: ActionButton[], pending: boolean): void {
-    this.actionRow.innerHTML = '';
+    const keys = buttons.map((b) => b.key);
+    const keySignature = keys.join('|');
+    const hasTing = keys.includes('declare-ting');
+    const prevHasTing = this.lastActionButtonKeys.split('|').includes('declare-ting');
+    const sameKeys = keySignature === this.lastActionButtonKeys;
+    this.sameActionRenderCount = sameKeys ? this.sameActionRenderCount + 1 : 0;
+    this.actionRenderSeq += 1;
+    const existing = this.actionRow.firstElementChild;
+    const reusableTing =
+      sameKeys &&
+      buttons.length === 1 &&
+      buttons[0]?.key === 'declare-ting' &&
+      existing instanceof HTMLButtonElement &&
+      existing.dataset.key === 'declare-ting';
+    if (hasTing || prevHasTing) {
+      const repeat = this.sameActionRenderCount;
+      // 相同按钮集合不再重建 DOM/重播入场动画，避免「听」字反复淡入闪烁
+      if (!sameKeys || repeat <= 5 || repeat % 10 === 0) {
+        debugLog('hud.actionButtons', {
+          keys,
+          hasTing,
+          prevHasTing,
+          sameKeys,
+          repeat,
+          renderSeq: this.actionRenderSeq,
+          rebuilt: !reusableTing,
+          reused: reusableTing,
+          animateIn: !sameKeys,
+          pending,
+          roundId: this.lastSnapshot?.roundId ?? null,
+          eventSeq: this.lastSnapshot?.lastEventSeq ?? null,
+          phase: this.lastSnapshot?.view.phase ?? null,
+          active: this.lastSnapshot?.view.activePlayerId ?? null,
+        });
+      }
+    }
+    this.lastActionButtonKeys = keySignature;
     const show = buttons.length > 0 || pending;
     this.actionDock.classList.toggle('hidden', !show);
+    if (reusableTing && buttons[0] && existing instanceof HTMLButtonElement) {
+      existing.disabled = Boolean(buttons[0].disabled) || pending;
+      return;
+    }
+    this.actionRow.innerHTML = '';
     if (buttons.length === 0) {
       if (pending) {
         this.actionRow.append(el('span', 'thinking-chip', '等待确认…'));
@@ -3558,7 +3613,7 @@ export class Hud {
       return;
     }
     for (const b of buttons) {
-      this.actionRow.append(this.createActionButton(b, pending));
+      this.actionRow.append(this.createActionButton(b, pending, !sameKeys));
     }
   }
 
@@ -3625,6 +3680,8 @@ export class Hud {
   setSeatTingMarks(marks: SeatTingMark[]): void {
     const active = new Set<string>();
     const uiScale = getUiScale();
+    const added: string[] = [];
+    const removed: string[] = [];
     for (const mark of marks) {
       active.add(mark.playerId);
       let tag = this.seatTingMarks.get(mark.playerId);
@@ -3634,6 +3691,7 @@ export class Hud {
         tag.setAttribute('aria-label', '已听牌');
         this.root.append(tag);
         this.seatTingMarks.set(mark.playerId, tag);
+        added.push(mark.playerId);
       }
       tag.style.left = `${mark.x / uiScale}px`;
       tag.style.top = `${mark.y / uiScale}px`;
@@ -3642,11 +3700,28 @@ export class Hud {
       if (active.has(pid)) continue;
       tag.remove();
       this.seatTingMarks.delete(pid);
+      removed.push(pid);
+    }
+    if (added.length > 0 || removed.length > 0) {
+      debugLog('hud.seatTingMarks', {
+        added,
+        removed,
+        active: [...active],
+        count: this.seatTingMarks.size,
+        roundId: this.lastSnapshot?.roundId ?? null,
+        eventSeq: this.lastSnapshot?.lastEventSeq ?? null,
+      });
     }
   }
 
   /** 播放某位玩家操作（吃/碰/杠/胡/听）时的字牌弹出动画（按相对座位方向定位） */
   playActionBurst(sprite: ActionSprite, relativeSeat: number): void {
+    debugLog('hud.actionBurst', {
+      sprite,
+      relativeSeat,
+      roundId: this.lastSnapshot?.roundId ?? null,
+      eventSeq: this.lastSnapshot?.lastEventSeq ?? null,
+    });
     const seatClass =
       relativeSeat === 0
         ? 'seat-self'

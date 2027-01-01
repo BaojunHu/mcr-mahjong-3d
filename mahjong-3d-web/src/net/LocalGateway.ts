@@ -215,7 +215,7 @@ export class LocalGateway implements GameGateway {
   }
 
   /** 调试/快捷测试：直接载入构造好的规则状态（跳过随机对局） */
-  loadMockState(state: McrRoundState): void {
+  loadMockState(state: McrRoundState, initialTingPlayers: readonly string[] = []): void {
     applyFanGate(this.requireEightFan);
     this.seed = state.initialSeed;
     this.startingRoundWind = state.roundWind as Wind;
@@ -231,6 +231,9 @@ export class LocalGateway implements GameGateway {
     this.testWinKind = undefined;
     this.state = state;
     this.syncDerived();
+    for (const playerId of initialTingPlayers) {
+      if (this.state.playerOrder.includes(playerId)) this.tingPlayers.add(playerId);
+    }
     this.emitSnapshot();
   }
 

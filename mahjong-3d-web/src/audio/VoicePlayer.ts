@@ -109,7 +109,7 @@ export class VoicePlayer {
     this.ambienceTracks = this.resolveAmbienceTracks();
   }
 
-  /** 背景音乐候选：当前语音库「玩游戏中」+ 旧版两首「玩游戏中」「玩」，播完一首后随机换下一首 */
+  /** 背景音乐候选：当前语音库「玩游戏中」+ 旧版两首「玩游戏中」「玩」 */
   private resolveAmbienceTracks(): AmbienceTrack[] {
     const tracks: AmbienceTrack[] = [];
     const current = this.clipById.get(AMBIENCE_CLIP_ID);
@@ -154,29 +154,35 @@ export class VoicePlayer {
     if (this.ambienceTrack && this.unlocked) void this.startAmbiencePlayback(this.ambienceTrack);
   }
 
-  /** 进入房间：从全部背景音乐中随机挑一首开始播放，播完后自动随机换下一首 */
-  startAmbience(): void {
-    if (this.ambienceTrack) return;
-    if (this.ambienceTracks.length === 0) return;
-    const track = this.ambienceTracks[Math.floor(Math.random() * this.ambienceTracks.length)];
+  /**
+   * 进入房间/开局：按房间号或牌局号稳定映射到同一首背景音乐并循环播放，
+   * 保证同桌玩家本局听到的音乐一致；一局结束后牌局号变化，下一局重新随机。
+   */
+  startAmbience(seed: string): void {
+    const track = this.pickAmbienceTrack(seed);
     if (!track) return;
+    if (this.ambienceTrack?.id === track.id) return;
     this.ambienceTrack = track;
+    debugLog('voice.ambience', { seed, trackId: track.id });
+    this.ambienceRun += 1;
+    this.stopAmbienceSource();
+    if (this.legacyAmbience) {
+      this.legacyAmbience.pause();
+      this.legacyAmbience = null;
+    }
     if (this.unlocked && !this.muted) void this.startAmbiencePlayback(track);
   }
 
-  /** 当前曲目播完后，从其余背景音乐中随机挑选下一首（只有一首候选时循环自身） */
-  private pickNextAmbienceTrack(current: AmbienceTrack): AmbienceTrack | null {
-    const others = this.ambienceTracks.filter((track) => track.id !== current.id);
-    const pool = others.length > 0 ? others : this.ambienceTracks;
-    if (pool.length === 0) return null;
-    return pool[Math.floor(Math.random() * pool.length)] ?? null;
-  }
-
-  private advanceAmbience(current: AmbienceTrack): void {
-    const next = this.pickNextAmbienceTrack(current);
-    if (!next) return;
-    this.ambienceTrack = next;
-    if (this.unlocked && !this.muted) void this.startAmbiencePlayback(next);
+  /** 用稳定的字符串哈希把房间号/牌局号映射到曲目，所有玩家对同一 seed 选中同一首 */
+  private pickAmbienceTrack(seed: string): AmbienceTrack | null {
+    if (this.ambienceTracks.length === 0) return null;
+    let hash = 0x811c9dc5;
+    for (let i = 0; i < seed.length; i += 1) {
+      hash ^= seed.charCodeAt(i);
+      hash = Math.imul(hash, 0x01000193);
+    }
+    const index = (hash >>> 0) % this.ambienceTracks.length;
+    return this.ambienceTracks[index] ?? null;
   }
 
   stopAmbience(): void {
@@ -418,8 +424,8 @@ export class VoicePlayer {
     if (ctx.state === AudioContextState.Suspended) void ctx.resume();
     const source = ctx.createBufferSource();
     source.buffer = buffer;
-    // 单曲播完不循环同一首，结束后随机切换下一首背景音乐
-    source.loop = false;
+    // 本局固定同一首背景音乐，循环播放直到下一局换曲或停止
+    source.loop = true;
     const gain = ctx.createGain();
     gain.gain.value = AMBIENCE_VOLUME;
     source.connect(gain);
@@ -436,15 +442,6 @@ export class VoicePlayer {
         gain.disconnect();
         this.ambienceGain = null;
       }
-      if (
-        this.disposed ||
-        this.muted ||
-        run !== this.ambienceRun ||
-        this.ambienceTrack?.id !== track.id
-      ) {
-        return;
-      }
-      this.advanceAmbience(track);
     };
     source.start();
     this.ambienceSource = source;
@@ -470,15 +467,9 @@ export class VoicePlayer {
   private startLegacyAmbience(track: AmbienceTrack): void {
     if (this.legacyAmbience) return;
     const audio = new Audio(track.url);
-    audio.loop = false;
+    audio.loop = true;
     audio.volume = this.muted ? 0 : AMBIENCE_VOLUME;
     this.legacyAmbience = audio;
-    audio.addEventListener('ended', () => {
-      if (this.legacyAmbience !== audio) return;
-      this.legacyAmbience = null;
-      if (this.disposed || this.muted || this.ambienceTrack?.id !== track.id) return;
-      this.advanceAmbience(track);
-    });
     void audio.play().catch(() => {});
   }
 

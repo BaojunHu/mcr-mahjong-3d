@@ -1,5 +1,5 @@
-import { createMcrTileSet } from 'miaoda-game-mcr-mahjong-analysis-core';
-import type { McrPhysicalTile } from 'miaoda-game-mcr-mahjong-analysis-core';
+import { analyzeMcrHandProgress, createMcrTileSet } from 'miaoda-game-mcr-mahjong-analysis-core';
+import type { McrPhysicalTile, McrStructureTile } from 'miaoda-game-mcr-mahjong-analysis-core';
 import { createMcrRound } from 'miaoda-game-mcr-mahjong-rules';
 import type {
   McrDeclaredPhysicalMeld,
@@ -12,6 +12,7 @@ import {
   FlowerFace,
   MeldExposure,
   MeldKind,
+  ProgressAction,
   RoundPhase,
   Wind,
 } from '../net/enums';
@@ -20,6 +21,106 @@ const PLAYER_IDS = ['p0', 'p1', 'p2', 'p3'] as const;
 type Pid = (typeof PLAYER_IDS)[number];
 const FLOWERS = new Set<string>(Object.values(FlowerFace));
 const isStructure = (face: string): boolean => !FLOWERS.has(face);
+
+/** 所有可组成牌型的牌面（万/条/筒 + 字牌） */
+const STRUCTURE_FACES: readonly string[] = (() => {
+  const seen = new Set<string>();
+  const faces: string[] = [];
+  for (const tile of createMcrTileSet()) {
+    if (!isStructure(tile.face) || seen.has(tile.face)) continue;
+    seen.add(tile.face);
+    faces.push(tile.face);
+  }
+  return faces;
+})();
+
+const SUIT_KEYS = ['m', 'p', 's'] as const;
+
+interface RandomTingHand {
+  faces: string[];
+  /** 从完整和牌中抽走的那张牌，补回即可和牌 */
+  waitFace: string;
+}
+
+/** 汇总所有手牌的全部听牌张（用于避开安全牌，保证先完整转一圈再和牌） */
+function collectTingWaitFaces(hands: readonly RandomTingHand[]): Set<string> {
+  const waits = new Set<string>();
+  for (const hand of hands) {
+    waits.add(hand.waitFace);
+    try {
+      const progress = analyzeMcrHandProgress({
+        concealedTiles: hand.faces as McrStructureTile[],
+        declaredMelds: [],
+        visibleTiles: [],
+      });
+      if (!progress.ok || progress.nextAction !== ProgressAction.Draw) continue;
+      for (const tile of progress.effectiveTiles) {
+        if (tile.resultingShanten === -1) waits.add(tile.tile);
+      }
+    } catch {
+      // 分析异常时至少保留已记录的听牌张
+    }
+  }
+  return waits;
+}
+
+/** 随机生成若干副听牌手牌：随机拼出 4 副面子 + 1 对将，再随机抽走一张作为听牌张 */
+function generateRandomTingHands(count: number): RandomTingHand[] {
+  const used = new Map<string, number>();
+  const hands: RandomTingHand[] = [];
+  for (let seat = 0; seat < count; seat += 1) {
+    let hand: RandomTingHand | null = null;
+    for (let attempt = 0; attempt < 4000 && !hand; attempt += 1) {
+      const counts = new Map<string, number>();
+      const addFace = (face: string, amount: number): boolean => {
+        const next = (counts.get(face) ?? 0) + amount;
+        if (next > 4) return false;
+        counts.set(face, next);
+        return true;
+      };
+      let ok = true;
+      for (let meld = 0; meld < 4 && ok; meld += 1) {
+        if (Math.random() < 0.7) {
+          const suit = SUIT_KEYS[Math.floor(Math.random() * SUIT_KEYS.length)] ?? 'm';
+          const start = 1 + Math.floor(Math.random() * 7);
+          ok =
+            addFace(`${start}${suit}`, 1) &&
+            addFace(`${start + 1}${suit}`, 1) &&
+            addFace(`${start + 2}${suit}`, 1);
+        } else {
+          const face = STRUCTURE_FACES[Math.floor(Math.random() * STRUCTURE_FACES.length)] ?? '1m';
+          ok = addFace(face, 3);
+        }
+      }
+      if (!ok) continue;
+      const pairFace = STRUCTURE_FACES[Math.floor(Math.random() * STRUCTURE_FACES.length)] ?? '1m';
+      if (!addFace(pairFace, 2)) continue;
+      let globalOk = true;
+      for (const [face, amount] of counts) {
+        if ((used.get(face) ?? 0) + amount > 4) {
+          globalOk = false;
+          break;
+        }
+      }
+      if (!globalOk) continue;
+      const tiles: string[] = [];
+      for (const [face, amount] of counts) {
+        for (let i = 0; i < amount; i += 1) tiles.push(face);
+      }
+      const removeIndex = Math.floor(Math.random() * tiles.length);
+      const waitFace = tiles[removeIndex] ?? tiles[0] ?? '1m';
+      tiles.splice(removeIndex, 1);
+      // 完整牌型（含被抽走的听牌张）都计入已用，确保听牌张至少留一张在牌墙里
+      for (const [face, amount] of counts) {
+        used.set(face, (used.get(face) ?? 0) + amount);
+      }
+      hand = { faces: tiles, waitFace };
+    }
+    if (!hand) throw new Error('mock: 无法生成随机听牌手牌');
+    hands.push(hand);
+  }
+  return hands;
+}
 
 class MockStateBuilder {
   private readonly pool: McrPhysicalTile[] = [...createMcrTileSet()];
@@ -101,6 +202,10 @@ class MockStateBuilder {
     drawResult?: McrRoundState['drawResult'];
     actionHistory?: McrRoundAction[];
     drewThisTurn?: boolean;
+    /** 随机打乱牌墙顺序，让全听测试自然产生随机牌局走向 */
+    shuffleWall?: boolean;
+    /** 前 safeCount 张放安全牌、第 safeCount 张放指定和牌张，保证先完整转一圈再凭运气和牌 */
+    arrangeWall?: { safeCount: number; safeExclude: ReadonlySet<string>; winningFace: string };
   }): McrRoundState {
     this.fillHands(opts.targets);
     const template = createMcrRound({ playerIds: [...PLAYER_IDS], seed: 12345, roundWind: Wind.East });
@@ -112,6 +217,37 @@ class MockStateBuilder {
       flowers[receiver].push(tile);
     });
     const remainingStructure = this.pool.filter((t) => isStructure(t.face));
+    if (opts.shuffleWall) {
+      for (let i = remainingStructure.length - 1; i > 0; i -= 1) {
+        const j = Math.floor(Math.random() * (i + 1));
+        const tmp = remainingStructure[i];
+        remainingStructure[i] = remainingStructure[j];
+        remainingStructure[j] = tmp;
+      }
+    }
+    if (opts.arrangeWall) {
+      const { safeCount, safeExclude, winningFace } = opts.arrangeWall;
+      for (let i = 0; i < safeCount && i < remainingStructure.length; i += 1) {
+        if (!safeExclude.has(remainingStructure[i]?.face ?? '')) continue;
+        const j = remainingStructure.findIndex(
+          (tile, index) => index > i && !safeExclude.has(tile.face),
+        );
+        if (j >= 0) {
+          const tmp = remainingStructure[i];
+          remainingStructure[i] = remainingStructure[j];
+          remainingStructure[j] = tmp;
+        }
+      }
+      const target = Math.min(remainingStructure.length - 1, safeCount);
+      const from = remainingStructure.findIndex(
+        (tile, index) => index >= target && tile.face === winningFace,
+      );
+      if (from >= 0 && from !== target) {
+        const tmp = remainingStructure[target];
+        remainingStructure[target] = remainingStructure[from];
+        remainingStructure[from] = tmp;
+      }
+    }
     const emptyWall = Boolean(opts.drawResult);
     if (emptyWall) this.discardPile.push(...remainingStructure);
 
@@ -178,6 +314,7 @@ export enum MockScenarioId {
   Ting = 'ting',
   DeclareTing = 'declare-ting',
   OtherTing = 'other-ting',
+  AllTing = 'all-ting',
   DiscardWin = 'discard-win',
   MultiWin = 'multi-win',
   MultiWinTriple = 'multi-win-triple',
@@ -195,6 +332,12 @@ export interface MockScenarioInfo {
   pauseBots?: boolean;
   /** 载入后模拟该玩家宣言听牌，用于验证其他家听字弹出动画 */
   declareTingPlayer?: string;
+  /** 载入时已经处于已宣言听牌状态的玩家（不播弹出动画） */
+  initialDeclaredTing?: readonly string[];
+  /** 载入后按顺序依次宣言听牌的玩家（用于验证各家依次停牌动画） */
+  declareTingSequence?: readonly string[];
+  /** 依次宣言听牌完成后自动恢复机器人/自动动作，顺其自然打完本局 */
+  resumeAfterDeclareTing?: boolean;
 }
 
 export const MOCK_SCENARIOS: readonly MockScenarioInfo[] = [
@@ -226,6 +369,15 @@ export const MOCK_SCENARIOS: readonly MockScenarioInfo[] = [
     description: '对家宣言听牌，观察对家方向弹出的「听」字动画（已暂停自动动作）',
     pauseBots: true,
     declareTingPlayer: 'p2',
+  },
+  {
+    id: MockScenarioId.AllTing,
+    label: '全员听牌 · 依次停牌',
+    description: '随机发牌让四家均听牌，自家已听、其余三家依次宣言听牌后自动继续摸打，完整转一圈后凭运气由随机一家和牌（自家可胡时按正常按钮操作）',
+    pauseBots: true,
+    initialDeclaredTing: ['p0'],
+    declareTingSequence: ['p1', 'p2', 'p3'],
+    resumeAfterDeclareTing: true,
   },
   { id: MockScenarioId.DiscardWin, label: '胡（点炮）', description: '他家打出 7万，你的清一色可点和' },
   {
@@ -276,6 +428,30 @@ export function buildMockScenario(id: MockScenarioId): McrRoundState {
         phase: RoundPhase.Draw,
         activePlayerId: 'p1',
         targets: { p0: 13, p1: 13, p2: 13, p3: 13 },
+      });
+    }
+    case MockScenarioId.AllTing: {
+      // 随机分配四家听牌手牌并随机打乱牌墙；先排安全牌保证四家都完整转一圈，
+      // 再随机挑一家在第二圈摸到自己的和牌张，凭运气由随机一家和牌
+      const randomHands = generateRandomTingHands(PLAYER_IDS.length);
+      PLAYER_IDS.forEach((pid, index) => {
+        const hand = randomHands[index];
+        if (hand) b.addFaces(pid, hand.faces);
+      });
+      const waitFaces = collectTingWaitFaces(randomHands);
+      const turnOrder: readonly Pid[] = ['p1', 'p2', 'p3', 'p0'];
+      const luckySeat = turnOrder[Math.floor(Math.random() * turnOrder.length)] ?? 'p1';
+      const luckyHand = randomHands[PLAYER_IDS.indexOf(luckySeat)];
+      const luckyOffset = Math.max(0, turnOrder.indexOf(luckySeat));
+      const safeCount = turnOrder.length + luckyOffset;
+      return b.build({
+        phase: RoundPhase.Draw,
+        activePlayerId: 'p1',
+        targets: { p0: 13, p1: 13, p2: 13, p3: 13 },
+        shuffleWall: true,
+        ...(luckyHand
+          ? { arrangeWall: { safeCount, safeExclude: waitFaces, winningFace: luckyHand.waitFace } }
+          : {}),
       });
     }
     case MockScenarioId.Pung:

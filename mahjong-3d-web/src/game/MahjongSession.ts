@@ -245,6 +245,8 @@ export class MahjongSession {
   private lastSnapshotRoundId: string | null = null;
   /** 牌桌准备/开始按钮上次记录的显示决策，避免重复刷日志 */
   private lastTableNextLogKey = '';
+  /** 「听」按钮显示状态上次记录，仅在变化时写日志，避免刷屏 */
+  private lastTingDeclareLogKey = '';
   private lobbyState: LobbyState | null = null;
   private currentRoute: AppRoute = AppRoute.Lobby;
   private playerName = loadPlayerName();
@@ -263,6 +265,8 @@ export class MahjongSession {
   private readonly voice: VoicePlayer;
   private turnWatchKey = '';
   private turnWatchTimers: number[] = [];
+  /** 快捷测试：依次宣言听牌的定时器，切换局面/开新局/销毁时清理 */
+  private mockTingTimers: number[] = [];
   private settings: RoomSettingsState = this.loadSettings();
   /** 当前所在房间下发的默认表现配置（音效/桌布） */
   private roomDefaults: { soundEnabled: boolean; feltTheme: FeltTheme } | null = null;
@@ -743,7 +747,7 @@ export class MahjongSession {
       route: this.currentRoute,
     });
     this.hud.hideRoomSettings();
-    this.voice.startAmbience();
+    this.voice.startAmbience(this.snapshot?.roundId ?? this.remoteGateway?.roomId ?? '');
   }
 
   private onRemoteRoomLeft(): void {
@@ -756,6 +760,7 @@ export class MahjongSession {
     });
     this.lobbyState = null;
     this.snapshot = null;
+    this.clearMockTingTimers();
     this.roundAborted = false;
     this.lastSnapshotRoundId = null;
     this.tableResultConfirmedRoundId = null;
@@ -1114,10 +1119,10 @@ export class MahjongSession {
     this.voice.unlock();
   }
 
-  /** 开局音效：洗牌 → 掷骰 → 对局开始播报，并随机起一条背景音乐 */
+  /** 开局音效：洗牌 → 掷骰 → 对局开始播报，并按本局牌局号确定全桌统一的背景音乐 */
   private playRoundIntro(): void {
     this.audio.play(AudioCue.Deal);
-    this.voice.startAmbience();
+    this.voice.startAmbience(this.snapshot?.roundId ?? '');
     this.voice.playSystem(SystemSound.Shuffle);
     this.voice.playSystem(SystemSound.Dice, { delayMs: 420, volume: 0.5 });
     this.voice.playSystem(SystemSound.RoundStart, { delayMs: 900 });
@@ -1342,6 +1347,7 @@ export class MahjongSession {
   ): void {
     const local = this.localGateway;
     if (!local) return;
+    this.clearMockTingTimers();
     // 本地模式整盘结束：先弹换风调座确认弹窗，玩家二次确认后再真正开始新盘
     if (!options?.resetMatch && local.getSnapshot()?.matchEnded) {
       const plan = local.prepareWindSwap();
@@ -1393,7 +1399,6 @@ export class MahjongSession {
     this.hud.hideResult();
     this.hud.hideTableNextAction();
     this.hud.hideWindSwapConfirm();
-    this.playRoundIntro();
     this.scene.setFeltTheme(settings.feltTheme);
     local.newRound({
       seed,
@@ -1403,6 +1408,7 @@ export class MahjongSession {
       ...(options?.resetMatch ? { resetMatch: true } : {}),
       ...(options?.quickWin ? { quickWin: true } : {}),
     });
+    this.playRoundIntro();
     this.logRoundInit();
     this.queuePump();
   }
@@ -1420,6 +1426,7 @@ export class MahjongSession {
       window.location.assign(url.toString());
       return;
     }
+    this.clearMockTingTimers();
     if (scenario.id === MockScenarioId.QuickWind) {
       this.startQuickWindTest();
       return;
@@ -1438,16 +1445,21 @@ export class MahjongSession {
     this.hud.hideWindSwapConfirm();
     this.hud.hideRoomSettings();
     this.audio.play(AudioCue.Deal);
-    this.botsPaused = Boolean(scenario.pauseBots);
+    const hasTingSequence = Boolean(scenario.declareTingSequence?.length);
+    this.botsPaused = Boolean(scenario.pauseBots) || hasTingSequence;
     this.hud.setBotsPaused(this.botsPaused);
-    local.loadMockState(buildMockScenario(scenario.id));
+    local.loadMockState(buildMockScenario(scenario.id), scenario.initialDeclaredTing ?? []);
     if (scenario.declareTingPlayer) {
       local.debugDeclareTing(scenario.declareTingPlayer);
+    }
+    if (scenario.declareTingSequence?.length) {
+      this.scheduleMockTingDeclarations(scenario.declareTingSequence, Boolean(scenario.resumeAfterDeclareTing));
     }
     const env = this.port.emit('mock_scenario', {
       id: scenario.id,
       label: scenario.label,
       pauseBots: this.botsPaused,
+      tingSequence: scenario.declareTingSequence ?? null,
     });
     this.hud.appendPortEntry({
       seq: env.seq,
@@ -1456,6 +1468,27 @@ export class MahjongSession {
       json: JSON.stringify({ v: env.v, type: env.type, seq: env.seq, payload: env.payload }),
     });
     this.queuePump();
+  }
+
+  /** 快捷测试：按顺序依次宣言听牌，全部完成后可选择恢复自动动作让牌局自然进行 */
+  private scheduleMockTingDeclarations(players: readonly string[], resumeAfter: boolean): void {
+    this.clearMockTingTimers();
+    const intervalMs = 900;
+    players.forEach((playerId, index) => {
+      const timer = window.setTimeout(() => {
+        this.mockTingTimers = this.mockTingTimers.filter((item) => item !== timer);
+        const local = this.localGateway;
+        if (!local || this.disposed) return;
+        local.debugDeclareTing(playerId);
+        if (index === players.length - 1 && resumeAfter) this.setBotsPaused(false);
+      }, intervalMs * (index + 1));
+      this.mockTingTimers.push(timer);
+    });
+  }
+
+  private clearMockTingTimers(): void {
+    for (const timer of this.mockTingTimers) window.clearTimeout(timer);
+    this.mockTingTimers = [];
   }
 
   /** 快捷测试：开启快速换庄/换圈测试（每局随机天胡/地胡立即结算）。 */
@@ -1587,6 +1620,12 @@ export class MahjongSession {
       for (const pid of declaredTing) {
         if (this.seenTingPlayers.has(pid)) continue;
         this.seenTingPlayers.add(pid);
+        debugLog('ting.seat.declared', {
+          roundId: snap.roundId,
+          eventSeq: snap.lastEventSeq,
+          playerId: pid,
+          viewerId: snap.viewerId,
+        });
         this.playSeatBurst(ActionSprite.Ting, pid);
         this.voice.playAction(VoiceAction.Ting, this.genderOf(pid), { delayMs: 200 });
       }
@@ -2247,7 +2286,16 @@ export class MahjongSession {
   }
 
   private declareTing(): void {
+    debugLog('ting.declare.click', {
+      roundId: this.snapshot?.roundId ?? null,
+      eventSeq: this.snapshot?.lastEventSeq ?? null,
+      pending: this.pending,
+      finished: this.isFinished(),
+      tingSubmitPending: this.tingSubmitPending,
+      claimResponded: Boolean(this.snapshot?.view.claimWindow?.hasResponded),
+    });
     if (!this.snapshot || this.pending || this.isFinished() || this.tingSubmitPending) return;
+    if (this.snapshot.view.claimWindow?.hasResponded) return;
     this.tingSubmitPending = true;
     void this.submitHumanAction({ type: ClientActionType.DeclareTing, playerId: this.selfId() }).finally(() => {
       this.tingSubmitPending = false;
@@ -2640,8 +2688,10 @@ export class MahjongSession {
       !selfDeclared &&
       view.phase === RoundPhase.Discard &&
       view.activePlayerId === selfId;
-    const waitingTing =
-      isTingPhaseAllowed(view) && tingHints.length > 0 && !view.claimWindow?.hasResponded;
+    // 响应窗口里只要没有可选的吃碰杠胡，仍保持「听」按钮常驻（响应已提交时仅禁用），
+    // 避免每次别家出牌时「听」字反复消失/重建造成闪烁。
+    const waitingTing = isTingPhaseAllowed(view) && tingHints.length > 0;
+    const tingDisabled = Boolean(view.claimWindow?.hasResponded);
     const actionVisible = buttons.length > 0 || tileButtons.length > 0 || this.pending || Boolean(notice);
     const showTingDeclare =
       !finished &&
@@ -2650,6 +2700,27 @@ export class MahjongSession {
       !this.tingSubmitPending &&
       waitingTing &&
       tingHints.some((hint) => hint.qualified);
+    const tingDeclareLogKey = `${showTingDeclare}:${snap.roundId}`;
+    if (tingDeclareLogKey !== this.lastTingDeclareLogKey) {
+      this.lastTingDeclareLogKey = tingDeclareLogKey;
+      debugLog('ting.declare.visibility', {
+        show: showTingDeclare,
+        roundId: snap.roundId,
+        eventSeq: snap.lastEventSeq,
+        phase: view.phase,
+        active: view.activePlayerId,
+        selfId,
+        selfDeclared,
+        waitingTing,
+        claimResponded: Boolean(view.claimWindow?.hasResponded),
+        disabled: tingDisabled,
+        hints: tingHints.length,
+        qualified: tingHints.filter((hint) => hint.qualified).length,
+        actionVisible,
+        pending: this.pending,
+        tingSubmitPending: this.tingSubmitPending,
+      });
+    }
     if (showTingDeclare) {
       // 「听」与吃 / 碰 / 杠 / 胡 共用操作按钮区，位置保持一致
       buttons.push({
@@ -2658,6 +2729,7 @@ export class MahjongSession {
         sprite: ActionSprite.Ting,
         tone: ActionTone.Primary,
         title: '宣言听牌，和牌 +1 番',
+        disabled: tingDisabled,
         onClick: () => this.declareTing(),
       });
     }
@@ -2891,6 +2963,7 @@ export class MahjongSession {
     document.removeEventListener('visibilitychange', this.handlePageVisibilityChange);
     window.removeEventListener('online', this.handleNetworkOnline);
     if (this.resultTimer !== null) window.clearTimeout(this.resultTimer);
+    this.clearMockTingTimers();
     this.clearTurnWatch();
     this.voice.dispose();
     this.gateway.close();
