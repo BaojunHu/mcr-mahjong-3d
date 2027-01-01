@@ -263,6 +263,8 @@ export enum ClientMessageType {
   StartGame = 'start_game',
   /** 确认换风调座（二次确认后进入新牌局） */
   ConfirmWindSwap = 'confirm_wind_swap',
+  /** 首次开局随机定风弹窗关闭回执 */
+  WindRevealDone = 'wind_reveal_done',
   /** 提交牌局动作 */
   Action = 'action',
   /** 请求房间列表 */

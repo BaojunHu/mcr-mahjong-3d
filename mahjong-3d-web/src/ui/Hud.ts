@@ -183,6 +183,8 @@ export interface WindSwapConfirmOptions {
   onConfirm?: () => void;
   /** 首次开局随机风向：只复用换风翻牌动画，不显示确认按钮，动画结束后自动收起 */
   revealOnly?: boolean;
+  /** 首次随机定风弹窗关闭（自动收起或被替换/隐藏）后的回调 */
+  onRevealClosed?: () => void;
 }
 
 interface WindSwapTileRefs {
@@ -547,6 +549,8 @@ export class Hud {
   private resultCountFrame = 0;
   private readonly windSwapOverlay: HTMLElement;
   private windSwapTimers: number[] = [];
+  /** 首次随机定风弹窗关闭回调：弹窗隐藏或被新内容替换时触发一次 */
+  private windRevealClosedCallback: (() => void) | null = null;
   private readonly tableNextBar: HTMLElement;
   private readonly tableRemainingBtn: HTMLButtonElement;
   private readonly tableNextBtn: HTMLButtonElement;
@@ -3082,7 +3086,35 @@ export class Hud {
     this.scoreModal.classList.remove('hidden');
     this.renderScoreboard(snap, true);
     this.fitScoreboardPanel();
+    this.logScoreboardLayout();
     this.callbacks.onUiSound(SystemSound.Ranking);
+  }
+
+  /** 记录记分板打开时的视口与面板尺寸，便于排查不同机型 / 网页缩放下的弹窗比例异常 */
+  private logScoreboardLayout(): void {
+    const root = document.documentElement;
+    const rootStyle = getComputedStyle(root);
+    const panelStyle = getComputedStyle(this.scorePanel);
+    const modalStyle = getComputedStyle(this.scoreModal);
+    const vv = window.visualViewport;
+    const fontSizeOf = (selector: string): string => {
+      const node = this.scorePanel.querySelector<HTMLElement>(selector);
+      return node ? getComputedStyle(node).fontSize : '';
+    };
+    const kicker = this.scorePanel.querySelector<HTMLElement>('.sb-kicker');
+    debugLog('scoreboard.layout', {
+      inner: [window.innerWidth, window.innerHeight],
+      visual: vv ? [Math.round(vv.width), Math.round(vv.height), Number(vv.scale.toFixed(3))] : null,
+      rootClass: root.className,
+      uiScale: rootStyle.getPropertyValue('--ui-scale').trim(),
+      ui: [this.root.clientWidth, this.root.clientHeight],
+      modalPad: [modalStyle.paddingLeft, modalStyle.paddingTop, modalStyle.paddingBottom],
+      panel: [this.scorePanel.offsetWidth, this.scorePanel.offsetHeight],
+      fitScale: panelStyle.getPropertyValue('--fit-scale').trim() || '1',
+      fonts: [fontSizeOf('.sb-h1'), fontSizeOf('.sb-name'), fontSizeOf('.sb-total'), fontSizeOf('.sb-out-main')],
+      compact: kicker ? getComputedStyle(kicker).display === 'none' : null,
+      mediaCompact: window.matchMedia('(max-height: 520px), (max-width: 960px)').matches,
+    });
   }
 
   hideScoreboard(): void {
@@ -3763,9 +3795,13 @@ export class Hud {
         img.alt = faceLabel(wait.face);
         img.className = 'dtb-tile';
         img.draggable = false;
-        const fan = el('span', 'dtb-fan', wait.fanText);
+        const meta = el('div', 'dtb-meta');
+        meta.append(
+          el('span', 'dtb-fan', wait.fanText),
+          el('span', 'dtb-remain', `余 ${wait.remaining} 张`),
+        );
         item.title = `${faceLabel(wait.face)} · ${wait.fanText} · 余 ${wait.remaining} 张`;
-        item.append(img, fan);
+        item.append(img, meta);
         this.discardTingBubbleList.append(item);
       }
     }
@@ -4301,10 +4337,13 @@ export class Hud {
   showWindSwapConfirm(options: WindSwapConfirmOptions): void {
     if (options.entries.length === 0) return;
     this.clearWindSwapTimers();
+    // 旧弹窗被新内容替换时，旧的定风揭晓流程视为已关闭
+    this.fireWindRevealClosed();
     const alreadyOpen = !this.windSwapOverlay.classList.contains('hidden');
     const animate = !alreadyOpen;
     this.windSwapOverlay.innerHTML = '';
     const revealOnly = Boolean(options.revealOnly);
+    this.windRevealClosedCallback = revealOnly ? options.onRevealClosed ?? null : null;
     const card = el('div', `wind-swap-card${animate ? '' : ' wind-swap-card-static'}`);
     card.append(
       el('div', 'wind-swap-kicker', revealOnly ? '随机定风' : '换风调座'),
@@ -4427,9 +4466,17 @@ export class Hud {
 
   hideWindSwapConfirm(): void {
     this.clearWindSwapTimers();
-    if (this.windSwapOverlay.classList.contains('hidden')) return;
-    this.windSwapOverlay.classList.add('hidden');
-    this.windSwapOverlay.innerHTML = '';
+    if (!this.windSwapOverlay.classList.contains('hidden')) {
+      this.windSwapOverlay.classList.add('hidden');
+      this.windSwapOverlay.innerHTML = '';
+    }
+    this.fireWindRevealClosed();
+  }
+
+  private fireWindRevealClosed(): void {
+    const callback = this.windRevealClosedCallback;
+    this.windRevealClosedCallback = null;
+    callback?.();
   }
 
   /** 结算弹窗关闭后，在牌桌下方显示「开始 / 准备」按钮（联机与本地共用） */

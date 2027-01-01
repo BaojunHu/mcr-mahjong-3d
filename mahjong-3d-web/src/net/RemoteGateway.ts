@@ -147,6 +147,20 @@ export class RemoteGateway implements GameGateway {
     this.send(ClientMessageType.ConfirmWindSwap, { roomId: this.identity.roomId });
   }
 
+  /** 首次开局随机定风弹窗已关闭：通知服务端可开始机器人行动 */
+  windRevealDone(): void {
+    if (!this.identity) return;
+    if (this.transport.state !== TransportState.Open) {
+      debugLog('net.windRevealDone.skipped', {
+        roomId: this.identity.roomId,
+        state: this.transport.state,
+      });
+      return;
+    }
+    debugLog('net.windRevealDone', { roomId: this.identity.roomId });
+    this.send(ClientMessageType.WindRevealDone, { roomId: this.identity.roomId });
+  }
+
   leaveRoom(): void {
     if (!this.identity) return;
     debugLog('net.leaveRoom', { roomId: this.identity.roomId });
@@ -517,6 +531,7 @@ export class RemoteGateway implements GameGateway {
       ClientMessageType.Ready,
       ClientMessageType.StartGame,
       ClientMessageType.ConfirmWindSwap,
+      ClientMessageType.WindRevealDone,
       ClientMessageType.Action,
       ClientMessageType.Resync,
       ClientMessageType.LeaveRoom,

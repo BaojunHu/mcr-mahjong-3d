@@ -244,6 +244,8 @@ export class MahjongSession {
   /** 联机结算弹窗已点「确认」的牌局：确认后留在牌桌显示准备/开始按钮 */
   private tableResultConfirmedRoundId: string | null = null;
   private lastSnapshotRoundId: string | null = null;
+  /** 联机首次随机定风弹窗展示中的牌局：弹窗关闭前不自动提交机械动作，并回执服务端放行机器人 */
+  private windRevealRoundId: string | null = null;
   /** 牌桌准备/开始按钮上次记录的显示决策，避免重复刷日志 */
   private lastTableNextLogKey = '';
   /** 「听」按钮显示状态上次记录，仅在变化时写日志，避免刷屏 */
@@ -646,7 +648,10 @@ export class MahjongSession {
       this.notifyPlayersLeft(leftNames);
       return;
     }
-    this.hud.hideWindSwapConfirm();
+    // 首次随机定风揭晓弹窗在牌局进行中自行收起，不随房间状态刷新提前关闭
+    if (state.status !== RoomStatus.Playing || this.windRevealRoundId === null) {
+      this.hud.hideWindSwapConfirm();
+    }
     if (state.status === RoomStatus.Waiting) {
       // 仅开局前的等待房间：进入/创建房间后展示等待房间页面
       this.notifyPlayersLeft(leftNames);
@@ -695,6 +700,7 @@ export class MahjongSession {
   private showRemoteWindReveal(snap: GameSnapshot): void {
     const names = snap.scoreboard?.names ?? {};
     const selfId = snap.viewerId;
+    const roundId = snap.roundId;
     const entries = this.buildWindSwapEntries(
       snap.view.playerOrder,
       snap.view.dealerId,
@@ -702,7 +708,18 @@ export class MahjongSession {
       undefined,
       selfId,
     );
-    this.hud.showWindSwapConfirm({ entries, revealOnly: true });
+    this.windRevealRoundId = roundId;
+    this.hud.showWindSwapConfirm({
+      entries,
+      revealOnly: true,
+      onRevealClosed: () => {
+        if (this.windRevealRoundId !== roundId) return;
+        this.windRevealRoundId = null;
+        debugLog('session.windReveal.closed', { roundId });
+        this.remoteGateway?.windRevealDone();
+        this.queuePump();
+      },
+    });
   }
 
   /** 联机换风调座：展示新风向并等待所有真人玩家二次确认 */
@@ -782,6 +799,7 @@ export class MahjongSession {
       window.clearTimeout(this.resultTimer);
       this.resultTimer = null;
     }
+    this.windRevealRoundId = null;
     this.hud.hideConfirm();
     this.hud.hideResult();
     this.hud.hideTableNextAction();
@@ -1594,6 +1612,7 @@ export class MahjongSession {
       this.playRoundIntro();
     }
     if (roundChanged) {
+      this.windRevealRoundId = null;
       this.hud.hideTableNextAction();
       this.hud.hideWindSwapConfirm();
     }
@@ -2180,6 +2199,8 @@ export class MahjongSession {
   private planRemoteSelfStep(): PlannedStep | null {
     const snap = this.snapshot;
     if (!snap) return null;
+    // 首次随机定风弹窗关闭前不自动提交摸牌等机械动作
+    if (this.windRevealRoundId === snap.roundId) return null;
     if (snap.lastEventSeq < this.requiredSnapshotEventSeq) return null;
     const view = snap.view;
     if (view.winResult || view.drawResult || view.phase === RoundPhase.Finished) return null;

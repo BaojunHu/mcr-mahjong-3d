@@ -161,6 +161,10 @@ export interface ConfirmWindSwapPayload {
   roomId: string;
 }
 
+export interface WindRevealDonePayload {
+  roomId: string;
+}
+
 export interface ActionPayload {
   roomId: string;
   action: ClientAction;
@@ -179,6 +183,7 @@ export type ClientMessage =
   | { type: ClientMessageType.Ready; payload: ReadyPayload }
   | { type: ClientMessageType.StartGame; payload: StartGamePayload }
   | { type: ClientMessageType.ConfirmWindSwap; payload: ConfirmWindSwapPayload }
+  | { type: ClientMessageType.WindRevealDone; payload: WindRevealDonePayload }
   | { type: ClientMessageType.Action; payload: ActionPayload }
   | { type: ClientMessageType.ListRooms; payload: Record<string, never> }
   | { type: ClientMessageType.Discover; payload: Record<string, never> }
@@ -364,6 +369,7 @@ const payloadSchemas = {
   }),
   [ClientMessageType.StartGame]: z.object({ roomId: roomIdSchema }),
   [ClientMessageType.ConfirmWindSwap]: z.object({ roomId: roomIdSchema }),
+  [ClientMessageType.WindRevealDone]: z.object({ roomId: roomIdSchema }),
   [ClientMessageType.Action]: z.object({
     roomId: roomIdSchema,
     action: clientActionSchema,

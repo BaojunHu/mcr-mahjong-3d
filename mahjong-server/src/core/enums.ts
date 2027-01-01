@@ -184,6 +184,7 @@ export enum ClientMessageType {
   Ready = 'ready',
   StartGame = 'start_game',
   ConfirmWindSwap = 'confirm_wind_swap',
+  WindRevealDone = 'wind_reveal_done',
   Action = 'action',
   ListRooms = 'list_rooms',
   Discover = 'discover',

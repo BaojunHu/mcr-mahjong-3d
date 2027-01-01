@@ -3369,9 +3369,15 @@
    - 左 6 席位罗盘 / 右 4 宽松可滚动流水
    - 统一使用 ink-theme 纸本弹窗、朱砂、青黛、藤金体系
    ========================================================================== */
+/* 记分板弹窗自身作为尺寸容器：紧凑布局按弹窗实际可用区域判定与取值，
+   避免页面缩放补偿（iOS Safari visualViewport.scale < 1）或安全区下视口单位与面板尺寸不一致 */
+#ui .modal-backdrop.score-modal {
+  container-type: size;
+}
+
 #ui .score-modal .sb-panel {
-  --sb-w: var(--app-width, 100vw);
-  --sb-h: var(--app-height, 100vh);
+  --sb-w: 100cqw;
+  --sb-h: 100cqh;
   --sb-ink: #24211c;
   --sb-ink-soft: rgba(36, 33, 28, 0.7);
   --sb-ink-faint: rgba(36, 33, 28, 0.46);
@@ -4594,8 +4600,8 @@
   gap: 10px;
 }
 
-/* ---------- 紧凑适配（手机横屏 / 矮屏）：使用 --sb-w / --sb-h 相对单位，随分辨率自适应 ---------- */
-@media (max-height: 520px), (max-width: 960px) {
+/* ---------- 紧凑适配（手机横屏 / 矮屏）：使用 --sb-w / --sb-h 相对单位，随面板实际尺寸自适应 ---------- */
+@container (max-height: 520px) or (max-width: 960px) {
   #ui .score-modal .sb-panel {
     width: 100%;
     height: 100%;

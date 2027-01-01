@@ -91,6 +91,8 @@ interface RuntimeGame {
   windSwap: boolean;
   /** 首次开局随机风向，客户端只播放换风动画不需要二次确认 */
   windReveal: boolean;
+  /** 定风揭晓弹窗尚未回执关闭的真人座位；全部回执后才允许机器人行动 */
+  windRevealPending: Set<SeatPlayerId> | null;
   /** 测试模式强制指定的和牌者（无则为 null） */
   testWinnerId: string | null;
 }
@@ -142,6 +144,9 @@ function botDelayFor(level: BotLevel): number {
   if (level === BotLevel.Normal) return 480;
   return 680;
 }
+
+/** 定风揭晓弹窗关闭回执的兜底等待上限（覆盖客户端最长翻牌动画约 5.7s，避免客户端未回执时机器人永久停摆） */
+const WIND_REVEAL_FALLBACK_MS = 8000;
 
 const ROOM_ID_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const MAX_PROCESSED_ACTIONS = 256;
@@ -869,6 +874,13 @@ export class RoomManager {
       ...(testWinnerId ? { testWinnerId } : {}),
     });
     room.status = RoomStatus.Playing;
+    const windReveal = options?.windReveal ?? false;
+    const windRevealPending = new Set<SeatPlayerId>();
+    if (windReveal && room.players.size < MAX_PLAYERS) {
+      for (const player of room.players.values()) {
+        if (player.connected) windRevealPending.add(player.id);
+      }
+    }
     room.game = {
       roundId: `round-${randomUUID()}`,
       seed: room.seed ?? state.initialSeed,
@@ -879,7 +891,8 @@ export class RoomManager {
       initialWallCount: state.wall.length,
       tingPlayers: new Set(),
       windSwap,
-      windReveal: options?.windReveal ?? false,
+      windReveal,
+      windRevealPending: windRevealPending.size > 0 ? windRevealPending : null,
       testWinnerId,
     };
     // 开局后断线宽限切换为更长的活跃牌局宽限：重排此前等待房间阶段启动的短定时器
@@ -894,7 +907,14 @@ export class RoomManager {
     this.deps.notifier.roomListChanged();
     this.broadcastRoomState(room);
     this.broadcastPlayerViews(room);
-    if (room.players.size < MAX_PLAYERS) this.scheduleBotStep(room);
+    if (room.players.size < MAX_PLAYERS) {
+      // 首次随机定风需等各真人客户端定风弹窗关闭后再开始机器人行动
+      if (this.isWindRevealPending(room)) {
+        this.scheduleBotStep(room, WIND_REVEAL_FALLBACK_MS);
+      } else {
+        this.scheduleBotStep(room);
+      }
+    }
   }
 
   /** 测试模式随机决定本局结果：一半概率庄家天胡（连庄），一半概率随机闲家地胡（下家上庄）。 */
@@ -974,13 +994,43 @@ export class RoomManager {
     room.botTimer = null;
   }
 
-  private scheduleBotStep(room: RoomRuntime): void {
+  private isWindRevealPending(room: RoomRuntime): boolean {
+    const pending = room.game?.windRevealPending;
+    return Boolean(pending && pending.size > 0);
+  }
+
+  /** 客户端定风揭晓弹窗关闭回执：所有在线真人回执后立即放行机器人行动。 */
+  confirmWindRevealDone(roomId: string, playerId: SeatPlayerId): void {
+    const room = this.rooms.get(roomId);
+    if (!room || room.status !== RoomStatus.Playing) return;
+    const game = room.game;
+    const pending = game?.windRevealPending;
+    if (!game || !pending || !pending.delete(playerId)) return;
+    this.deps.logger.info('收到定风弹窗关闭回执', {
+      roomId,
+      playerId,
+      remaining: pending.size,
+    });
+    if (pending.size > 0) return;
+    game.windRevealPending = null;
+    this.clearBotTimer(room);
+    this.scheduleBotStep(room);
+  }
+
+  private scheduleBotStep(room: RoomRuntime, delayMs?: number): void {
     if (!room.game || room.status !== RoomStatus.Playing) return;
     if (room.players.size >= MAX_PLAYERS) return;
     if (room.botTimer) return;
-    const delay = botDelayFor(room.settings.botLevel);
+    // 未指定兜底延迟时，定风弹窗未关闭前不调度机器人
+    if (delayMs === undefined && this.isWindRevealPending(room)) return;
+    const delay = delayMs ?? botDelayFor(room.settings.botLevel);
     room.botTimer = this.deps.clock.setTimeout(() => {
       room.botTimer = null;
+      if (this.isWindRevealPending(room)) {
+        // 兜底：超时仍未收到全部回执，直接放行机器人
+        this.deps.logger.warn('定风弹窗回执超时，兜底放行机器人', { roomId: room.id });
+        if (room.game) room.game.windRevealPending = null;
+      }
       this.runBotStep(room);
     }, delay);
   }
@@ -1413,6 +1463,7 @@ export class RoomManager {
         tingPlayers: new Set(game.tingPlayers ?? []),
         windSwap: Boolean(game.windSwap),
         windReveal: Boolean(game.windReveal),
+        windRevealPending: null,
         testWinnerId: typeof game.testWinnerId === 'string' ? game.testWinnerId : null,
       };
     }

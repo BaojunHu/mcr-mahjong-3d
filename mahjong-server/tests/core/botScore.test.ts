@@ -73,6 +73,7 @@ describe('人数不足补机器人', () => {
     });
     const created = payloadOf(host, 'room_created');
     send(host, 'start_game', { roomId: created.roomId });
+    send(host, 'wind_reveal_done', { roomId: created.roomId });
     const initial = currentView(host);
     expect(initial.viewerId).toBe('p0');
     expect(initial.view.phase).toBe('discard');
@@ -93,6 +94,61 @@ describe('人数不足补机器人', () => {
     for (let i = 0; i < 3; i += 1) ctx.clock.advance(800);
     const after = currentView(host);
     expect(after.lastEventSeq).toBeGreaterThan(seqBefore);
+  });
+
+  it('首次随机定风：真人回执定风弹窗关闭前机器人不会开始行动', () => {
+    const ctx = createTestContext();
+    const host = ctx.pool.connect('host');
+    send(host, 'create_room', {
+      playerName: '房主',
+      userId: 'host-user',
+      seed: 20261222,
+      settings: { requireEightFan: false, roundWind: 'E', botLevel: 'easy' },
+    });
+    const created = payloadOf(host, 'room_created');
+    const roomId = created.roomId;
+    send(host, 'start_game', { roomId });
+    const initial = currentView(host);
+    expect(initial.windReveal).toBe(true);
+    const tileId = initial.view.legalActions.discardTileIds[0];
+    const result = submitAction(host, roomId, makeAction(initial, { type: 'discard', tileId }));
+    expect(result.ok).toBe(true);
+    const seqAfterDiscard = currentView(host).lastEventSeq;
+
+    // 弹窗尚未关闭：推进时钟机器人也不行动
+    ctx.clock.advance(3000);
+    expect(currentView(host).lastEventSeq).toBe(seqAfterDiscard);
+
+    // 客户端回执弹窗关闭后机器人恢复行动
+    send(host, 'wind_reveal_done', { roomId });
+    ctx.clock.advance(800);
+    expect(currentView(host).lastEventSeq).toBeGreaterThan(seqAfterDiscard);
+  });
+
+  it('首次随机定风：客户端迟迟未回执时超时兜底放行机器人', () => {
+    const ctx = createTestContext();
+    const host = ctx.pool.connect('host');
+    send(host, 'create_room', {
+      playerName: '房主',
+      userId: 'host-user',
+      seed: 20261222,
+      settings: { requireEightFan: false, roundWind: 'E', botLevel: 'easy' },
+    });
+    const created = payloadOf(host, 'room_created');
+    const roomId = created.roomId;
+    send(host, 'start_game', { roomId });
+    const initial = currentView(host);
+    const tileId = initial.view.legalActions.discardTileIds[0];
+    const result = submitAction(host, roomId, makeAction(initial, { type: 'discard', tileId }));
+    expect(result.ok).toBe(true);
+    const seqAfterDiscard = currentView(host).lastEventSeq;
+
+    ctx.clock.advance(3000);
+    expect(currentView(host).lastEventSeq).toBe(seqAfterDiscard);
+
+    // 超过兜底等待上限后自动放行，避免机器人永久停摆
+    ctx.clock.advance(6000);
+    expect(currentView(host).lastEventSeq).toBeGreaterThan(seqAfterDiscard);
   });
 
   it('非房主不能开始，有玩家未准备时房主不能开始', () => {
@@ -127,6 +183,7 @@ describe('人数不足补机器人', () => {
     const created = payloadOf(host, 'room_created');
     const roomId = created.roomId;
     send(host, 'start_game', { roomId });
+    send(host, 'wind_reveal_done', { roomId });
 
     let guard = 0;
     while (guard < 4000) {

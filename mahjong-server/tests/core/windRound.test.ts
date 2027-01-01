@@ -438,6 +438,7 @@ describe('换庄 / 换圈 / 换风调座', () => {
     });
     const roomId = payloadOf(host, 'room_created').roomId;
     send(host, 'start_game', { roomId });
+    send(host, 'wind_reveal_done', { roomId });
 
     const first = playSingleHand(ctx, host, roomId);
     const record = first.scoreboard.history[0]!;

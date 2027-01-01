@@ -455,8 +455,12 @@ export function buildRenderModel(snapshot: GameSnapshot, selectedTileId: string 
       } else {
         otherHandCount = view.otherHandCounts[playerId] ?? 0;
       }
+      // 其他家手牌同样永远为即将摸到的牌预留一个末尾位置：按「基础手牌数（13 - 3×副露数）+ 1 个摸牌位」
+      // 计算槽位，摸牌后正好填入预留位，已有手牌位置不变，不再左右跳动
+      const baseHandCount = Math.max(0, 13 - 3 * meldList.length);
+      const otherSlotCount = otherHandCount > 0 ? Math.max(otherHandCount, baseHandCount + 1) : 0;
       handBlockWidth =
-        otherHandCount > 0 ? otherTileWidth + (otherHandCount - 1) * otherSpacing : 0;
+        otherSlotCount > 0 ? otherTileWidth + (otherSlotCount - 1) * otherSpacing : 0;
     }
     const handMeldGap = handBlockWidth > 0 && meldGroups.length > 0 ? HAND_MELD_GAP : 0;
     const rowLeft = -(handBlockWidth + handMeldGap + meldBlockWidth) / 2;
@@ -799,7 +803,8 @@ export function playAreaFramePoints(): THREE.Vector3[] {
     }
   }
 
-  const otherHalfWidth = ((13 - 1) * (TILE.w * OTHER_HAND_SCALE + OTHER_HAND_GAP) + TILE.w * OTHER_HAND_SCALE) / 2;
+  // 其他家手牌按最多 14 个槽位（13 张 + 1 个摸牌预留位）取景
+  const otherHalfWidth = ((14 - 1) * (TILE.w * OTHER_HAND_SCALE + OTHER_HAND_GAP) + TILE.w * OTHER_HAND_SCALE) / 2;
   const otherCenter = HAND_Z - 0.06;
   const otherHalfDepth = (TILE.h / 2) * OTHER_HAND_SCALE;
   const otherOuter = otherCenter + otherHalfDepth;
