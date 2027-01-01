@@ -110,15 +110,18 @@ function meldRowZViewer(tilt = viewerHandTilt): number {
   );
 }
 const MELD_ROW_Z_OTHER = OTHER_HAND_Z + (TILE.h / 2) * OTHER_HAND_SCALE - MELD_HALF_H;
-const FLOWER_SCALE = 0.56;
+// 花牌尺寸为手牌的 75%，平放在桌面上
+const FLOWER_SCALE = HAND_SCALE * 0.75;
 const FLOWER_INSET = 0.008;
 const FLOWER_HALF_W = (TILE.w / 2) * FLOWER_SCALE;
 const FLOWER_HALF_H = (TILE.h / 2) * FLOWER_SCALE;
+const FLOWER_HALF_D = (TILE.d / 2) * FLOWER_SCALE;
 const FLOWER_STEP = TILE.w * FLOWER_SCALE + 0.02;
-/** 自家花牌区：摆在自己手牌右侧、镜头取景范围内的桌面空位（每列 2 张，向上叠排） */
-const OWN_FLOWER_X_START = 3.3;
+const FLOWER_LAYER_STEP = TILE.d * FLOWER_SCALE + 0.002;
+/** 花牌区：紧贴各自手牌左侧（随整行手牌左边缘定位），底座 2 张并排，超过 2 张逐层向上堆叠（最多 2×4=8 张） */
 const OWN_FLOWER_COLUMNS = 2;
-const OWN_FLOWER_ROW_STEP = TILE.h * FLOWER_SCALE + 0.02;
+const OWN_FLOWER_MAX_LAYERS = 4;
+const OWN_FLOWER_HAND_GAP = 0.06;
 // 牌墙放大 1.2 倍并外移到牌河与手牌之间（靠近各家手牌）；牌长边指向桌心（竖放），
 // 同时与手牌留出一段可见的间隔
 const WALL_SCALE = 0.62 * CENTER_TILE_BOOST;
@@ -388,7 +391,6 @@ export function buildRenderModel(snapshot: GameSnapshot, selectedTileId: string 
       Math.max(0, meldGroups.length - 1) * MELD_GROUP_GAP;
 
     let viewerHand: Array<{ id: string; face: string }> = [];
-    let viewerDrawnGap = 0;
     let hasDrawnAtEnd = false;
     let handBlockWidth = 0;
     let otherHandCount = 0;
@@ -407,11 +409,10 @@ export function buildRenderModel(snapshot: GameSnapshot, selectedTileId: string 
           hasDrawnAtEnd = true;
         }
       }
-      viewerDrawnGap = hasDrawnAtEnd ? HAND_EXTRA_GAP : 0;
+      // 手牌区永远为即将摸到的牌预留一个位置（摸牌位），摸牌时已有手牌位置不变，无需左移让位动画
+      const slotCount = viewerHand.length > 0 ? viewerHand.length + (hasDrawnAtEnd ? 0 : 1) : 0;
       handBlockWidth =
-        viewerHand.length > 0
-          ? TILE.w * HAND_SCALE + (viewerHand.length - 1) * HAND_SPACING + viewerDrawnGap
-          : 0;
+        slotCount > 0 ? TILE.w * HAND_SCALE + (slotCount - 1) * HAND_SPACING + HAND_EXTRA_GAP : 0;
     } else {
       const revealed = revealMode ? snapshot.revealedHands?.[playerId] : undefined;
       if (revealed && revealed.length > 0) {
@@ -431,7 +432,7 @@ export function buildRenderModel(snapshot: GameSnapshot, selectedTileId: string 
       const startX = rowLeft + tileWidth / 2;
       for (let i = 0; i < viewerHand.length; i++) {
         const tile = viewerHand[i];
-        const extra = hasDrawnAtEnd && i === viewerHand.length - 1 ? viewerDrawnGap : 0;
+        const extra = hasDrawnAtEnd && i === viewerHand.length - 1 ? HAND_EXTRA_GAP : 0;
         const localX = startX + i * HAND_SPACING + extra;
         const selected = tile.id === selectedTileId;
         const y = handCenterY() + (selected ? 0.16 : 0);
@@ -475,38 +476,40 @@ export function buildRenderModel(snapshot: GameSnapshot, selectedTileId: string 
       }
     }
 
-    // 花牌区：水平平放；自家花牌摆在自己手牌外侧并正对自己，
-    // 其他家花牌放在各自桌角并随座位方向朝向自己那一方，不再统一正对当前玩家
+    // 花牌区：与手牌同尺寸水平平放，紧贴各自手牌左侧（随整行左边缘定位，避免与手牌重叠），
+    // 底座 2 张并排，超过 2 张逐层向上堆叠，不再向牌墙方向延伸，避免融入牌墙
     const flowerLocalZ = TABLE.feltSize / 2 - FLOWER_HALF_H - FLOWER_INSET;
-    const otherFlowerLocalX = (i: number): number =>
-      -(TABLE.feltSize / 2 - FLOWER_HALF_W - FLOWER_INSET - i * FLOWER_STEP);
     const flatY = flatFaceUpY(FLOWER_SCALE);
     const flowerOrder = Object.values(FlowerFace);
     const sortFlowers = <T extends { face: string }>(flowers: readonly T[]): T[] =>
       [...flowers].sort((a, b) => flowerOrder.indexOf(a.face as FlowerFace) - flowerOrder.indexOf(b.face as FlowerFace));
+    const flowerBaseRightX = rowLeft - OWN_FLOWER_HAND_GAP - FLOWER_HALF_W;
+    const flowerPlacement = (
+      id: string,
+      face: string,
+      faceUp: boolean,
+      index: number,
+      flowerYaw: number,
+    ): TilePlacement => {
+      const column = index % OWN_FLOWER_COLUMNS;
+      const layer = Math.floor(index / OWN_FLOWER_COLUMNS);
+      return placement(
+        id,
+        face,
+        faceUp,
+        TileZone.Flower,
+        playerId,
+        flowerYaw,
+        flowerBaseRightX - column * FLOWER_STEP,
+        flatY + layer * FLOWER_LAYER_STEP,
+        flowerLocalZ,
+        FLOWER_SCALE,
+        faceUp ? -Math.PI / 2 : Math.PI / 2,
+      );
+    };
     if (isViewer) {
-      // 自家花牌摆在自己手牌左侧的桌面空位上（靠近自己一侧），
-      // 避开被视口裁切的桌角，各种横屏比例下都能完整看到
-      const ownFlowerX = (i: number): number =>
-        -(OWN_FLOWER_X_START - (i % OWN_FLOWER_COLUMNS) * FLOWER_STEP);
-      const ownFlowerZ = (i: number): number =>
-        flowerLocalZ - Math.floor(i / OWN_FLOWER_COLUMNS) * OWN_FLOWER_ROW_STEP;
       sortFlowers(view.ownFlowers).forEach((flower, i) => {
-        placements.push(
-          placement(
-            flower.id,
-            flower.face,
-            true,
-            TileZone.Flower,
-            playerId,
-            0,
-            ownFlowerX(i),
-            flatY,
-            ownFlowerZ(i),
-            FLOWER_SCALE,
-            -Math.PI / 2,
-          ),
-        );
+        placements.push(flowerPlacement(flower.id, flower.face, true, i, 0));
       });
     } else {
       const known = snapshot.flowersByPlayer?.[playerId];
@@ -518,21 +521,7 @@ export function buildRenderModel(snapshot: GameSnapshot, selectedTileId: string 
           }));
       flowers.forEach((flower, i) => {
         const faceUp = flower.face !== TileSpecialFace.Back;
-        placements.push(
-          placement(
-            flower.id,
-            flower.face,
-            faceUp,
-            TileZone.Flower,
-            playerId,
-            yaw,
-            otherFlowerLocalX(i),
-            flatY,
-            flowerLocalZ,
-            FLOWER_SCALE,
-            faceUp ? -Math.PI / 2 : Math.PI / 2,
-          ),
-        );
+        placements.push(flowerPlacement(flower.id, flower.face, faceUp, i, yaw));
       });
     }
 
@@ -743,7 +732,7 @@ export function wallDrawOrigin(snapshot?: GameSnapshot): THREE.Vector3 {
   return new THREE.Vector3(wx, 0.5, wz);
 }
 
-/** 镜头取景用的可玩区域边界点：只框住四家手牌，让桌子近端/远端边留在视口外 */
+/** 镜头取景用的可玩区域边界点：框住四家手牌与自家花牌区（固定按最多 8 张预留），让桌子近端/远端边留在视口外 */
 export function playAreaFramePoints(): THREE.Vector3[] {
   const maxHandTiles = 14;
   const handHalfWidth = (TILE.w * HAND_SCALE + (maxHandTiles - 1) * HAND_SPACING + HAND_EXTRA_GAP) / 2;
@@ -761,6 +750,18 @@ export function playAreaFramePoints(): THREE.Vector3[] {
       const worldZ = HAND_Z - localY * cosTilt + localZ * sinTilt;
       points.push(new THREE.Vector3(-handHalfWidth, worldY, worldZ));
       points.push(new THREE.Vector3(handHalfWidth, worldY, worldZ));
+    }
+  }
+  // 自家花牌区固定按最多 8 张（2 列并排 × 4 层向上堆叠）预留取景，镜头不随花牌逐张/逐层增加而变化；
+  // 右侧同步加入镜像点保持取景左右对称，避免镜头横向偏移导致一侧桌角被裁切
+  const flowerLeftX = -(handHalfWidth + OWN_FLOWER_HAND_GAP + 2 * FLOWER_HALF_W + FLOWER_STEP);
+  const flowerZMin = TABLE.feltSize / 2 - 2 * FLOWER_HALF_H - FLOWER_INSET;
+  const flowerZMax = TABLE.feltSize / 2 - FLOWER_INSET;
+  const flowerTopY = flatFaceUpY(FLOWER_SCALE) + (OWN_FLOWER_MAX_LAYERS - 1) * FLOWER_LAYER_STEP + FLOWER_HALF_D;
+  for (const y of [0, flowerTopY]) {
+    for (const z of [flowerZMin, flowerZMax]) {
+      points.push(new THREE.Vector3(flowerLeftX, y, z));
+      points.push(new THREE.Vector3(-flowerLeftX, y, z));
     }
   }
 

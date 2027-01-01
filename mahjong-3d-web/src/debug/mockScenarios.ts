@@ -21,6 +21,8 @@ const PLAYER_IDS = ['p0', 'p1', 'p2', 'p3'] as const;
 type Pid = (typeof PLAYER_IDS)[number];
 const FLOWERS = new Set<string>(Object.values(FlowerFace));
 const isStructure = (face: string): boolean => !FLOWERS.has(face);
+/** 快捷测试牌墙末尾保留的结构牌数量（供补花/杠后补牌从队尾摸取，避免连锁摸到花牌） */
+const MOCK_WALL_TAIL_STRUCTURES = 20;
 
 /** 所有可组成牌型的牌面（万/条/筒 + 字牌） */
 const STRUCTURE_FACES: readonly string[] = (() => {
@@ -210,12 +212,9 @@ class MockStateBuilder {
     this.fillHands(opts.targets);
     const template = createMcrRound({ playerIds: [...PLAYER_IDS], seed: 12345, roundWind: Wind.East });
     const flowers: Record<Pid, McrPhysicalTile[]> = { p0: [], p1: [], p2: [], p3: [] };
-    // 余下的花牌均匀放到 p1/p2/p3，避免单个座位堆成一条长列，同时不影响 p0 的算番
+    // 快捷测试：余下花牌留在牌墙中段，由 LocalGateway 在自家摸牌时换到队首，
+    // 让自家每次摸牌都补到一只花，直到拿齐八只花
     const leftoverFlowers = this.pool.filter((t) => !isStructure(t.face));
-    leftoverFlowers.forEach((tile, index) => {
-      const receiver = (['p1', 'p2', 'p3'] as const)[index % 3];
-      flowers[receiver].push(tile);
-    });
     const remainingStructure = this.pool.filter((t) => isStructure(t.face));
     if (opts.shuffleWall) {
       for (let i = remainingStructure.length - 1; i > 0; i -= 1) {
@@ -249,7 +248,23 @@ class MockStateBuilder {
       }
     }
     const emptyWall = Boolean(opts.drawResult);
-    if (emptyWall) this.discardPile.push(...remainingStructure);
+    if (emptyWall) {
+      this.discardPile.push(...remainingStructure);
+      // 流局无牌墙：余下花牌均匀分给其他家展示
+      leftoverFlowers.forEach((tile, index) => {
+        const receiver = (['p1', 'p2', 'p3'] as const)[index % 3];
+        flowers[receiver].push(tile);
+      });
+    }
+    // 牌墙结构：前段正常摸牌区 + 中段花牌区 + 末尾补牌区（补花/杠后补牌从队尾摸走结构牌）
+    const tailCount = emptyWall ? 0 : Math.min(MOCK_WALL_TAIL_STRUCTURES, remainingStructure.length);
+    const wall = emptyWall
+      ? []
+      : [
+          ...remainingStructure.slice(0, remainingStructure.length - tailCount),
+          ...leftoverFlowers,
+          ...remainingStructure.slice(remainingStructure.length - tailCount),
+        ];
 
     const activePlayerId = opts.activePlayerId ?? 'p0';
     let lastDrawnTileId = opts.lastDrawnTileId ?? null;
@@ -264,7 +279,7 @@ class MockStateBuilder {
       melds: this.melds,
       flowers,
       discardPile: this.discardPile,
-      wall: emptyWall ? [] : remainingStructure,
+      wall,
       phase: opts.phase,
       activePlayerId,
       lastDrawnTileId,

@@ -1447,7 +1447,7 @@ export class GameScene {
   private fitCamera(): void {
     const aspect = this.camera.aspect;
     const portrait = aspect < 0.82;
-    // 默认 40° 视线倾角；只框住四家手牌，手牌角度/镜头角度变化时实时重新取景
+    // 默认 40° 视线倾角；框住四家手牌与自家花牌区（固定按最多 8 张预留），手牌角度/镜头角度变化时实时重新取景
     const fov = portrait ? 42 : 40;
     const elev = this.cameraElevationOverride ?? DEFAULT_CAMERA_ELEVATION;
     const points = playAreaFramePoints();
@@ -1505,6 +1505,41 @@ export class GameScene {
 
     cam.position.copy(target).addScaledVector(dir, dist);
     cam.lookAt(target);
+    cam.fov = fov;
+    cam.updateProjectionMatrix();
+    cam.updateMatrixWorld();
+
+    // 横屏时把镜头略微上移，让玩家一侧的黄色桌沿（木板内沿）裁出屏幕底部，同时保证手牌与花牌仍完整可见
+    if (!portrait) {
+      const forward = new THREE.Vector3();
+      const rimRef = new THREE.Vector3(0, 0, TABLE.half);
+      const RIM_TOP_LIMIT = -1.01;
+      const CONTENT_BOTTOM_LIMIT = -0.985;
+      for (let step = 0; step < 4; step += 1) {
+        const rimY = rimRef.clone().project(cam).y;
+        if (rimY <= RIM_TOP_LIMIT) break;
+        let contentMinY = Infinity;
+        for (const p of points) contentMinY = Math.min(contentMinY, p.clone().project(cam).y);
+        const shiftNdc = Math.min(rimY - RIM_TOP_LIMIT, contentMinY - CONTENT_BOTTOM_LIMIT);
+        if (shiftNdc <= 0.0005) break;
+        forward.copy(target).sub(cam.position).normalize();
+        up.setFromMatrixColumn(cam.matrixWorld, 1);
+        const depth = rimRef.clone().sub(cam.position).dot(forward);
+        const worldShift = shiftNdc * depth * Math.tan((fov * Math.PI) / 360);
+        cam.position.addScaledVector(up, worldShift);
+        target.addScaledVector(up, worldShift);
+        cam.lookAt(target);
+        cam.updateMatrixWorld();
+      }
+    }
+
+    // 雾距随相机距离调整：取景更远时避免整个牌桌被雾洗白
+    const finalDist = cam.position.distanceTo(target);
+    if (this.scene.fog instanceof THREE.Fog) {
+      this.scene.fog.near = Math.max(10, finalDist * 0.96);
+      this.scene.fog.far = Math.max(36, finalDist * 2.55);
+    }
+
     this.camera.fov = fov;
     this.camera.position.copy(cam.position);
     this.camera.lookAt(target);
@@ -1512,12 +1547,6 @@ export class GameScene {
     this.camera.far = 90;
     this.camera.updateProjectionMatrix();
     this.camera.updateMatrixWorld();
-
-    // 雾距随相机距离调整：取景更远时避免整个牌桌被雾洗白
-    if (this.scene.fog instanceof THREE.Fog) {
-      this.scene.fog.near = Math.max(10, dist * 0.96);
-      this.scene.fog.far = Math.max(36, dist * 2.55);
-    }
   }
 
   /** 设置/清除玩家个人桌布覆盖：设置后快照里的房间桌布不再覆盖本机显示 */

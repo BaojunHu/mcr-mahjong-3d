@@ -38,7 +38,7 @@ import {
   RuleEventType,
   Wind,
 } from './enums';
-import { parseTileId } from '../rules/faces';
+import { FLOWER_KEYS, isFlowerFace, parseTileId } from '../rules/faces';
 import { applyFanGate, RELAXED_MIN_FAN, STANDARD_MIN_FAN } from '../rules/ruleGate';
 import { allWinResults, applyTingToView, canDeclareTing } from '../rules/ting';
 import { calcDealerTransition, planHandStart } from '../rules/windRound';
@@ -91,6 +91,8 @@ export class LocalGateway implements GameGateway {
   private matchEnded = false;
   private windSwap = false;
   private quickWin = false;
+  /** 快捷测试：自家每次摸牌都摸到花牌并补花，直到拿齐八只花 */
+  private mockFlowerGift = false;
   private pendingWindSwap = false;
   private testWinKind: 'heavenly' | 'earthly' | undefined;
 
@@ -175,6 +177,7 @@ export class LocalGateway implements GameGateway {
       this.windSwap = plan.windSwap;
     }
     this.testWinKind = undefined;
+    this.mockFlowerGift = false;
     let testWinnerId: string | undefined;
     if (this.quickWin) {
       if (Math.random() < 0.5) {
@@ -228,6 +231,7 @@ export class LocalGateway implements GameGateway {
     this.windSwap = false;
     this.pendingWindSwap = false;
     this.quickWin = false;
+    this.mockFlowerGift = true;
     this.testWinKind = undefined;
     this.state = state;
     this.syncDerived();
@@ -244,7 +248,16 @@ export class LocalGateway implements GameGateway {
   /** 供本地机器人 / 自动流程读取某个玩家的合法操作（该玩家自己的安全视图）。 */
   getPlayerView(playerId: string): McrRoundPlayerView {
     const view = createMcrRoundPlayerView(this.state, playerId);
-    return applyTingToView(view, [...this.tingPlayers]);
+    const withTing = applyTingToView(view, [...this.tingPlayers]);
+    // 快捷测试：自家拿齐八只花前其他家不能和牌，避免测试流程被提前结束
+    if (
+      this.mockFlowerGift &&
+      playerId !== this.viewerId &&
+      (this.state.flowers[this.viewerId]?.length ?? 0) < FLOWER_KEYS.length
+    ) {
+      return withoutWinOptions(withTing);
+    }
+    return withTing;
   }
 
   /** 调试/快捷测试：直接让指定玩家进入已宣言听牌状态 */
@@ -323,6 +336,18 @@ export class LocalGateway implements GameGateway {
         return invalid('已听牌，只能打出刚摸的牌');
       }
     }
+    // 快捷测试：自家摸牌前把牌墙里的花牌换到队首，摸到花补牌时会从队尾摸回被换下的牌，
+    // 保证自家每次摸牌都补到一只花，直到拿齐八只花
+    if (
+      this.mockFlowerGift &&
+      action.type === ClientActionType.Draw &&
+      action.playerId === this.viewerId &&
+      this.state.activePlayerId === action.playerId &&
+      this.state.phase === RoundPhase.Draw &&
+      !this.state.drewThisTurn
+    ) {
+      this.giftFlowerBeforeDraw();
+    }
     let result: { ok: true; state: McrRoundState; events: readonly RuleEvent[] } | { ok: false; rejection: McrRoundRejection };
     try {
       result = applyMcrRoundAction(this.state, toMcrRoundAction(action));
@@ -348,6 +373,19 @@ export class LocalGateway implements GameGateway {
     }
     this.emitSnapshot();
     return { clientActionId: action.clientActionId, ok: true, eventSeq: this.lastEventSeq };
+  }
+
+  /** 快捷测试：把牌墙中的一只花牌换到队首，被换下的队首牌放到队尾供随后的补花补回 */
+  private giftFlowerBeforeDraw(): void {
+    const wall = [...this.state.wall];
+    const flowerIndex = wall.findIndex((tile) => isFlowerFace(tile.face));
+    if (flowerIndex <= 0) return;
+    const [flower] = wall.splice(flowerIndex, 1);
+    const [first] = wall.splice(0, 1);
+    if (!flower || !first) return;
+    wall.unshift(flower);
+    wall.push(first);
+    this.state = { ...this.state, wall };
   }
 
   private commitEngineResult(result: { state: McrRoundState; events: readonly RuleEvent[] }): void {
@@ -546,6 +584,21 @@ export class LocalGateway implements GameGateway {
     }
     return byPlayer;
   }
+}
+
+/** 去掉视图中的和牌选项（自摸、点炮、抢杠），让快捷测试中的其他家暂不和牌 */
+function withoutWinOptions(view: McrRoundPlayerView): McrRoundPlayerView {
+  const la = view.legalActions;
+  const hasWinClaim = la.claimOptions.some((option) => option.kind === ClaimKind.Win);
+  if (!la.selfDrawAnalysis && !hasWinClaim) return view;
+  return {
+    ...view,
+    legalActions: {
+      ...la,
+      selfDrawAnalysis: null,
+      claimOptions: la.claimOptions.filter((option) => option.kind !== ClaimKind.Win),
+    },
+  };
 }
 
 export function makeClientAction(
