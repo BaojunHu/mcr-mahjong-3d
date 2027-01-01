@@ -21,6 +21,9 @@ export interface MahjongServiceDeps {
   snapshots: SnapshotStore;
   logger: Logger;
   disconnectGraceMs: number;
+  activeDisconnectGraceMs?: number;
+  /** 首次开局随机风向洗牌（测试/嵌入可注入固定顺序） */
+  shuffleInitialWindOrder?: (order: readonly SeatPlayerId[]) => SeatPlayerId[];
 }
 
 interface Session {
@@ -53,6 +56,12 @@ export class MahjongService implements ConnectionHandler {
       logger: deps.logger,
       game: this.game,
       disconnectGraceMs: deps.disconnectGraceMs,
+      ...(typeof deps.activeDisconnectGraceMs === 'number'
+        ? { activeDisconnectGraceMs: deps.activeDisconnectGraceMs }
+        : {}),
+      ...(deps.shuffleInitialWindOrder
+        ? { shuffleInitialWindOrder: deps.shuffleInitialWindOrder }
+        : {}),
       notifier: {
         roomListChanged: () => this.broadcastRoomList(),
         send: (roomId, playerId, message) => this.sendToPlayer(roomId, playerId, message),
@@ -139,6 +148,16 @@ export class MahjongService implements ConnectionHandler {
         if (found) {
           const res = this.roomManager.reconnect(found.roomId, found.player.id, found.player.token);
           this.resumeSeat(record, found.roomId, res);
+          return;
+        }
+        // 客户端携带旧房间身份重连但座位已被清理（断线宽限到期/房间销毁）：
+        // 必须明确告知，否则客户端会停留在过期的对局界面且所有操作都被拒绝
+        if (message.payload.roomId || message.payload.playerId) {
+          this.sendError(record, {
+            code: ErrorCode.NotInRoom,
+            message: '你已离开房间或房间已结束，请重新加入',
+            requestType: ClientMessageType.Identify,
+          });
         }
         return;
       }

@@ -1,5 +1,6 @@
+import { randomBytes } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { readFile, stat } from 'node:fs/promises';
+import { mkdir, readdir, readFile, stat, unlink, writeFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -60,10 +61,75 @@ export interface HostInfo {
 }
 
 export interface StaticHttpOptions {
-  staticDir: string;
+  /** 可选：传入后同时托管 Web 静态文件；不传时只提供 /api/* 接口 */
+  staticDir?: string;
   /** 返回服务实际监听的端口（端口为 0 时由系统分配，启动后才能确定） */
   getPort: () => number;
+  /** 客户端通过 /api/client-logs 发送上来的日志保存目录 */
+  clientLogDir?: string;
   logger?: Logger;
+}
+
+const CLIENT_LOG_MAX_BODY_BYTES = 2 * 1024 * 1024;
+const CLIENT_LOG_MAX_FILES = 100;
+const CLIENT_LOG_ID_PATTERN = /^[A-Za-z0-9_-]{1,80}$/;
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function formatStamp(date: Date): string {
+  const p = (n: number, len = 2) => String(n).padStart(len, '0');
+  return `${date.getFullYear()}${p(date.getMonth() + 1)}${p(date.getDate())}-${p(date.getHours())}${p(date.getMinutes())}${p(date.getSeconds())}-${p(date.getMilliseconds(), 3)}`;
+}
+
+function readRequestBody(req: IncomingMessage, maxBytes: number): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    let settled = false;
+    const fail = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
+    req.on('data', (chunk: Buffer | string) => {
+      if (settled) return;
+      const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+      total += buf.length;
+      if (total > maxBytes) {
+        fail(new Error('body_too_large'));
+        req.resume();
+        return;
+      }
+      chunks.push(buf);
+    });
+    req.on('end', () => {
+      if (settled) return;
+      settled = true;
+      resolve(Buffer.concat(chunks));
+    });
+    req.on('error', (err) => fail(err instanceof Error ? err : new Error(String(err))));
+  });
+}
+
+function setCorsHeaders(res: ServerResponse): void {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+}
+
+function sendHtml(res: ServerResponse, status: number, html: string): void {
+  res.statusCode = status;
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.setHeader('Content-Length', String(Buffer.byteLength(html)));
+  res.setHeader('Cache-Control', 'no-store');
+  res.end(html);
 }
 
 const MIME_TYPES: Record<string, string> = {
@@ -142,8 +208,9 @@ async function statFile(filePath: string) {
  * WebSocket 升级请求由 wsServer 处理，不会进入这里。
  */
 export function createStaticHttpHandler(options: StaticHttpOptions): (req: IncomingMessage, res: ServerResponse) => void {
-  const root = path.resolve(options.staticDir);
-  const indexFile = path.join(root, 'index.html');
+  const root = options.staticDir ? path.resolve(options.staticDir) : null;
+  const indexFile = root ? path.join(root, 'index.html') : '';
+  const clientLogDir = options.clientLogDir ? path.resolve(options.clientLogDir) : null;
   const compressionCache = new Map<string, CompressionCacheEntry>();
 
   async function compressedFor(
@@ -169,9 +236,184 @@ export function createStaticHttpHandler(options: StaticHttpOptions): (req: Incom
     return compressed;
   }
 
+  async function pruneClientLogs(dir: string): Promise<void> {
+    const names = await readdir(dir).catch(() => [] as string[]);
+    const files: Array<{ name: string; mtimeMs: number }> = [];
+    for (const name of names) {
+      if (!name.endsWith('.log')) continue;
+      const info = await stat(path.join(dir, name)).catch(() => null);
+      if (info?.isFile()) files.push({ name, mtimeMs: info.mtimeMs });
+    }
+    if (files.length <= CLIENT_LOG_MAX_FILES) return;
+    files.sort((a, b) => b.mtimeMs - a.mtimeMs);
+    for (const file of files.slice(CLIENT_LOG_MAX_FILES)) {
+      await unlink(path.join(dir, file.name)).catch(() => {});
+    }
+  }
+
+  async function handleClientLogs(
+    req: IncomingMessage,
+    res: ServerResponse,
+    url: URL,
+    method: string,
+  ): Promise<void> {
+    setCorsHeaders(res);
+    if (method === 'OPTIONS') {
+      res.statusCode = 204;
+      res.end();
+      return;
+    }
+    if (!clientLogDir) {
+      sendJson(res, 503, { ok: false, error: 'client_logs_disabled' });
+      return;
+    }
+    const dir = clientLogDir;
+
+    // 查看单个日志：GET /api/client-logs/<id>
+    if (url.pathname.startsWith('/api/client-logs/')) {
+      if (method !== 'GET' && method !== 'HEAD') {
+        res.setHeader('Allow', 'GET, HEAD');
+        sendJson(res, 405, { ok: false, error: 'method_not_allowed' });
+        return;
+      }
+      let id: string;
+      try {
+        id = decodeURIComponent(url.pathname.slice('/api/client-logs/'.length));
+      } catch {
+        sendJson(res, 400, { ok: false, error: 'bad_id' });
+        return;
+      }
+      if (!CLIENT_LOG_ID_PATTERN.test(id)) {
+        sendJson(res, 400, { ok: false, error: 'bad_id' });
+        return;
+      }
+      let content: string;
+      try {
+        content = await readFile(path.join(dir, `${id}.log`), 'utf8');
+      } catch {
+        sendJson(res, 404, { ok: false, error: 'not_found' });
+        return;
+      }
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      res.setHeader('Content-Length', String(Buffer.byteLength(content)));
+      res.setHeader('Cache-Control', 'no-store');
+      if (url.searchParams.get('download') === '1') {
+        res.setHeader('Content-Disposition', `attachment; filename="${id}.log"`);
+      }
+      res.end(method === 'HEAD' ? undefined : content);
+      return;
+    }
+
+    // 上传日志：POST /api/client-logs
+    if (method === 'POST') {
+      let raw: Buffer;
+      try {
+        raw = await readRequestBody(req, CLIENT_LOG_MAX_BODY_BYTES);
+      } catch (err) {
+        const tooLarge = err instanceof Error && err.message === 'body_too_large';
+        sendJson(res, tooLarge ? 413 : 400, {
+          ok: false,
+          error: tooLarge ? 'body_too_large' : 'read_failed',
+        });
+        return;
+      }
+      const text = raw.toString('utf8');
+      let logsText = '';
+      let meta: unknown = null;
+      try {
+        const parsed = JSON.parse(text) as { logs?: unknown; meta?: unknown };
+        if (parsed && typeof parsed === 'object' && typeof parsed.logs === 'string') {
+          logsText = parsed.logs;
+          meta = parsed.meta ?? null;
+        } else {
+          logsText = text;
+        }
+      } catch {
+        logsText = text;
+      }
+      logsText = logsText.trim();
+      if (!logsText) {
+        sendJson(res, 400, { ok: false, error: 'logs_required' });
+        return;
+      }
+      const now = new Date();
+      const id = `log-${formatStamp(now)}-${randomBytes(3).toString('hex')}`;
+      const header = [
+        '===== client log upload =====',
+        `receivedAt: ${now.toISOString()}`,
+        `remote: ${req.socket.remoteAddress ?? 'unknown'}`,
+        `userAgent: ${req.headers['user-agent'] ?? 'unknown'}`,
+        `meta: ${meta === null ? 'null' : JSON.stringify(meta)}`,
+        '----- logs -----',
+        '',
+      ].join('\n');
+      const content = `${header}${logsText}\n`;
+      await mkdir(dir, { recursive: true });
+      await writeFile(path.join(dir, `${id}.log`), content, 'utf8');
+      await pruneClientLogs(dir);
+      options.logger?.info('收到客户端日志', {
+        id,
+        bytes: Buffer.byteLength(logsText),
+        remote: req.socket.remoteAddress ?? 'unknown',
+      });
+      sendJson(res, 200, {
+        ok: true,
+        id,
+        size: Buffer.byteLength(content),
+        url: `/api/client-logs/${id}`,
+      });
+      return;
+    }
+
+    // 查看全部日志列表：GET /api/client-logs
+    if (method !== 'GET' && method !== 'HEAD') {
+      res.setHeader('Allow', 'GET, HEAD, POST, OPTIONS');
+      sendJson(res, 405, { ok: false, error: 'method_not_allowed' });
+      return;
+    }
+    const names = await readdir(dir).catch(() => [] as string[]);
+    const logs: Array<{ id: string; size: number; receivedAt: string; url: string }> = [];
+    for (const name of names) {
+      if (!name.endsWith('.log')) continue;
+      const id = name.slice(0, -4);
+      if (!CLIENT_LOG_ID_PATTERN.test(id)) continue;
+      const info = await stat(path.join(dir, name)).catch(() => null);
+      if (!info?.isFile()) continue;
+      logs.push({
+        id,
+        size: info.size,
+        receivedAt: info.mtime.toISOString(),
+        url: `/api/client-logs/${id}`,
+      });
+    }
+    logs.sort((a, b) => b.receivedAt.localeCompare(a.receivedAt));
+    const wantsJson =
+      url.searchParams.get('format') === 'json' ||
+      (req.headers.accept ?? '').includes('application/json');
+    if (wantsJson) {
+      sendJson(res, 200, { ok: true, count: logs.length, logs });
+      return;
+    }
+    const rows = logs
+      .map((log) => {
+        const href = escapeHtml(log.url);
+        const time = escapeHtml(log.receivedAt.replace('T', ' ').slice(0, 19));
+        return `<li><a href="${href}">${escapeHtml(log.id)}</a><span>${time} · ${(log.size / 1024).toFixed(1)} KB</span><a href="${href}?download=1">下载</a></li>`;
+      })
+      .join('');
+    const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>客户端日志</title><style>body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;margin:24px;background:#f7f3ea;color:#222}li{display:flex;gap:12px;align-items:center;padding:8px 0;border-bottom:1px solid #ddd;flex-wrap:wrap}li span{color:#777;font-size:13px}li a:last-child{margin-left:auto}</style></head><body><h1>客户端日志（${logs.length}）</h1><p>刷新页面查看最新发送的日志；点击文件名查看全文，或点击“下载”。</p>${logs.length > 0 ? `<ul>${rows}</ul>` : '<p>暂无客户端日志</p>'}</body></html>`;
+    sendHtml(res, 200, html);
+  }
+
   async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const method = req.method ?? 'GET';
     const url = new URL(req.url ?? '/', 'http://localhost');
+
+    if (url.pathname === '/api/client-logs' || url.pathname.startsWith('/api/client-logs/')) {
+      await handleClientLogs(req, res, url, method);
+      return;
+    }
 
     if (url.pathname === '/api/host-info') {
       if (method !== 'GET' && method !== 'HEAD') {
@@ -188,6 +430,11 @@ export function createStaticHttpHandler(options: StaticHttpOptions): (req: Incom
         return;
       }
       sendJson(res, 200, payload);
+      return;
+    }
+
+    if (!root) {
+      sendText(res, 404, 'Not Found');
       return;
     }
 

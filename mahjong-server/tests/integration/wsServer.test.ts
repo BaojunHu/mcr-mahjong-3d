@@ -118,6 +118,7 @@ describe('WebSocket 集成', () => {
       logger: silentLogger,
       heartbeatIntervalMs: 0,
       disconnectGraceMs: 5000,
+      shuffleInitialWindOrder: (order) => [...order],
     });
     const address = await server.start();
     const url = `ws://127.0.0.1:${address.port}`;
@@ -141,6 +142,15 @@ describe('WebSocket 集成', () => {
     }
 
     for (const client of clients) client.send('ready', { roomId });
+    // 等所有 ready 落库后再由房主点击开始
+    await clients[0].waitFor(
+      'room_state',
+      (envelope) => {
+        const payload = envelope.payload as { state?: { players?: Array<{ ready: boolean }> } };
+        return Boolean(payload.state?.players?.every((player) => player.ready));
+      },
+    );
+    clients[0].send('start_game', { roomId });
     const viewEnvelopes = await Promise.all(clients.map((client) => client.waitFor('player_view')));
     const views = viewEnvelopes.map((envelope) => envelope.payload as PlayerViewPayload);
     expect(views.map((view) => view.viewerId)).toEqual(joinOrder);

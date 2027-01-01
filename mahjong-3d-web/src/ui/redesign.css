@@ -1437,6 +1437,82 @@ html.compact-ui #ui .view-debug-panel {
   border-radius: var(--g-r-full);
 }
 
+/* 日志弹窗：复制 / 下载 / 发送日志 */
+#ui .logs-card {
+  width: min(420px, 100%);
+  max-height: none;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 18px 14px;
+  overflow: hidden;
+  border-radius: var(--g-r-lg);
+  background: var(--g-surface-solid);
+  border: 1px solid var(--g-line);
+  box-shadow: var(--g-shadow);
+  color: var(--g-text);
+  transform: scale(var(--fit-scale, 1));
+  transform-origin: center center;
+  animation: gSheetIn 0.4s var(--g-ease) both;
+}
+
+#ui .logs-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+#ui .logs-head .room-title,
+#ui .logs-head .room-subtitle {
+  margin: 0;
+}
+
+#ui .logs-head .room-subtitle {
+  margin-top: 4px;
+}
+
+#ui .logs-close {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: var(--g-r-sm);
+  border: 1px solid var(--g-line);
+  background: transparent;
+  color: var(--g-text-soft);
+  cursor: pointer;
+}
+
+#ui .logs-close:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--g-text);
+}
+
+#ui .logs-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+#ui .logs-actions .btn {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: var(--g-r-full);
+  font-size: 13px;
+}
+
+#ui .logs-note {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--g-text-faint);
+  word-break: break-all;
+}
+
 /* 本地结算关闭后桌面底部按钮组 */
 #ui .table-next-bar {
   gap: 10px;

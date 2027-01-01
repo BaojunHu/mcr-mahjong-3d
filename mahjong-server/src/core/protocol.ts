@@ -97,6 +97,8 @@ export interface PlayerViewPayload {
   declaredTing: string[];
   /** 本局开局时执行了换风调座，前端需播放换风动画 */
   windSwap?: boolean;
+  /** 首次开局随机风向：前端复用换风动画但不需确认 */
+  windReveal?: boolean;
   /** 本局结束后满四圈整盘结束 */
   matchEnded?: boolean;
   /** 测试模式标记：天胡（庄家）/ 地胡（闲家） */
@@ -130,6 +132,9 @@ export interface JoinRoomPayload {
 export interface IdentifyPayload {
   userId: string;
   lastEventSeq?: number;
+  /** 客户端当前持有的房间身份（断线重连时携带，服务端据此判断会话是否仍有效） */
+  roomId?: string;
+  playerId?: string;
 }
 
 export interface StartGamePayload {
@@ -330,6 +335,8 @@ const payloadSchemas = {
   [ClientMessageType.Identify]: z.object({
     userId: z.string().min(1).max(64),
     lastEventSeq: z.number().int().nonnegative().optional(),
+    roomId: roomIdSchema.optional(),
+    playerId: playerIdSchema.optional(),
   }),
   [ClientMessageType.CreateRoom]: z.object({
     name: z.string().trim().max(48).optional(),

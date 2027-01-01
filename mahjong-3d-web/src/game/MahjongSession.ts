@@ -14,6 +14,7 @@ import {
 } from '../config';
 import { AudioManager } from '../audio/AudioManager';
 import { VoicePlayer } from '../audio/VoicePlayer';
+import { debugLog } from '../debug/debugLog';
 import { DataPort } from '../net/DataPort';
 import { LocalGateway, makeClientAction } from '../net/LocalGateway';
 import { RemoteGateway } from '../net/RemoteGateway';
@@ -242,6 +243,8 @@ export class MahjongSession {
   /** 联机结算弹窗已点「确认」的牌局：确认后留在牌桌显示准备/开始按钮 */
   private tableResultConfirmedRoundId: string | null = null;
   private lastSnapshotRoundId: string | null = null;
+  /** 牌桌准备/开始按钮上次记录的显示决策，避免重复刷日志 */
+  private lastTableNextLogKey = '';
   private lobbyState: LobbyState | null = null;
   private currentRoute: AppRoute = AppRoute.Lobby;
   private playerName = loadPlayerName();
@@ -363,10 +366,49 @@ export class MahjongSession {
     window.addEventListener('orientationchange', this.handleViewportResize);
     window.addEventListener('popstate', this.handleRouteEvent);
     window.addEventListener('hashchange', this.handleRouteEvent);
+    document.addEventListener('visibilitychange', this.handlePageVisibilityChange);
+    window.addEventListener('online', this.handleNetworkOnline);
   }
+
+  /** 息屏/切后台恢复或网络恢复：立即重连，避免等待退避定时器期间超过断线宽限 */
+  private hiddenAt: number | null = null;
+  private handlePageVisibilityChange = (): void => {
+    if (document.visibilityState === 'hidden') {
+      this.hiddenAt = Date.now();
+      debugLog('page.hidden', {
+        roomId: this.remoteGateway?.roomId ?? null,
+        playerId: this.remoteGateway?.playerId ?? null,
+        route: this.currentRoute,
+      });
+      return;
+    }
+    const hiddenMs = this.hiddenAt === null ? 0 : Date.now() - this.hiddenAt;
+    this.hiddenAt = null;
+    debugLog('page.visible', {
+      hiddenMs,
+      roomId: this.remoteGateway?.roomId ?? null,
+      playerId: this.remoteGateway?.playerId ?? null,
+      route: this.currentRoute,
+    });
+    this.remoteGateway?.reconnectNow(hiddenMs >= 15_000);
+  };
+
+  private handleNetworkOnline = (): void => {
+    debugLog('page.online', {
+      roomId: this.remoteGateway?.roomId ?? null,
+      playerId: this.remoteGateway?.playerId ?? null,
+    });
+    this.remoteGateway?.reconnectNow();
+  };
 
   private handleRouteEvent = (): void => {
     const target = parseRoute();
+    debugLog('route.event', {
+      target,
+      hash: window.location.hash,
+      currentRoute: this.currentRoute,
+      roomId: this.remoteGateway?.roomId ?? null,
+    });
     if (
       this.mode === AppMode.Remote &&
       this.remoteGateway?.roomId &&
@@ -385,6 +427,14 @@ export class MahjongSession {
 
   private goRoute(route: AppRoute, replace = false): void {
     const target = routeHash(route);
+    debugLog('route.go', {
+      from: this.currentRoute,
+      to: route,
+      replace,
+      hash: window.location.hash,
+      hasSnapshot: Boolean(this.snapshot),
+      roomId: this.remoteGateway?.roomId ?? null,
+    });
     if (window.location.hash !== target) {
       if (replace) window.history.replaceState(null, '', target);
       else window.history.pushState(null, '', target);
@@ -431,6 +481,13 @@ export class MahjongSession {
 
   /** 离开房间/对局统一入口：先二次确认，再真正发送离开请求。 */
   private requestLeaveRoom(): void {
+    debugLog('leave.request', {
+      mode: this.mode,
+      roomId: this.remoteGateway?.roomId ?? null,
+      status: this.lobbyState?.status ?? null,
+      route: this.currentRoute,
+      roundId: this.snapshot?.roundId ?? null,
+    });
     if (this.mode === AppMode.Local) {
       this.hud.hideResult();
       this.hud.hideTableNextAction();
@@ -541,6 +598,17 @@ export class MahjongSession {
     const prevPlayers = this.lobbyState?.players ?? null;
     this.lobbyState = state;
     if (!state || this.mode !== AppMode.Remote) return;
+    debugLog('session.roomState', {
+      status: state.status,
+      host: state.hostPlayerId,
+      selfId: this.remoteGateway?.playerId ?? null,
+      handNumber: state.handNumber ?? null,
+      matchEnded: Boolean(state.matchEnded),
+      players: state.players.map((p) => ({ id: p.id, ready: p.ready, connected: p.connected })),
+      route: this.currentRoute,
+      snapshotRoundId: this.snapshot?.roundId ?? null,
+      snapshotPhase: this.snapshot?.view.phase ?? null,
+    });
     this.applyRemoteRoomDefaults(state);
     if (this.snapshot) this.hud.setPlayerPresence(this.buildPlayerPresence());
     const selfId = this.remoteGateway?.playerId ?? null;
@@ -552,7 +620,13 @@ export class MahjongSession {
       : [];
     if (state.status === RoomStatus.WindSwap) {
       // 换风调座属于对局进行中：留在牌桌弹窗确认，不再回到等待房间
+      debugLog('session.roomState.windSwap', {
+        confirmed: state.windSwap?.confirmedIds ?? [],
+        required: state.windSwap?.requiredIds ?? [],
+        hasSnapshot: Boolean(this.snapshot),
+      });
       this.hud.hideTableNextAction();
+      this.hud.hideRemainingModal();
       if (this.snapshot) {
         if (this.currentRoute !== AppRoute.Game) this.goRoute(AppRoute.Game);
         else this.hud.hideLobby();
@@ -576,6 +650,15 @@ export class MahjongSession {
         this.roundAborted ||
         Boolean(snap.view.winResult || snap.view.drawResult) ||
         snap.view.phase === RoundPhase.Finished;
+      debugLog('session.roomState.finished', {
+        roundDone,
+        roundAborted: this.roundAborted,
+        leftNames,
+        snapshotRoundId: snap?.roundId ?? null,
+        snapshotPhase: snap?.view.phase ?? null,
+        hasWinResult: Boolean(snap?.view.winResult),
+        hasDrawResult: Boolean(snap?.view.drawResult),
+      });
       if (!roundDone) {
         // 对局中有人离开：服务端中止本局，牌桌保留供剩余玩家查看并可在牌桌上重新准备
         this.markRoundAborted(leftNames);
@@ -595,6 +678,20 @@ export class MahjongSession {
   private notifyPlayersLeft(names: readonly string[]): void {
     if (names.length === 0) return;
     this.hud.showToast(`${names.join('、')}离开了`, ToastTone.Alert);
+  }
+
+  /** 联机首次开局随机定风：复用牌桌换风翻牌动画，只做揭晓不等待确认 */
+  private showRemoteWindReveal(snap: GameSnapshot): void {
+    const names = snap.scoreboard?.names ?? {};
+    const selfId = snap.viewerId;
+    const entries = this.buildWindSwapEntries(
+      snap.view.playerOrder,
+      snap.view.dealerId,
+      (pid, index) => names[pid]?.trim() || (pid === selfId ? '你' : `电脑${index + 1}`),
+      undefined,
+      selfId,
+    );
+    this.hud.showWindSwapConfirm({ entries, revealOnly: true });
   }
 
   /** 联机换风调座：展示新风向并等待所有真人玩家二次确认 */
@@ -640,16 +737,29 @@ export class MahjongSession {
   }
 
   private onRemoteJoined(): void {
+    debugLog('session.joined', {
+      roomId: this.remoteGateway?.roomId ?? null,
+      playerId: this.remoteGateway?.playerId ?? null,
+      route: this.currentRoute,
+    });
     this.hud.hideRoomSettings();
     this.voice.startAmbience();
   }
 
   private onRemoteRoomLeft(): void {
+    debugLog('session.roomLeft', {
+      snapshotRoomId: this.snapshot?.roomId ?? null,
+      snapshotRoundId: this.snapshot?.roundId ?? null,
+      lastLobbyStatus: this.lobbyState?.status ?? null,
+      route: this.currentRoute,
+      tableConfirmedRoundId: this.tableResultConfirmedRoundId,
+    });
     this.lobbyState = null;
     this.snapshot = null;
     this.roundAborted = false;
     this.lastSnapshotRoundId = null;
     this.tableResultConfirmedRoundId = null;
+    this.lastTableNextLogKey = '';
     this.requiredSnapshotEventSeq = 0;
     this.selectedTileId = null;
     this.pending = false;
@@ -674,6 +784,14 @@ export class MahjongSession {
 
   private onRemoteError(error: RemoteErrorPayload): void {
     const message = REMOTE_ERROR_TEXT[error.code] ?? error.message;
+    debugLog('session.remoteError', {
+      code: error.code,
+      message,
+      requestType: error.requestType ?? null,
+      route: this.currentRoute,
+      lobbyStatus: this.lobbyState?.status ?? null,
+      roundId: this.snapshot?.roundId ?? null,
+    });
     this.hud.showToast(message, ToastTone.Error);
     // 准备/开始请求被服务端拒绝时，按当前房间状态还原牌桌按钮
     this.syncTableNextAction();
@@ -684,6 +802,12 @@ export class MahjongSession {
       if (state.status === ConnectionStatus.Connected) this.hud.setPortStatus('本地规则引擎 · 已连接');
       return;
     }
+    debugLog('session.connection', {
+      status: state.status,
+      attempt: state.status === ConnectionStatus.Reconnecting ? state.attempt : null,
+      roomId: this.remoteGateway?.roomId ?? null,
+      playerId: this.remoteGateway?.playerId ?? null,
+    });
     if (state.status === ConnectionStatus.Connected) {
       this.hud.setPortStatus('联机服务端 · 已连接');
       this.hud.setLobbyConnection('已连接服务端', ConnectionStatus.Connected);
@@ -863,6 +987,12 @@ export class MahjongSession {
   }
 
   async start(): Promise<void> {
+    debugLog('session.start', {
+      mode: this.mode,
+      href: window.location.href,
+      hash: window.location.hash,
+      native: isNativeHostApp(),
+    });
     this.roundToken += 1;
     if (this.mode === AppMode.Remote) {
       this.currentRoute = AppRoute.Lobby;
@@ -1008,6 +1138,15 @@ export class MahjongSession {
 
   /** 结算弹窗点「确认」：只关闭弹窗，留在牌桌并显示「准备 / 开始」按钮（联机与本地一致） */
   private confirmResult(): void {
+    const snap = this.snapshot;
+    debugLog('result.confirm', {
+      mode: this.mode,
+      roundId: snap?.roundId ?? null,
+      viewerId: snap?.viewerId ?? null,
+      route: this.currentRoute,
+      lobbyStatus: this.lobbyState?.status ?? null,
+      players: this.lobbyState?.players.map((p) => ({ id: p.id, ready: p.ready })) ?? null,
+    });
     this.hud.hideResult();
     if (this.resultTimer !== null) {
       window.clearTimeout(this.resultTimer);
@@ -1016,7 +1155,6 @@ export class MahjongSession {
     if (this.mode === AppMode.Remote) {
       this.roundToken += 1;
       this.pending = false;
-      const snap = this.snapshot;
       if (snap) this.tableResultConfirmedRoundId = snap.roundId;
       this.syncTableNextAction();
       return;
@@ -1033,10 +1171,25 @@ export class MahjongSession {
     this.selectedTileId = null;
     this.tingCacheKey = '';
     this.tingCache = [];
+    debugLog('round.aborted', {
+      leftNames,
+      roundId: this.snapshot?.roundId ?? null,
+      viewerId: this.snapshot?.viewerId ?? null,
+      route: this.currentRoute,
+    });
     const who = leftNames.length > 0 ? `${leftNames.join('、')}离开了` : '有玩家离开';
     this.hud.showToast(`${who}，本局已中止`, ToastTone.Alert);
+    this.hud.hideRemainingModal();
     this.syncScene(false);
     this.syncHud();
+  }
+
+  /** 牌桌准备/开始按钮显示决策日志：仅在决策变化时写入，避免刷屏 */
+  private logTableNextDecision(visible: boolean, reason: string, data: Record<string, unknown> = {}): void {
+    const key = `${visible}:${reason}:${JSON.stringify(data)}`;
+    if (key === this.lastTableNextLogKey) return;
+    this.lastTableNextLogKey = key;
+    debugLog('table.next', { visible, reason, ...data });
   }
 
   /** 联机结算确认/中止后：按当前房间状态在牌桌上显示「准备 / 开始」按钮 */
@@ -1052,6 +1205,13 @@ export class MahjongSession {
       this.currentRoute !== AppRoute.Game ||
       state.status !== RoomStatus.Finished
     ) {
+      this.logTableNextDecision(false, 'missing-context', {
+        hasSnap: Boolean(snap),
+        hasState: Boolean(state),
+        hasGateway: Boolean(gateway),
+        route: this.currentRoute,
+        status: state?.status ?? null,
+      });
       this.hud.hideTableNextAction();
       return;
     }
@@ -1060,25 +1220,59 @@ export class MahjongSession {
       Boolean(snap.view.winResult || snap.view.drawResult) ||
       snap.view.phase === RoundPhase.Finished;
     if (!roundDone) {
+      this.logTableNextDecision(false, 'round-not-done', {
+        roundId: snap.roundId,
+        phase: snap.view.phase,
+        roundAborted: this.roundAborted,
+      });
       this.hud.hideTableNextAction();
       return;
     }
     // 结算弹窗确认前先看完结算，确认后再在牌桌上显示准备按钮
     if (!this.roundAborted && this.tableResultConfirmedRoundId !== snap.roundId) {
+      this.logTableNextDecision(false, 'result-not-confirmed', {
+        roundId: snap.roundId,
+        confirmedRoundId: this.tableResultConfirmedRoundId,
+      });
       this.hud.hideTableNextAction();
       return;
     }
     const self = state.players.find((player) => player.id === gateway.playerId);
     if (!self) {
+      this.logTableNextDecision(false, 'self-not-found', {
+        selfId: gateway.playerId,
+        players: state.players.map((p) => p.id),
+      });
       this.hud.hideTableNextAction();
       return;
     }
+    // 仅正常终局快照才带 remainingWall；本局中止时隐藏「查看剩余牌」，避免展示空/过期数据
+    const showRemaining = snap.remainingWall !== undefined;
     if (state.players.length <= 1) {
       const isHost = state.hostPlayerId === self.id;
-      this.hud.showTableNextAction(isHost ? '开始' : '等待房主开始', !isHost);
+      this.logTableNextDecision(true, 'show', {
+        label: isHost ? '开始' : '等待房主开始',
+        disabled: !isHost,
+        showRemaining,
+        roundId: snap.roundId,
+        players: state.players.length,
+        selfReady: self.ready,
+        host: state.hostPlayerId,
+      });
+      this.hud.showTableNextAction(isHost ? '开始' : '等待房主开始', !isHost, { showRemaining });
       return;
     }
-    this.hud.showTableNextAction(self.ready ? '已准备' : '准备', self.ready);
+    const label = self.ready ? '已准备' : '准备';
+    this.logTableNextDecision(true, 'show', {
+      label,
+      disabled: self.ready,
+      showRemaining,
+      roundId: snap.roundId,
+      players: state.players.length,
+      selfReady: self.ready,
+      host: state.hostPlayerId,
+    });
+    this.hud.showTableNextAction(label, self.ready, { showRemaining });
   }
 
   /** 牌桌底部「准备 / 开始」按钮：联机向服务端发送准备或开始请求，本地进入下一局 */
@@ -1089,17 +1283,27 @@ export class MahjongSession {
     }
     const gateway = this.remoteGateway;
     const state = this.lobbyState;
+    const self = state?.players.find((player) => player.id === gateway?.playerId);
+    debugLog('table.next.click', {
+      hasGateway: Boolean(gateway),
+      status: state?.status ?? null,
+      players: state?.players.map((p) => ({ id: p.id, ready: p.ready })) ?? null,
+      selfId: gateway?.playerId ?? null,
+      selfReady: self?.ready ?? null,
+      roundId: this.snapshot?.roundId ?? null,
+      route: this.currentRoute,
+    });
     if (!gateway || !state || state.status !== RoomStatus.Finished) return;
-    const self = state.players.find((player) => player.id === gateway.playerId);
     if (!self) return;
+    const showRemaining = this.snapshot?.remainingWall !== undefined;
     if (state.players.length <= 1) {
       if (state.hostPlayerId !== self.id) return;
-      this.hud.showTableNextAction('开始中…', true);
+      this.hud.showTableNextAction('开始中…', true, { showRemaining });
       gateway.startGame();
       return;
     }
     if (self.ready) return;
-    this.hud.showTableNextAction('已准备', true);
+    this.hud.showTableNextAction('已准备', true, { showRemaining });
     gateway.setReady(true);
   }
 
@@ -1306,13 +1510,27 @@ export class MahjongSession {
   private onSnapshot(snap: GameSnapshot): void {
     const roundChanged = snap.roundId !== this.lastSnapshotRoundId;
     if (roundChanged) {
+      debugLog('round.start', {
+        roundId: snap.roundId,
+        viewerId: snap.viewerId,
+        phase: snap.view.phase,
+        active: snap.view.activePlayerId,
+        handNumber: snap.scoreboard?.handNumber ?? null,
+        wallCount: snap.view.wallCount,
+        windSwap: Boolean(snap.windSwap),
+        matchEnded: Boolean(snap.matchEnded),
+        names: snap.scoreboard?.names ?? null,
+        bots: snap.scoreboard?.bots ?? null,
+      });
       this.requiredSnapshotEventSeq = 0;
       this.roundAborted = false;
       this.tableResultConfirmedRoundId = null;
       this.declaredTingHints = [];
+      this.lastTableNextLogKey = '';
       this.markRoundStarted(snap.roundId);
     }
     this.lastSnapshotRoundId = snap.roundId;
+    this.snapshot = snap;
     if (roundChanged && this.mode === AppMode.Remote) {
       this.roundToken += 1;
       if (this.resultTimer !== null) {
@@ -1327,7 +1545,6 @@ export class MahjongSession {
       this.hud.hideLobby();
       this.playRoundIntro();
     }
-    this.snapshot = snap;
     if (roundChanged) {
       this.hud.hideTableNextAction();
       this.hud.hideWindSwapConfirm();
@@ -1335,13 +1552,34 @@ export class MahjongSession {
     if (roundChanged && this.mode === AppMode.Remote) {
       this.logRoundInit();
       this.goRoute(AppRoute.Game);
+      if (snap.windReveal) this.showRemoteWindReveal(snap);
       // 换风调座阶段重连：恢复终局牌桌的同时补弹换风确认
       if (this.lobbyState?.status === RoomStatus.WindSwap) {
         this.showRemoteWindSwapConfirm(this.lobbyState, this.remoteGateway?.playerId ?? null);
       }
     }
     const view = snap.view;
-    if (view.winResult || view.drawResult) this.recordMatchHistory(snap);
+    if (view.winResult || view.drawResult) {
+      const wins = allWinResults(view);
+      debugLog('round.finished', {
+        roundId: snap.roundId,
+        viewerId: snap.viewerId,
+        phase: view.phase,
+        active: view.activePlayerId,
+        wins: wins.map((win) => ({
+          winnerId: win.winnerId,
+          method: win.winMethod,
+          fan: win.settlement.totalFan,
+          discarderId: win.discarderId,
+        })),
+        draw: view.drawResult ? { reason: view.drawResult.reason } : null,
+        remainingWall: snap.remainingWall?.length ?? null,
+        revealedHands: snap.revealedHands ? Object.keys(snap.revealedHands) : null,
+        matchEnded: Boolean(snap.matchEnded),
+        declaredTing: snap.declaredTing ?? [],
+      });
+      this.recordMatchHistory(snap);
+    }
     const declaredTing = snap.declaredTing ?? [];
     if (roundChanged) {
       this.seenTingPlayers = new Set(declaredTing);
@@ -1525,6 +1763,13 @@ export class MahjongSession {
     const isWin = wins.length > 0;
     const primary = wins[0];
     const winnerId = primary?.winnerId ?? null;
+    debugLog('result.schedule', {
+      roundId: snap.roundId,
+      viewerId: snap.viewerId,
+      wins: wins.map((win) => ({ winnerId: win.winnerId, fan: win.settlement.totalFan })),
+      draw: Boolean(snap.view.drawResult),
+      remainingWall: snap.remainingWall?.length ?? null,
+    });
     const summary = isWin
       ? wins.length > 1
         ? `${wins.map((win) => roleLabel(snap, win.winnerId)).join('、')} 一炮多响 · ${wins.map((win) => win.settlement.totalFan).join('/')} 番`
@@ -1557,7 +1802,13 @@ export class MahjongSession {
     if (this.resultTimer !== null) window.clearTimeout(this.resultTimer);
     this.resultTimer = window.setTimeout(() => {
       this.resultTimer = null;
-      if (this.snapshot?.roundId === snap.roundId) {
+      const sameRound = this.snapshot?.roundId === snap.roundId;
+      debugLog('result.timer', {
+        roundId: snap.roundId,
+        sameRound,
+        currentRoundId: this.snapshot?.roundId ?? null,
+      });
+      if (sameRound) {
         const winTileFace = snap.view.winResult?.winningTile.face;
         this.playResultSound(snap);
         this.hud.showResult(
@@ -1670,6 +1921,13 @@ export class MahjongSession {
         this.voice.playAction(VoiceAction.ReplaceFlower, this.genderOf(event.playerId));
         break;
       case RuleEventType.HandWon:
+        debugLog('event.handWon', {
+          winnerId: event.result.winnerId,
+          method: event.result.winMethod,
+          discarderId: event.result.discarderId ?? null,
+          fan: event.result.settlement.totalFan,
+          eventSeq: event.eventSeq ?? null,
+        });
         this.audio.play(AudioCue.Win);
         this.playSeatBurst(ActionSprite.Win, event.result.winnerId);
         this.voice.playWinDeclare(
@@ -1683,6 +1941,7 @@ export class MahjongSession {
         }
         break;
       case RuleEventType.HandDrawn:
+        debugLog('event.handDrawn', { eventSeq: event.eventSeq ?? null });
         this.audio.play(AudioCue.Pass);
         break;
       default:
@@ -1923,6 +2182,16 @@ export class MahjongSession {
     ) {
       this.requiredSnapshotEventSeq = Math.max(this.requiredSnapshotEventSeq, result.eventSeq);
     }
+    if (!result.ok) {
+      debugLog('action.failed', {
+        type: input.type,
+        playerId: input.playerId,
+        roundId: action.roundId,
+        code: result.error?.code ?? null,
+        message: result.error?.message ?? null,
+        roundAborted: this.roundAborted,
+      });
+    }
     if (!result.ok && !this.roundAborted) {
       this.hud.showToast(result.error?.message ? `操作失败：${result.error.message}` : '操作未被规则允许', ToastTone.Error);
       this.audio.play(AudioCue.Error);
@@ -2062,12 +2331,28 @@ export class MahjongSession {
   }
 
   private async submitHumanAction(input: HumanActionInput): Promise<void> {
-    if (this.pending || this.isFinished()) return;
+    if (this.pending || this.isFinished()) {
+      debugLog('action.blocked', {
+        type: input.type,
+        pending: this.pending,
+        finished: this.isFinished(),
+        roundId: this.snapshot?.roundId ?? null,
+        roundAborted: this.roundAborted,
+        route: this.currentRoute,
+      });
+      return;
+    }
     if (
       this.mode === AppMode.Remote &&
       this.snapshot &&
       this.snapshot.lastEventSeq < this.requiredSnapshotEventSeq
     ) {
+      debugLog('action.blocked.sync', {
+        type: input.type,
+        lastEventSeq: this.snapshot.lastEventSeq,
+        requiredEventSeq: this.requiredSnapshotEventSeq,
+        roundId: this.snapshot.roundId,
+      });
       return;
     }
     this.pending = true;
@@ -2593,11 +2878,18 @@ export class MahjongSession {
   }
 
   dispose(): void {
+    debugLog('session.dispose', {
+      roomId: this.remoteGateway?.roomId ?? null,
+      roundId: this.snapshot?.roundId ?? null,
+      route: this.currentRoute,
+    });
     this.disposed = true;
     window.removeEventListener('resize', this.handleViewportResize);
     window.removeEventListener('orientationchange', this.handleViewportResize);
     window.removeEventListener('popstate', this.handleRouteEvent);
     window.removeEventListener('hashchange', this.handleRouteEvent);
+    document.removeEventListener('visibilitychange', this.handlePageVisibilityChange);
+    window.removeEventListener('online', this.handleNetworkOnline);
     if (this.resultTimer !== null) window.clearTimeout(this.resultTimer);
     this.clearTurnWatch();
     this.voice.dispose();

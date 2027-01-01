@@ -52,6 +52,7 @@ export interface TestContext {
 
 export function createTestContext(options?: {
   graceMs?: number;
+  activeGraceMs?: number;
   snapshots?: MemorySnapshotStore;
   clock?: FakeClock;
 }): TestContext {
@@ -62,6 +63,11 @@ export function createTestContext(options?: {
     snapshots,
     logger: silentLogger,
     disconnectGraceMs: options?.graceMs ?? 30_000,
+    ...(typeof options?.activeGraceMs === 'number'
+      ? { activeDisconnectGraceMs: options.activeGraceMs }
+      : {}),
+    // 固定首次开局风向，保证依赖庄家/座位顺序的旧用例可复现
+    shuffleInitialWindOrder: (order) => [...order],
   });
   const pool = new MemoryClientPool(service);
   return { clock, snapshots, service, pool };
@@ -122,6 +128,8 @@ export function startFourPlayerGame(
   for (const conn of setup.connections) {
     send(conn, 'ready', { roomId: setup.roomId });
   }
+  // 等待房间全员准备后不再自动开局，需房主点击开始
+  send(setup.host, 'start_game', { roomId: setup.roomId });
   return setup;
 }
 

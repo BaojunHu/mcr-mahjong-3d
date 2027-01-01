@@ -31,6 +31,8 @@ export interface ViewMeta {
   tingPlayers?: readonly string[];
   /** 本局开局时执行了换风调座 */
   windSwap?: boolean;
+  /** 首次开局随机风向，前端只播放换风动画 */
+  windReveal?: boolean;
   /** 满四圈整盘结束 */
   matchEnded?: boolean;
   /** 测试模式标记：天胡（庄家）/ 地胡（闲家） */
@@ -234,6 +236,7 @@ export class GameController {
           }
         : {}),
       ...(meta.windSwap ? { windSwap: true } : {}),
+      ...(meta.windReveal ? { windReveal: true } : {}),
       ...(meta.matchEnded ? { matchEnded: true } : {}),
       ...(meta.testWinKind ? { testWinKind: meta.testWinKind } : {}),
     };

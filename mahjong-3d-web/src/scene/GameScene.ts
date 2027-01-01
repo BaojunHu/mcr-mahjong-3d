@@ -114,6 +114,8 @@ function resolvePixelRatio(): number {
 const HOVER_PICK_INTERVAL_MS = 50;
 /** 性能诊断日志聚合窗口（毫秒） */
 const PERF_LOG_INTERVAL_MS = 2000;
+/** 性能日志默认关闭，避免持续刷日志挤占排查日志；需要时在地址栏加 ?perf=1 开启 */
+const PERF_LOG_ENABLED = new URLSearchParams(window.location.search).has('perf');
 /** 活动状态下超过该间隔视为掉帧 */
 const PERF_LONG_FRAME_MS = 25;
 
@@ -1332,27 +1334,29 @@ export class GameScene {
     if (windowMs < PERF_LOG_INTERVAL_MS) return;
 
     const frames = this.perfActiveFrames + this.perfIdleFrames;
-    const info = this.renderer.info;
-    const memory = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory;
-    debugLog('perf.scene', {
-      windowMs: Math.round(windowMs),
-      fps: frames > 0 ? roundMs((frames * 1000) / windowMs) : 0,
-      activeFrames: this.perfActiveFrames,
-      idleFrames: this.perfIdleFrames,
-      activeGapAvgMs: this.perfActiveGapCount > 0 ? roundMs(this.perfActiveGapSum / this.perfActiveGapCount) : null,
-      activeGapMaxMs: this.perfActiveGapCount > 0 ? roundMs(this.perfMaxGapMs) : null,
-      longFrames: this.perfLongFrames,
-      workAvgMs: frames > 0 ? roundMs(this.perfWorkSum / frames) : 0,
-      workMaxMs: roundMs(this.perfMaxWorkMs),
-      drawCalls: info.render.calls,
-      triangles: info.render.triangles,
-      geometries: info.memory.geometries,
-      textures: info.memory.textures,
-      pixelRatio: this.renderer.getPixelRatio(),
-      canvas: `${this.canvas.width}x${this.canvas.height}`,
-      activeViews: this.activeViews.size,
-      heapMB: memory ? roundMs(memory.usedJSHeapSize / 1048576) : null,
-    });
+    if (PERF_LOG_ENABLED) {
+      const info = this.renderer.info;
+      const memory = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory;
+      debugLog('perf.scene', {
+        windowMs: Math.round(windowMs),
+        fps: frames > 0 ? roundMs((frames * 1000) / windowMs) : 0,
+        activeFrames: this.perfActiveFrames,
+        idleFrames: this.perfIdleFrames,
+        activeGapAvgMs: this.perfActiveGapCount > 0 ? roundMs(this.perfActiveGapSum / this.perfActiveGapCount) : null,
+        activeGapMaxMs: this.perfActiveGapCount > 0 ? roundMs(this.perfMaxGapMs) : null,
+        longFrames: this.perfLongFrames,
+        workAvgMs: frames > 0 ? roundMs(this.perfWorkSum / frames) : 0,
+        workMaxMs: roundMs(this.perfMaxWorkMs),
+        drawCalls: info.render.calls,
+        triangles: info.render.triangles,
+        geometries: info.memory.geometries,
+        textures: info.memory.textures,
+        pixelRatio: this.renderer.getPixelRatio(),
+        canvas: `${this.canvas.width}x${this.canvas.height}`,
+        activeViews: this.activeViews.size,
+        heapMB: memory ? roundMs(memory.usedJSHeapSize / 1048576) : null,
+      });
+    }
 
     this.perfWindowStart = frameEnd;
     this.perfActiveFrames = 0;
@@ -1562,7 +1566,16 @@ export class GameScene {
     if (this.drag) this.cancelDrag();
 
     const model = buildRenderModel(snapshot, interaction.selectedId);
-    const nextIds = new Set<string>();
+    // 先回收本快照不再出现的牌并释放牌影实例槽位，避免换局时新旧牌同时占用导致槽位不足
+    const modelIds = new Set(model.map((p) => p.id));
+    for (const [id, view] of [...this.views]) {
+      if (modelIds.has(id)) continue;
+      view.dispose();
+      this.activeViews.delete(view);
+      this.views.delete(id);
+      this.targets.delete(id);
+      this.placements.delete(id);
+    }
     const revealMode = snapshot.remainingWall !== undefined || snapshot.revealedHands !== undefined;
     if (this.centerPlateBody) this.centerPlateBody.visible = !revealMode;
     if (this.centerPlateSurface) this.centerPlateSurface.visible = !revealMode;
@@ -1573,7 +1586,6 @@ export class GameScene {
     const faceDownQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2);
 
     for (const p of model) {
-      nextIds.add(p.id);
       const prevPlacement = this.placements.get(p.id);
       this.placements.set(p.id, p);
       let view = this.views.get(p.id);
@@ -1667,17 +1679,6 @@ export class GameScene {
         }
       }
       this.targets.set(p.id, target);
-    }
-
-    // 回收不再出现的牌
-    for (const [id, view] of [...this.views]) {
-      if (!nextIds.has(id)) {
-        view.dispose();
-        this.activeViews.delete(view);
-        this.views.delete(id);
-        this.targets.delete(id);
-        this.placements.delete(id);
-      }
     }
 
     const viewerDeclaredTing = Boolean(snapshot.declaredTing?.includes(snapshot.viewerId));

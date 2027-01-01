@@ -67,7 +67,14 @@ export interface RoomManagerDeps {
   game: GameController;
   notifier: RoomNotifier;
   disconnectGraceMs: number;
+  /** 开局后的断线宽限：手机息屏/切后台往往超过 30 秒，需要更长宽限避免被直接移出牌局 */
+  activeDisconnectGraceMs?: number;
+  /** 首次开局随机风向的洗牌函数（测试/嵌入可注入固定顺序） */
+  shuffleInitialWindOrder?: (order: readonly SeatPlayerId[]) => SeatPlayerId[];
 }
+
+/** 开局后默认断线宽限：5 分钟，覆盖手机息屏/短暂切后台场景 */
+export const DEFAULT_ACTIVE_DISCONNECT_GRACE_MS = 5 * 60_000;
 
 interface RuntimeGame {
   roundId: string;
@@ -82,6 +89,8 @@ interface RuntimeGame {
   tingPlayers: Set<string>;
   /** 本局开局时是否执行了换风调座 */
   windSwap: boolean;
+  /** 首次开局随机风向，客户端只播放换风动画不需要二次确认 */
+  windReveal: boolean;
   /** 测试模式强制指定的和牌者（无则为 null） */
   testWinnerId: string | null;
 }
@@ -451,6 +460,18 @@ export class RoomManager {
         throw new ServiceError(ErrorCode.PlayersNotReady, '还有玩家未准备');
       }
     }
+    if (room.status === RoomStatus.Waiting && room.handNumber === 0) {
+      // 等待房间首次开局：点击开始后随机风向，并通知客户端播放换风动画
+      const shuffle = this.deps.shuffleInitialWindOrder ?? shuffleWindOrder;
+      const windOrder = [...shuffle(room.windOrder)];
+      room.windOrder = windOrder;
+      room.dealerId = windOrder[0] ?? room.dealerId;
+      room.pendingDealerId = room.dealerId;
+      room.roundWind = room.settings.roundWind;
+      room.pendingRoundWind = room.settings.roundWind;
+      this.startRound(room, { windSwap: true, windReveal: true });
+      return;
+    }
     this.beginOrStartRound(room);
   }
 
@@ -766,6 +787,8 @@ export class RoomManager {
 
   private tryStartRound(room: RoomRuntime): void {
     if (room.status === RoomStatus.Playing || room.status === RoomStatus.WindSwap) return;
+    // 等待房间首次开局不再因全员准备自动开始，必须由房主点击开始
+    if (room.status === RoomStatus.Waiting) return;
     // 只有 1 个真人（其余机器人）时不自动开局，需真人主动点击开始
     if (room.players.size <= 1) return;
     for (const player of room.players.values()) {
@@ -818,7 +841,7 @@ export class RoomManager {
     this.startRound(room, { windSwap: true });
   }
 
-  private startRound(room: RoomRuntime, options?: { windSwap?: boolean }): void {
+  private startRound(room: RoomRuntime, options?: { windSwap?: boolean; windReveal?: boolean }): void {
     this.clearBotTimer(room);
     for (const player of room.players.values()) player.ready = false;
     room.windSwapConfirmed.clear();
@@ -856,8 +879,13 @@ export class RoomManager {
       initialWallCount: state.wall.length,
       tingPlayers: new Set(),
       windSwap,
+      windReveal: options?.windReveal ?? false,
       testWinnerId,
     };
+    // 开局后断线宽限切换为更长的活跃牌局宽限：重排此前等待房间阶段启动的短定时器
+    for (const player of room.players.values()) {
+      if (!player.connected) this.scheduleDisconnectExpiry(room.id, player.id);
+    }
     if (testWinnerId) {
       this.resolveTestInstantWin(room, testWinnerId);
       return;
@@ -1015,9 +1043,19 @@ export class RoomManager {
 
   // ---------- 内部：玩家移除与清理 ----------
 
+  private disconnectGraceFor(room: RoomRuntime): number {
+    if (room.status === RoomStatus.Waiting) return this.deps.disconnectGraceMs;
+    return Math.max(
+      this.deps.disconnectGraceMs,
+      this.deps.activeDisconnectGraceMs ?? this.deps.disconnectGraceMs,
+    );
+  }
+
   private scheduleDisconnectExpiry(roomId: string, playerId: SeatPlayerId): void {
     this.cancelDisconnectTimer(roomId, playerId);
     const key = this.timerKey(roomId, playerId);
+    const room = this.rooms.get(roomId);
+    const graceMs = room ? this.disconnectGraceFor(room) : this.deps.disconnectGraceMs;
     const handle = this.deps.clock.setTimeout(() => {
       this.disconnectTimers.delete(key);
       const room = this.rooms.get(roomId);
@@ -1025,7 +1063,7 @@ export class RoomManager {
       if (!room || !player || player.connected) return;
       this.deps.logger.info('断线宽限到期，移除玩家', { roomId, playerId });
       this.removePlayer(room, playerId);
-    }, this.deps.disconnectGraceMs);
+    }, graceMs);
     this.disconnectTimers.set(key, handle);
   }
 
@@ -1132,6 +1170,7 @@ export class RoomManager {
       scoreboard,
       tingPlayers: [...game.tingPlayers],
       windSwap: game.windSwap,
+      windReveal: game.windReveal,
       matchEnded: room.matchEnded,
       ...(game.testWinnerId
         ? {
@@ -1241,7 +1280,8 @@ export class RoomManager {
       scores: { ...room.scores },
       roundWind: room.roundWind,
       dealerId: room.dealerId,
-      windOrder: [...room.windOrder],
+      // 首次开局前不展示默认风向，等待房主点击开始后随机分配
+      windOrder: room.handNumber > 0 ? [...room.windOrder] : [],
       matchEnded: room.matchEnded,
       ...(room.status === RoomStatus.WindSwap
         ? {
@@ -1309,6 +1349,7 @@ export class RoomManager {
           initialWallCount: room.game.initialWallCount,
           tingPlayers: [...room.game.tingPlayers],
           windSwap: room.game.windSwap,
+          windReveal: room.game.windReveal,
           testWinnerId: room.game.testWinnerId,
         }
       : null;
@@ -1371,6 +1412,7 @@ export class RoomManager {
         initialWallCount: game.initialWallCount,
         tingPlayers: new Set(game.tingPlayers ?? []),
         windSwap: Boolean(game.windSwap),
+        windReveal: Boolean(game.windReveal),
         testWinnerId: typeof game.testWinnerId === 'string' ? game.testWinnerId : null,
       };
     }

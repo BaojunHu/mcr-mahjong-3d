@@ -360,6 +360,45 @@ describe('房间与牌局流程', () => {
     expect(payloadOf(host, 'room_created').roomId).toBeTruthy();
   });
 
+  it('开局后的断线宽限长于等待房间，避免息屏/切后台被立即移出牌局', () => {
+    const ctx = createTestContext({ graceMs: 30_000, activeGraceMs: 300_000 });
+    const setup = startFourPlayerGame(ctx, { seed: 20261222 });
+    const leaver = setup.identities[2];
+    leaver.conn.close(1000, 'screen off');
+    ctx.clock.advance(30_000);
+    // 超过等待房间宽限仍保留在牌局中
+    const afterGrace = payloadOf(setup.host, 'room_state');
+    expect(afterGrace.state.players.some((p) => p.id === leaver.playerId)).toBe(true);
+    expect(afterGrace.state.status).toBe('playing');
+    // 宽限内重连可恢复原座位
+    const back = ctx.pool.connect('leaver-back');
+    send(back, 'reconnect', {
+      roomId: setup.roomId,
+      playerId: leaver.playerId,
+      token: leaver.token,
+    });
+    expect(currentView(back).viewerId).toBe(leaver.playerId);
+  });
+
+  it('座位已被清理后携带旧房间身份重连会收到明确错误', () => {
+    const ctx = createTestContext({ graceMs: 30_000 });
+    const setup = startFourPlayerGame(ctx, { seed: 20261222 });
+    const leaver = setup.identities[2];
+    leaver.conn.close(1000, 'gone');
+    ctx.clock.advance(30_000);
+    expect(payloadOf(setup.host, 'room_state').state.players.some((p) => p.id === leaver.playerId)).toBe(false);
+
+    const reconnected = ctx.pool.connect('leaver-stale');
+    send(reconnected, 'identify', {
+      userId: 'stale-user',
+      roomId: setup.roomId,
+      playerId: leaver.playerId,
+    });
+    const error = payloadOf(reconnected, 'error');
+    expect(error.code).toBe('NOT_IN_ROOM');
+    expect(error.requestType).toBe('identify');
+  });
+
   it('对局中玩家永久离场会中止当前牌局，房间保持进行中且不允许加入', () => {
     const ctx = createTestContext({ graceMs: 30_000 });
     const setup = startFourPlayerGame(ctx);

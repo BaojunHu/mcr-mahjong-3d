@@ -146,6 +146,7 @@ function startConflictRoom(state: McrRoundState = buildConflictState()): Conflic
     game,
     notifier,
     disconnectGraceMs: 30_000,
+    shuffleInitialWindOrder: (order) => [...order],
   });
   const created = manager.createRoom({
     playerName: '我',
@@ -157,6 +158,7 @@ function startConflictRoom(state: McrRoundState = buildConflictState()): Conflic
   manager.joinRoom({ roomId: created.roomId, playerName: '下家' });
   manager.joinRoom({ roomId: created.roomId, playerName: '上家' });
   for (const id of PLAYER_IDS) manager.setReady(created.roomId, id, true);
+  manager.startGameByHost(created.roomId, 'p0');
 
   const lastPayload = (playerId: SeatPlayerId, type: ServerMessageType): unknown => {
     const messages = inbox.get(playerId) ?? [];

@@ -174,7 +174,7 @@ export class TileShadowBatch {
   private nextSlot = 0;
   private readonly matrix = new THREE.Matrix4();
 
-  constructor(assets: TileAssets, capacity = 256) {
+  constructor(assets: TileAssets, capacity = 512) {
     this.capacity = capacity;
     this.mesh = new THREE.InstancedMesh(assets.shadowGeometry, assets.shadowMaterial, capacity);
     this.mesh.name = 'tile-shadows';

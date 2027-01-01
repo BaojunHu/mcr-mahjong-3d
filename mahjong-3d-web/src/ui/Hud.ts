@@ -29,7 +29,7 @@ import {
   WinMethod,
 } from '../net/enums';
 import { ACTION_SPRITE_ALT, ACTION_SPRITE_SRC } from './actionSprites';
-import { resolveShareUrl } from '../net/nativeHost';
+import { resolveServerHttpOrigin, resolveShareUrl } from '../net/nativeHost';
 import { getUiScale, isCompactUi } from './screenOrientation';
 import { faceLabel, normalizeFanName } from '../rules/faces';
 import { aggregateWinDeltas, allWinResults } from '../rules/ting';
@@ -164,10 +164,12 @@ export interface WindSwapEntry {
 
 export interface WindSwapConfirmOptions {
   entries: WindSwapEntry[];
-  confirmedCount: number;
-  requiredCount: number;
-  selfConfirmed: boolean;
-  onConfirm: () => void;
+  confirmedCount?: number;
+  requiredCount?: number;
+  selfConfirmed?: boolean;
+  onConfirm?: () => void;
+  /** 首次开局随机风向：只复用换风翻牌动画，不显示确认按钮，动画结束后自动收起 */
+  revealOnly?: boolean;
 }
 
 interface WindSwapTileRefs {
@@ -183,6 +185,8 @@ const WIND_SWAP_HOLD_MS = 1000;
 const WIND_SWAP_STEP_MS = 115;
 /** 换风弹窗：各座位开始翻牌的错峰间隔（ms） */
 const WIND_SWAP_STAGGER_MS = 80;
+/** 首次开局换风揭晓动画结束后停留多久自动收起（ms） */
+const WIND_SWAP_REVEAL_HOLD_MS = 2000;
 const WIND_SWAP_CHAR_LIST: readonly Wind[] = [Wind.East, Wind.South, Wind.West, Wind.North];
 
 export type RoomWind = Wind;
@@ -402,6 +406,11 @@ export class Hud {
   private readonly shareSub: HTMLElement;
   private readonly shareQrImg: HTMLImageElement;
   private readonly shareLink: HTMLElement;
+  private readonly logsModal: HTMLElement;
+  private readonly logsSub: HTMLElement;
+  private readonly logsCopyBtn: HTMLButtonElement;
+  private readonly logsDownloadBtn: HTMLButtonElement;
+  private readonly logsSendBtn: HTMLButtonElement;
   /** 当前弹窗里展示/复制的分享地址（原生壳内为局域网地址，普通浏览器为当前页地址） */
   private shareUrl = '';
   private readonly lobbyNameInput: HTMLInputElement;
@@ -716,12 +725,12 @@ export class Hud {
       this.closeMenu();
       this.togglePort();
     });
-    const btnCopyLogs = el('button', 'menu-item copy-logs-btn', '复制日志');
-    btnCopyLogs.type = 'button';
-    btnCopyLogs.title = '复制本次运行期间的性能与调试日志';
-    btnCopyLogs.addEventListener('click', () => {
+    const btnLogs = el('button', 'menu-item logs-btn', '日志');
+    btnLogs.type = 'button';
+    btnLogs.title = '查看、复制、下载或发送运行日志';
+    btnLogs.addEventListener('click', () => {
       this.closeMenu();
-      void this.copyDebugLogs();
+      this.openLogsModal();
     });
     this.btnLeaveMatch = el('button', 'menu-item danger hidden leave-match-btn', '离开对局');
     this.btnLeaveMatch.type = 'button';
@@ -783,7 +792,7 @@ export class Hud {
       mockBtn,
       this.viewDebugToggleBtn,
       this.btnPort,
-      btnCopyLogs,
+      btnLogs,
     );
     menuBody.append(groupPlay, groupSystem);
     this.menuDrawer.append(menuHead, menuBody);
@@ -1868,6 +1877,45 @@ export class Hud {
     this.shareModal.append(shareCard);
     this.root.append(this.shareModal);
 
+    // 日志弹窗：复制 / 下载 / 发送日志
+    this.logsModal = el('div', 'modal-backdrop hidden logs-modal');
+    const logsCard = el('div', 'logs-card panel');
+    const logsHead = el('div', 'logs-head');
+    const logsHeadText = el('div', 'logs-head-text');
+    this.logsSub = el('p', 'room-subtitle', '');
+    logsHeadText.append(
+      el('div', 'result-kicker', 'DEBUG LOGS'),
+      el('h2', 'room-title', '日志'),
+      this.logsSub,
+    );
+    const logsClose = el('button', 'logs-close');
+    logsClose.type = 'button';
+    logsClose.title = '关闭日志弹窗';
+    logsClose.setAttribute('aria-label', '关闭日志弹窗');
+    logsClose.innerHTML =
+      '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+    logsClose.addEventListener('click', () => this.hideLogsModal());
+    logsHead.append(logsHeadText, logsClose);
+    const logsActions = el('div', 'logs-actions');
+    this.logsCopyBtn = el('button', 'btn primary logs-copy', '复制');
+    this.logsCopyBtn.type = 'button';
+    this.logsCopyBtn.addEventListener('click', () => {
+      void this.copyDebugLogs().then((copied) => {
+        this.logsSub.textContent = copied ? '日志已复制到剪贴板' : '复制失败，可改用下载日志';
+      });
+    });
+    this.logsDownloadBtn = el('button', 'btn ghost logs-download', '下载日志');
+    this.logsDownloadBtn.type = 'button';
+    this.logsDownloadBtn.addEventListener('click', () => this.downloadDebugLogs());
+    this.logsSendBtn = el('button', 'btn ghost logs-send', '发送日志');
+    this.logsSendBtn.type = 'button';
+    this.logsSendBtn.addEventListener('click', () => void this.sendDebugLogs());
+    logsActions.append(this.logsCopyBtn, this.logsDownloadBtn, this.logsSendBtn);
+    const logsNote = el('p', 'logs-note', '日志仅包含本机运行信息；发送后可在服务端 /api/client-logs 查看');
+    logsCard.append(logsHead, logsActions, logsNote);
+    this.logsModal.append(logsCard);
+    this.root.append(this.logsModal);
+
     this.pauseChip = el('button', 'pause-chip hidden', '已暂停自动动作 · 点击继续');
     this.pauseChip.type = 'button';
     this.pauseChip.addEventListener('click', () => this.callbacks.onResumeBots());
@@ -1985,6 +2033,7 @@ export class Hud {
       [this.confirmModal, '.room-card'],
       [this.mockModal, '.mock-card'],
       [this.remainingModal, '.remaining-card'],
+      [this.logsModal, '.logs-card'],
       [this.modal, '.rc-a'],
       [this.windSwapOverlay, '.wind-swap-card'],
     ];
@@ -2329,7 +2378,7 @@ export class Hud {
   }
 
   private triggerLobbyCenterAction(): void {
-    if (this.lobbyCenterAction === 'start') {
+    if (this.lobbyCenterAction === 'start' && !this.lobbyCenterActionBtn.disabled) {
       this.callbacks.onStartGame();
       return;
     }
@@ -2457,25 +2506,40 @@ export class Hud {
     this.lobbyListView.classList.add('hidden');
     this.lobbyRoomView.classList.remove('hidden');
     this.lobbyRoomCode.textContent = state.roomId;
-    const windOrder = state.windOrder ?? ['p0', 'p1', 'p2', 'p3'];
+    const windOrder = state.windOrder ?? [];
+    const windsAssigned = windOrder.length === 4;
     const roundWindChar = WIND_CHARS[state.roundWind ?? state.settings.roundWind] ?? '东';
-    this.lobbyRoomName.textContent = state.matchEnded
-      ? `${state.name} · 整盘结束`
-      : `${state.name} · ${roundWindChar}风圈`;
+    this.lobbyRoomName.textContent = !windsAssigned
+      ? `${state.name} · 等待开局`
+      : state.matchEnded
+        ? `${state.name} · 整盘结束`
+        : `${state.name} · ${roundWindChar}风圈`;
     this.lobbyWaitTitle.textContent = this.lobbyRoomName.textContent;
-    this.lobbyCenterEmblem.textContent = roundWindChar === '东' ? '東' : roundWindChar;
+    this.lobbyCenterEmblem.textContent = !windsAssigned
+      ? '待'
+      : roundWindChar === '东'
+        ? '東'
+        : roundWindChar;
 
-    const positionLabels = ['东风位', '南风位', '西风位', '北风位'];
+    // 首次开局前不展示默认风向：按物理座位显示玩家，风向与庄家等待房主点击开始后随机揭晓
+    const positionLabels = windsAssigned
+      ? ['东风位', '南风位', '西风位', '北风位']
+      : ['一号位', '二号位', '三号位', '四号位'];
     for (let seat = 0; seat < 4; seat += 1) {
       const seatEl = this.lobbySeats[seat];
-      const occupantId = windOrder[seat];
-      const player = state.players.find((item) => item.id === occupantId);
-      const isDealer = Boolean(player && state.dealerId === player.id);
+      const occupantId = windsAssigned ? windOrder[seat] : null;
+      const player = occupantId
+        ? state.players.find((item) => item.id === occupantId)
+        : state.players.find((item) => item.seat === seat);
+      const isDealer = windsAssigned && Boolean(player && state.dealerId === player.id);
       seatEl.className = `lobby-seat seat-${seat}${player ? ' filled' : ''}${player && !player.connected ? ' offline' : ''}${isDealer ? ' dealer' : ''}${player && player.id === selfId ? ' self' : ''}`;
       seatEl.innerHTML = '';
       const posEl = el('span', 'lobby-seat-position', positionLabels[seat]);
       if (isDealer) posEl.append(el('span', 'lobby-dealer-tag', '庄'));
-      seatEl.append(el('span', 'lobby-seat-wind', positionLabels[seat].charAt(0)), posEl);
+      seatEl.append(
+        el('span', 'lobby-seat-wind', windsAssigned ? positionLabels[seat].charAt(0) : String(seat + 1)),
+        posEl,
+      );
       if (player) {
         const playerWrap = el('div', 'lobby-seat-player');
         const name = `${player.name}${player.id === state.hostPlayerId ? ' · 房主' : ''}`;
@@ -2493,11 +2557,16 @@ export class Hud {
     const isHost = Boolean(self && self.id === state.hostPlayerId);
     const humanCount = state.players.length;
     const botLabel = BOT_LEVEL_LABELS[state.settings.botLevel ?? BotLevel.Easy];
-    const windText = `${roundWindChar}风圈`;
-    // 开始 / 准备统一放进中央圆盘：单真人房主显示「开始」，多真人显示「准备」；整个圆盘可点击
+    const windText = windsAssigned ? `${roundWindChar}风圈` : '等待开局';
+    const initialWaiting = state.status === RoomStatus.Waiting && !windsAssigned;
+    const allOthersReady = state.players.every((player) => player.id === state.hostPlayerId || player.ready);
+    // 开始 / 准备统一放进中央圆盘：单真人房主、等待房间房主显示「开始」；其余等待玩家显示「准备」
     const singleHuman = humanCount <= 1;
     const canStart =
-      singleHuman && isHost && state.status !== RoomStatus.Playing && state.status !== RoomStatus.WindSwap;
+      (singleHuman || initialWaiting) &&
+      isHost &&
+      state.status !== RoomStatus.Playing &&
+      state.status !== RoomStatus.WindSwap;
     const showReady =
       !singleHuman &&
       state.status !== RoomStatus.Playing &&
@@ -2507,13 +2576,19 @@ export class Hud {
     if (canStart) {
       this.lobbyCenterAction = 'start';
       this.lobbyCenterActionBtn.textContent = '开始';
-      this.lobbyCenterActionBtn.disabled = false;
-      this.lobbyCenterActionBtn.title =
-        state.status === RoomStatus.Finished
-          ? state.matchEnded
-            ? '开始新一盘（换风调座）'
-            : '开始下一局（补机器人）'
-          : '开始对局（补机器人）';
+      const blocked = initialWaiting && !singleHuman && !allOthersReady;
+      this.lobbyCenterActionBtn.disabled = blocked;
+      this.lobbyCenterActionBtn.title = blocked
+        ? '等待其他玩家准备'
+        : initialWaiting
+          ? singleHuman
+            ? '随机定风并由机器人补齐开始对局'
+            : '全员已准备，随机定风并开始对局'
+          : state.status === RoomStatus.Finished
+            ? state.matchEnded
+              ? '开始新一盘（换风调座）'
+              : '开始下一局（补机器人）'
+            : '开始对局（补机器人）';
     } else if (showReady && self) {
       this.lobbyCenterAction = 'ready';
       this.lobbyCenterActionBtn.textContent = self.ready ? '已准备' : '准备';
@@ -2530,6 +2605,20 @@ export class Hud {
       this.lobbyRoomHint.textContent = '对局进行中，点击「返回牌桌」查看牌局。';
     } else if (state.status === RoomStatus.WindSwap) {
       this.lobbyRoomHint.textContent = '换风调座，等待所有真人玩家在弹窗中确认…';
+    } else if (initialWaiting) {
+      if (singleHuman) {
+        this.lobbyRoomHint.textContent = isHost
+          ? `已入座 1/4；点击圆盘「开始」随机定风并由机器人（${botLabel}）补齐`
+          : '已入座 1/4；等待房主开始对局…';
+      } else if (isHost) {
+        this.lobbyRoomHint.textContent = allOthersReady
+          ? `已入座 ${humanCount}/4；全员已准备，点击圆盘「开始」随机定风并开局`
+          : `已入座 ${humanCount}/4；等待其他玩家准备后点击圆盘「开始」`;
+      } else if (self?.ready) {
+        this.lobbyRoomHint.textContent = '已准备 · 等待房主点击「开始」';
+      } else {
+        this.lobbyRoomHint.textContent = `已入座 ${humanCount}/4；点击圆盘「准备」，全员准备后由房主点击「开始」，空位由机器人（${botLabel}）补齐`;
+      }
     } else if (singleHuman) {
       if (!isHost) {
         this.lobbyRoomHint.textContent = `已入座 1/4；${windText} · 等待房主开始对局…`;
@@ -2559,15 +2648,23 @@ export class Hud {
         ? '对局进行中 · 点击「返回牌桌」查看牌局'
         : state.status === RoomStatus.WindSwap
           ? '换风调座 · 等待所有真人确认'
-          : state.status === RoomStatus.Finished
-            ? state.matchEnded
-              ? '整盘结束 · 等待开启新一盘'
-              : '本局结束 · 等待开启下一局'
-            : self
-              ? self.ready
-                ? '已准备 · 等待其他真人玩家'
+          : initialWaiting
+            ? isHost
+              ? allOthersReady
+                ? '全员已准备 · 点击「开始」随机定风'
+                : '等待其他玩家准备…'
+              : self?.ready
+                ? '已准备 · 等待房主开始'
                 : '等待其他真人玩家准备…'
-              : '正在确认你的座位…';
+            : state.status === RoomStatus.Finished
+              ? state.matchEnded
+                ? '整盘结束 · 等待开启新一盘'
+                : '本局结束 · 等待开启下一局'
+              : self
+                ? self.ready
+                  ? '已准备 · 等待其他真人玩家'
+                  : '等待其他真人玩家准备…'
+                : '正在确认你的座位…';
   }
 
   hideLobby(): void {
@@ -3632,6 +3729,7 @@ export class Hud {
   }
 
   showToast(message: string, tone: ToastTone = ToastTone.Info): void {
+    if (tone !== ToastTone.Info) debugLog('ui.toast', { tone, message });
     this.toast.textContent = message;
     this.toast.classList.toggle('error', tone === ToastTone.Error);
     this.toast.classList.toggle('alert', tone === ToastTone.Alert);
@@ -3661,12 +3759,32 @@ export class Hud {
     handGroups: ResultHandGroup[] = [],
     remainingTiles: RemainingWallTileIcon[] = [],
   ): void {
-    if (this.resultVisible) return;
+    if (this.resultVisible) {
+      debugLog('ui.result.show.skipped', { roundId: snap.roundId, reason: 'already-visible' });
+      return;
+    }
     const view = snap.view;
     const wins = allWinResults(view);
     const win = wins[0] ?? null;
     const draw = view.drawResult;
-    if (!win && !draw) return;
+    if (!win && !draw) {
+      debugLog('ui.result.show.skipped', {
+        roundId: snap.roundId,
+        phase: view.phase,
+        hasWinResult: Boolean(view.winResult),
+        winResults: view.winResults?.length ?? 0,
+        hasDrawResult: Boolean(view.drawResult),
+      });
+      return;
+    }
+    debugLog('ui.result.show', {
+      roundId: snap.roundId,
+      viewerId: snap.viewerId,
+      wins: wins.length,
+      draw: Boolean(draw),
+      remainingTiles: remainingTiles.length,
+      handGroups: handGroups.length,
+    });
     this.resultVisible = true;
     this.remainingTiles = remainingTiles;
     this.modalRemaining.title = `牌墙剩余 ${remainingTiles.length} 张`;
@@ -3920,12 +4038,16 @@ export class Hud {
   }
 
   hideResult(): void {
+    if (this.resultVisible) debugLog('ui.result.hide');
     this.resultVisible = false;
     if (this.resultCountFrame) {
       cancelAnimationFrame(this.resultCountFrame);
       this.resultCountFrame = 0;
     }
     this.modal.classList.add('hidden');
+    // 新一局开始 / 离开房间时结算弹窗会关闭，同时收起从结算或牌桌打开的剩余牌弹窗，
+    // 避免新局已经开局但剩余牌弹窗仍盖在牌桌上
+    this.hideRemainingModal();
   }
 
   /** 换风调座二次确认弹窗：展示新风向，等待所有真人玩家确认后才进入牌局 */
@@ -3935,8 +4057,12 @@ export class Hud {
     const alreadyOpen = !this.windSwapOverlay.classList.contains('hidden');
     const animate = !alreadyOpen;
     this.windSwapOverlay.innerHTML = '';
+    const revealOnly = Boolean(options.revealOnly);
     const card = el('div', `wind-swap-card${animate ? '' : ' wind-swap-card-static'}`);
-    card.append(el('div', 'wind-swap-kicker', '换风调座'), el('h3', 'wind-swap-title', '风向已重新分配'));
+    card.append(
+      el('div', 'wind-swap-kicker', revealOnly ? '随机定风' : '换风调座'),
+      el('h3', 'wind-swap-title', revealOnly ? '风向已随机分配' : '风向已重新分配'),
+    );
     const row = el('div', 'wind-swap-row');
     const tiles: WindSwapTileRefs[] = [];
     options.entries.forEach((entry, index) => {
@@ -3965,33 +4091,48 @@ export class Hud {
       tiles.push({ item, flip, front, wind: entry.wind });
     });
     card.append(row);
-    const actions = el('div', 'wind-swap-actions');
-    const confirmBtn = el('button', 'btn primary wind-swap-confirm-btn');
-    confirmBtn.type = 'button';
-    if (options.selfConfirmed) {
-      confirmBtn.textContent = `等待其他真人确认（${options.confirmedCount}/${options.requiredCount}）`;
-      confirmBtn.disabled = true;
+    let confirmBtn: HTMLButtonElement | null = null;
+    if (revealOnly) {
+      card.append(el('p', 'wind-swap-note', '风向已随机分配，即将开始对局'));
     } else {
-      confirmBtn.textContent = '确认';
-      // 翻牌揭晓前先禁用，等风向翻开后再允许确认
-      confirmBtn.disabled = animate;
-      confirmBtn.addEventListener('click', () => {
+      const actions = el('div', 'wind-swap-actions');
+      confirmBtn = el('button', 'btn primary wind-swap-confirm-btn');
+      confirmBtn.type = 'button';
+      if (options.selfConfirmed) {
+        confirmBtn.textContent = `等待其他真人确认（${options.confirmedCount}/${options.requiredCount}）`;
         confirmBtn.disabled = true;
-        options.onConfirm();
-      });
+      } else {
+        confirmBtn.textContent = '确认';
+        // 翻牌揭晓前先禁用，等风向翻开后再允许确认
+        confirmBtn.disabled = animate;
+        confirmBtn.addEventListener('click', () => {
+          if (confirmBtn) confirmBtn.disabled = true;
+          options.onConfirm?.();
+        });
+      }
+      actions.append(confirmBtn);
+      card.append(
+        actions,
+        el('p', 'wind-swap-note', `已确认 ${options.confirmedCount}/${options.requiredCount}，全部真人确认后进入牌局`),
+      );
     }
-    actions.append(confirmBtn);
-    card.append(
-      actions,
-      el('p', 'wind-swap-note', `已确认 ${options.confirmedCount}/${options.requiredCount}，全部真人确认后进入牌局`),
-    );
     this.windSwapOverlay.append(card);
     this.windSwapOverlay.classList.remove('hidden');
     this.fitModalCard(card);
     if (animate) {
       this.runWindSwapFlip(tiles, () => {
-        if (!options.selfConfirmed) confirmBtn.disabled = false;
+        if (revealOnly) {
+          this.windSwapTimers.push(
+            window.setTimeout(() => this.hideWindSwapConfirm(), WIND_SWAP_REVEAL_HOLD_MS),
+          );
+          return;
+        }
+        if (confirmBtn && !options.selfConfirmed) confirmBtn.disabled = false;
       });
+    } else if (revealOnly) {
+      this.windSwapTimers.push(
+        window.setTimeout(() => this.hideWindSwapConfirm(), WIND_SWAP_REVEAL_HOLD_MS),
+      );
     }
     if (!alreadyOpen) this.callbacks.onUiSound(SystemSound.UiButton);
   }
@@ -4045,9 +4186,11 @@ export class Hud {
   }
 
   /** 结算弹窗关闭后，在牌桌下方显示「开始 / 准备」按钮（联机与本地共用） */
-  showTableNextAction(label: string, disabled = false): void {
+  showTableNextAction(label: string, disabled = false, options?: { showRemaining?: boolean }): void {
     this.tableNextBtn.textContent = label;
     this.tableNextBtn.disabled = disabled;
+    // 本局中止等没有终局剩余牌数据的场景不展示「查看剩余牌」，避免弹出上一局/空数据
+    this.tableRemainingBtn.classList.toggle('hidden', options?.showRemaining === false);
     this.tableNextBar.classList.remove('hidden');
   }
 
@@ -4057,13 +4200,19 @@ export class Hud {
 
   /** 剩余牌弹窗：按牌墙原始顺序展示全部未翻开的剩余牌（带序号与剩余数量） */
   openRemainingModal(): void {
+    debugLog('ui.remaining.open', {
+      tiles: this.remainingTiles.length,
+      lastRoundId: this.lastSnapshot?.roundId ?? null,
+    });
     this.renderRemainingModal();
     this.remainingModal.classList.remove('hidden');
     this.fitModalCard(this.remainingModal.querySelector<HTMLElement>('.remaining-card'));
   }
 
   hideRemainingModal(): void {
+    const wasOpen = !this.remainingModal.classList.contains('hidden');
     this.remainingModal.classList.add('hidden');
+    if (wasOpen) debugLog('ui.remaining.close');
   }
 
   isRemainingModalOpen(): boolean {
@@ -4108,14 +4257,110 @@ export class Hud {
     return copied;
   }
 
-  /** 点击大厅连接状态胶囊：复制 localStorage 中保存的调试日志 */
-  private async copyDebugLogs(): Promise<void> {
+  /** 牌桌菜单 / 大厅状态胶囊：复制完整调试日志（含环境信息、对局、网络与性能日志） */
+  private async copyDebugLogs(): Promise<boolean> {
+    debugLog('logs.copy.click', { route: this.currentRoute ?? null });
     const logs = getDebugLogs();
-    const copied = await this.copyText(getDebugLogsText());
+    const text = getDebugLogsText();
+    const copied = await this.copyText(text);
+    debugLog('logs.copy.result', { copied, count: logs.length, chars: text.length });
     this.showToast(
-      copied ? `调试日志已复制（${logs.length} 条）` : '复制日志失败',
+      copied ? `调试日志已复制（${logs.length} 条），可发送给开发者排查` : '复制日志失败，请重试',
       copied ? ToastTone.Info : ToastTone.Error,
     );
+    return copied;
+  }
+
+  private openLogsModal(): void {
+    debugLog('logs.modal.open', { route: this.currentRoute ?? null });
+    const count = getDebugLogs().length;
+    this.logsSub.textContent = `共 ${count} 条 · 可复制、下载或发送给开发者排查`;
+    this.logsModal.classList.remove('hidden');
+    this.fitModalCard(this.logsModal.querySelector<HTMLElement>('.logs-card'));
+  }
+
+  private hideLogsModal(): void {
+    this.logsModal.classList.add('hidden');
+  }
+
+  /** 下载日志文件：生成带环境头的文本文件，浏览器/WebView 支持时直接触发下载 */
+  private downloadDebugLogs(): void {
+    debugLog('logs.download.click', { route: this.currentRoute ?? null });
+    const logs = getDebugLogs();
+    const text = getDebugLogsText();
+    const stamp = new Date()
+      .toISOString()
+      .replace(/[-:T]/g, '')
+      .slice(0, 14);
+    const filename = `mahjong-log-${stamp}.txt`;
+    try {
+      const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      link.style.display = 'none';
+      document.body.append(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+      debugLog('logs.download.result', { ok: true, count: logs.length, chars: text.length, filename });
+      this.logsSub.textContent = `已开始下载 ${filename}`;
+      this.showToast(`日志已开始下载（${logs.length} 条）`, ToastTone.Info);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      debugLog('logs.download.result', { ok: false, error: message });
+      this.logsSub.textContent = `下载失败：${message}`;
+      this.showToast('下载日志失败，可改用复制或发送', ToastTone.Error);
+    }
+  }
+
+  /** 发送日志到服务端 /api/client-logs，服务端可通过 /api/client-logs 查看 */
+  private async sendDebugLogs(): Promise<void> {
+    debugLog('logs.send.click', { route: this.currentRoute ?? null });
+    const logs = getDebugLogs();
+    const text = getDebugLogsText();
+    const origin = resolveServerHttpOrigin();
+    const snapshot = this.lastSnapshot;
+    const meta = {
+      route: this.currentRoute ?? null,
+      roomId: snapshot?.roomId ?? null,
+      viewerId: snapshot?.viewerId ?? null,
+      href: window.location.href,
+      sentAt: new Date().toISOString(),
+    };
+    this.logsSendBtn.disabled = true;
+    this.logsSub.textContent = '正在发送日志…';
+    try {
+      const res = await fetch(`${origin}/api/client-logs`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ logs: text, meta }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json().catch(() => null)) as { id?: string } | null;
+      debugLog('logs.send.result', {
+        ok: true,
+        count: logs.length,
+        chars: text.length,
+        id: data?.id ?? null,
+      });
+      this.logsSub.textContent = data?.id ? `已发送到服务器 · 编号 ${data.id}` : '已发送到服务器';
+      this.showToast('日志已发送到服务器', ToastTone.Info);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      debugLog('logs.send.result', {
+        ok: false,
+        count: logs.length,
+        chars: text.length,
+        error: message,
+        origin,
+      });
+      this.logsSub.textContent = `发送失败：${message}，可改用复制或下载`;
+      this.showToast('发送日志失败，可改用复制或下载', ToastTone.Error);
+    } finally {
+      this.logsSendBtn.disabled = false;
+    }
   }
 
   private async copyText(text: string): Promise<boolean> {
@@ -4123,7 +4368,11 @@ export class Hud {
       try {
         await navigator.clipboard.writeText(text);
         return true;
-      } catch {
+      } catch (err) {
+        debugLog('copy.clipboard.failed', {
+          err: err instanceof Error ? err.message : String(err),
+          secure: window.isSecureContext,
+        });
         // 降级到 execCommand
       }
     }
@@ -4140,8 +4389,13 @@ export class Hud {
       area.setSelectionRange(0, text.length);
       const copied = document.execCommand('copy');
       area.remove();
+      if (!copied) debugLog('copy.execCommand.failed', { length: text.length });
       return copied;
-    } catch {
+    } catch (err) {
+      debugLog('copy.execCommand.error', {
+        err: err instanceof Error ? err.message : String(err),
+        length: text.length,
+      });
       return false;
     }
   }

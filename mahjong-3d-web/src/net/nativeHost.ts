@@ -34,6 +34,25 @@ export function nativeLocalServerOrigin(): string {
   return `http://127.0.0.1:${DEFAULT_SERVER_PORT}`;
 }
 
+/** 解析服务端 HTTP 地址（日志上传等接口用），与 WebSocket 地址解析规则保持一致 */
+export function resolveServerHttpOrigin(): string {
+  if (isNativeHostApp()) return nativeLocalServerOrigin();
+  const params = new URLSearchParams(window.location.search);
+  const fromQuery = params.get('server');
+  if (fromQuery) {
+    try {
+      const parsed = new URL(fromQuery);
+      const protocol = parsed.protocol === 'wss:' ? 'https:' : 'http:';
+      return `${protocol}//${parsed.host}`;
+    } catch {
+      // 非法 server 参数时回退到当前页面主机
+    }
+  }
+  if (window.location.protocol === 'https:') return `https://${window.location.host}`;
+  const host = window.location.hostname || '127.0.0.1';
+  return `http://${host}:${DEFAULT_SERVER_PORT}`;
+}
+
 async function fetchNativeHostInfo(): Promise<NativeHostInfo> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), 1500);

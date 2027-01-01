@@ -229,6 +229,7 @@
 #ui .modal-backdrop .mock-card.panel,
 #ui .modal-backdrop .remaining-card,
 #ui .modal-backdrop .share-card.panel,
+#ui .modal-backdrop .logs-card,
 #ui .result-backdrop .rc-a,
 #ui .wind-swap-overlay .wind-swap-card {
   position: relative;
@@ -247,6 +248,7 @@
 #ui .modal-backdrop .room-head .result-kicker,
 #ui .modal-backdrop .mock-head .result-kicker,
 #ui .modal-backdrop .remaining-head .result-kicker,
+#ui .modal-backdrop .logs-head .result-kicker,
 #ui .modal-backdrop .share-head .result-kicker {
   display: block;
   margin-bottom: 4px;
@@ -1022,6 +1024,20 @@
 }
 
 #ui .share-modal .share-link {
+  color: var(--k-ink-faint);
+}
+
+#ui .logs-modal .logs-close {
+  color: var(--k-ink-soft);
+  border-color: var(--k-line);
+}
+
+#ui .logs-modal .logs-close:hover {
+  background: rgba(36, 33, 28, 0.06);
+  color: var(--k-ink);
+}
+
+#ui .logs-modal .logs-note {
   color: var(--k-ink-faint);
 }
 

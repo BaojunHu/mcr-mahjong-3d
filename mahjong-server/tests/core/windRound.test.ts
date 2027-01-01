@@ -241,7 +241,8 @@ describe('换庄 / 换圈 / 换风调座', () => {
     const lobby = payloadOf(host, 'room_state').state;
     expect(lobby.roundWind).toBe(Wind.South);
     expect(lobby.dealerId).toBe('p0');
-    expect(lobby.windOrder).toEqual(['p0', 'p1', 'p2', 'p3']);
+    // 首次开局前不展示默认风向
+    expect(lobby.windOrder).toEqual([]);
     expect(lobby.matchEnded).toBe(false);
 
     send(host, 'ready', { roomId });
@@ -252,9 +253,11 @@ describe('换庄 / 换圈 / 换风调座', () => {
     expect(view.view.roundWind).toBe(Wind.South);
     expect(view.view.dealerId).toBe('p0');
     expect([...view.view.playerOrder]).toEqual(['p0', 'p1', 'p2', 'p3']);
+    expect(view.windSwap).toBe(true);
+    expect(view.windReveal).toBe(true);
   });
 
-  it('两个真人 + 机器人：真人全部准备后自动开局', () => {
+  it('两个真人 + 机器人：真人全部准备后仍需房主点击开始', () => {
     const ctx = createTestContext();
     const host = ctx.pool.connect('solo-host');
     const guest = ctx.pool.connect('guest');
@@ -269,6 +272,9 @@ describe('换庄 / 换圈 / 换风调座', () => {
     send(host, 'ready', { roomId });
     expect(payloadOf(host, 'room_state').state.status).toBe('waiting');
     send(guest, 'ready', { roomId });
+    // 全员准备后不自动开局
+    expect(payloadOf(host, 'room_state').state.status).toBe('waiting');
+    send(host, 'start_game', { roomId });
     expect(payloadOf(host, 'room_state').state.status).toBe('playing');
     expect(currentView(host).view.phase).not.toBe('finished');
   });
@@ -378,9 +384,11 @@ describe('换庄 / 换圈 / 换风调座', () => {
     const roomId = payloadOf(host, 'room_created').roomId;
     send(guest, 'join_room', { roomId, playerName: '客人' });
 
-    // 两个真人不断准备，快速把整盘打完
+    // 两个真人准备后由房主点击开始，之后不断准备把整盘打完
     send(host, 'ready', { roomId });
     send(guest, 'ready', { roomId });
+    expect(payloadOf(host, 'room_state').state.status).toBe('waiting');
+    send(host, 'start_game', { roomId });
     let guard = 0;
     let winding = false;
     while (guard < 500) {

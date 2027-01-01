@@ -100,6 +100,8 @@ export interface PersistedGame {
   tingPlayers?: string[];
   /** 本局开局时是否执行了换风调座（用于前端播放换风动画） */
   windSwap?: boolean;
+  /** 首次开局随机风向，前端播放换风动画后直接进入牌局 */
+  windReveal?: boolean;
   /** 测试模式强制和牌者（用于还原牌局快照） */
   testWinnerId?: string | null;
 }

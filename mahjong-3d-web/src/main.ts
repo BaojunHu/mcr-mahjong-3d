@@ -4,7 +4,7 @@ import './ui/redesign-overlays.css';
 import './ui/ink-theme.css';
 import { AudioManager } from './audio/AudioManager';
 import { preloadVoiceClips } from './audio/voicePreloader';
-import { clearDebugLogs, debugLog } from './debug/debugLog';
+import { debugLog } from './debug/debugLog';
 import { initDebugViewport } from './debug/debugViewport';
 import { MahjongSession } from './game/MahjongSession';
 import { isNativeHostApp } from './net/nativeHost';
@@ -88,7 +88,7 @@ function showFatal(message: string): void {
   app.append(box);
 }
 
-clearDebugLogs();
+// 保留上一次运行的日志（最多 600 行）：页面重载或崩溃重启后仍可复制上一段现场
 initDebugViewport();
 initMobileLandscape();
 initUiScale();

@@ -17,6 +17,7 @@ import {
   type SessionIdentity,
 } from './protocol';
 import type { Transport } from './Transport';
+import { debugLog } from '../debug/debugLog';
 import { getDeviceUserId } from './deviceId';
 import {
   AppMode,
@@ -62,6 +63,7 @@ export class RemoteGateway implements GameGateway {
   private reconnectAttempts = 0;
   private reconnectTimer: number | null = null;
   private clientSeq = 0;
+  private lastPlayerViewLogKey = '';
 
   private readonly snapshotHandlers = new Set<(s: GameSnapshot) => void>();
   private readonly eventHandlers = new Set<(e: RuleEvent) => void>();
@@ -83,13 +85,15 @@ export class RemoteGateway implements GameGateway {
   }
 
   async init(): Promise<void> {
+    debugLog('net.init', { url: this.url, userId: this.userId });
     this.transport.onMessage((raw) => this.onMessage(raw));
-    this.transport.onClose((info) => this.onSocketClose(info.code));
+    this.transport.onClose((info) => this.onSocketClose(info));
     this.transport.onOpen(() => this.onSocketOpen());
     this.emitConnection({ status: ConnectionStatus.Connecting });
     try {
       await this.transport.connect(this.url);
-    } catch {
+    } catch (err) {
+      debugLog('net.init.failed', { err: err instanceof Error ? err.message : String(err) });
       this.scheduleReconnect();
     }
   }
@@ -110,6 +114,7 @@ export class RemoteGateway implements GameGateway {
     };
     name?: string;
   }): void {
+    debugLog('net.createRoom', { playerName: input.playerName, settings: input.settings });
     this.send(ClientMessageType.CreateRoom, {
       name: input.name,
       playerName: input.playerName,
@@ -120,26 +125,31 @@ export class RemoteGateway implements GameGateway {
   }
 
   joinRoom(roomId: string, playerName: string, gender: PlayerGender): void {
+    debugLog('net.joinRoom', { roomId, playerName });
     this.send(ClientMessageType.JoinRoom, { roomId, playerName, gender, userId: this.userId });
   }
 
   startGame(): void {
     if (!this.identity) return;
+    debugLog('net.startGame', { roomId: this.identity.roomId });
     this.send(ClientMessageType.StartGame, { roomId: this.identity.roomId });
   }
 
   setReady(ready = true): void {
     if (!this.identity) return;
+    debugLog('net.setReady', { roomId: this.identity.roomId, ready });
     this.send(ClientMessageType.Ready, { roomId: this.identity.roomId, ready });
   }
 
   confirmWindSwap(): void {
     if (!this.identity) return;
+    debugLog('net.confirmWindSwap', { roomId: this.identity.roomId });
     this.send(ClientMessageType.ConfirmWindSwap, { roomId: this.identity.roomId });
   }
 
   leaveRoom(): void {
     if (!this.identity) return;
+    debugLog('net.leaveRoom', { roomId: this.identity.roomId });
     this.send(ClientMessageType.LeaveRoom, { roomId: this.identity.roomId });
   }
 
@@ -165,6 +175,7 @@ export class RemoteGateway implements GameGateway {
       const timer = window.setTimeout(() => {
         if (!this.pending.has(action.clientActionId)) return;
         this.pending.delete(action.clientActionId);
+        debugLog('net.action.timeout', { type: action.type, roundId: action.roundId, playerId: action.playerId });
         resolve({
           clientActionId: action.clientActionId,
           ok: false,
@@ -206,6 +217,7 @@ export class RemoteGateway implements GameGateway {
 
   private send(type: ClientMessageType, payload: unknown): void {
     if (this.transport.state !== TransportState.Open) {
+      debugLog('net.send.blocked', { type, state: this.transport.state });
       this.callbacks.onServerError?.({
         code: ErrorCode.Disconnected,
         message: '尚未连接到服务端，请稍后再试',
@@ -230,20 +242,38 @@ export class RemoteGateway implements GameGateway {
     }
     this.replaced = false;
     this.reconnectAttempts = 0;
+    debugLog('net.open', {
+      url: this.url,
+      roomId: this.identity?.roomId ?? null,
+      playerId: this.identity?.playerId ?? null,
+      lastEventSeq: this.snapshot?.lastEventSeq ?? null,
+    });
     this.emitConnection({ status: ConnectionStatus.Connected });
     this.send(ClientMessageType.Identify, {
       userId: this.userId,
       lastEventSeq: this.snapshot?.lastEventSeq,
+      ...(this.identity
+        ? { roomId: this.identity.roomId, playerId: this.identity.playerId }
+        : {}),
     });
   }
 
-  private onSocketClose(code: number): void {
+  private onSocketClose(info: { code: number; reason: string; wasClean: boolean }): void {
+    debugLog('net.close', {
+      code: info.code,
+      reason: info.reason,
+      wasClean: info.wasClean,
+      closing: this.closing,
+      roomId: this.identity?.roomId ?? null,
+      playerId: this.identity?.playerId ?? null,
+      pending: this.pending.size,
+    });
     if (this.closing) {
       this.emitConnection({ status: ConnectionStatus.Offline });
       return;
     }
     this.rejectPending(ErrorCode.ConnectionLost, '连接已断开，正在重连');
-    if (code === 4001) {
+    if (info.code === 4001) {
       this.replaced = true;
       this.emitConnection({ status: ConnectionStatus.Offline });
       this.callbacks.onSessionReplaced?.();
@@ -259,6 +289,12 @@ export class RemoteGateway implements GameGateway {
     const jitter = Math.floor(Math.random() * Math.min(300, base * 0.2));
     const delay = base + jitter;
     this.reconnectAttempts += 1;
+    debugLog('net.reconnect.schedule', {
+      attempt: attempt + 1,
+      delayMs: delay,
+      roomId: this.identity?.roomId ?? null,
+      playerId: this.identity?.playerId ?? null,
+    });
     this.emitConnection({
       status: ConnectionStatus.Reconnecting,
       attempt: attempt + 1,
@@ -267,10 +303,36 @@ export class RemoteGateway implements GameGateway {
     this.reconnectTimer = window.setTimeout(() => {
       this.reconnectTimer = null;
       if (this.closing) return;
-      void this.transport.connect(this.url).catch(() => {
+      debugLog('net.reconnect.try', { attempt: attempt + 1 });
+      void this.transport.connect(this.url).catch((err) => {
+        debugLog('net.reconnect.failed', { err: err instanceof Error ? err.message : String(err) });
         this.scheduleReconnect();
       });
     }, delay);
+  }
+
+  /**
+   * 页面恢复可见或网络恢复时立即重连，不再等待指数退避定时器。
+   * force=true 用于长时间息屏/切后台后：旧连接可能已半开但尚未触发 close，主动重建连接更可靠。
+   */
+  reconnectNow(force = false): void {
+    if (this.closing || this.replaced) return;
+    const state = this.transport.state;
+    if (state === TransportState.Connecting) return;
+    if (state === TransportState.Open) {
+      // 有操作等待服务端回执时不要打断当前连接
+      if (!force || this.pending.size > 0) return;
+    }
+    if (this.reconnectTimer !== null) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    debugLog('net.reconnect.now', { force, state, roomId: this.identity?.roomId ?? null });
+    this.emitConnection({ status: ConnectionStatus.Connecting });
+    void this.transport.connect(this.url).catch((err) => {
+      debugLog('net.reconnect.now.failed', { err: err instanceof Error ? err.message : String(err) });
+      this.scheduleReconnect();
+    });
   }
 
   private emitConnection(state: ConnectionState): void {
@@ -315,6 +377,11 @@ export class RemoteGateway implements GameGateway {
       case ServerMessageType.RoomCreated: {
         const created = payload as unknown as RoomCreatedPayload;
         if (created.roomId && created.playerId && created.token) {
+          debugLog('net.room.created', {
+            roomId: created.roomId,
+            playerId: created.playerId,
+            seat: created.seat,
+          });
           this.setIdentity(created.roomId, created.playerId, created.token);
           this.callbacks.onJoined?.({
             roomId: created.roomId,
@@ -327,6 +394,14 @@ export class RemoteGateway implements GameGateway {
       case ServerMessageType.RoomJoined: {
         const joined = payload as unknown as RoomJoinedPayload;
         if (joined.roomId && joined.playerId && joined.token) {
+          debugLog('net.room.joined', {
+            roomId: joined.roomId,
+            playerId: joined.playerId,
+            seat: joined.seat,
+            status: joined.status,
+            hostPlayerId: joined.hostPlayerId,
+            players: joined.players?.map((p) => ({ id: p.id, ready: p.ready, connected: p.connected })),
+          });
           this.setIdentity(joined.roomId, joined.playerId, joined.token);
           this.callbacks.onJoined?.({
             roomId: joined.roomId,
@@ -342,7 +417,37 @@ export class RemoteGateway implements GameGateway {
         return;
       }
       case ServerMessageType.PlayerView: {
-        this.snapshot = payload as unknown as GameSnapshot;
+        const snapshot = payload as unknown as GameSnapshot;
+        const view = snapshot.view;
+        // 只在关键状态变化时记录牌局视图，避免每个动作都写一条日志把日志量撑爆
+        const viewKey = [
+          snapshot.roundId,
+          view?.phase ?? '',
+          view?.activePlayerId ?? '',
+          view?.winResult ? 'win' : '',
+          view?.winResults?.length ?? 0,
+          view?.drawResult ? 'draw' : '',
+          snapshot.remainingWall !== undefined ? 'reveal' : '',
+          snapshot.matchEnded ? 'matchEnded' : '',
+        ].join('|');
+        if (viewKey !== this.lastPlayerViewLogKey) {
+          this.lastPlayerViewLogKey = viewKey;
+          debugLog('net.playerView', {
+            roundId: snapshot.roundId,
+            viewerId: snapshot.viewerId,
+            eventSeq: snapshot.lastEventSeq,
+            phase: view?.phase ?? null,
+            active: view?.activePlayerId ?? null,
+            wall: view?.wallCount ?? null,
+            ownHand: view?.ownHand?.length ?? null,
+            win: Boolean(view?.winResult),
+            winCount: view?.winResults?.length ?? 0,
+            draw: Boolean(view?.drawResult),
+            remainingWall: snapshot.remainingWall?.length ?? null,
+            matchEnded: Boolean(snapshot.matchEnded),
+          });
+        }
+        this.snapshot = snapshot;
         this.snapshotHandlers.forEach((cb) => cb(this.snapshot!));
         return;
       }
@@ -355,6 +460,17 @@ export class RemoteGateway implements GameGateway {
       case ServerMessageType.ActionResult: {
         const result = payload as unknown as ActionResultPayload;
         const entry = this.pending.get(result.clientActionId);
+        // 成功回执不逐条记录（可通过 port 面板查看），只记录失败/未匹配的回执便于排查卡顿
+        if (!result.ok || !entry) {
+          debugLog('net.actionResult', {
+            clientActionId: result.clientActionId,
+            ok: result.ok,
+            eventSeq: result.eventSeq ?? null,
+            error: result.error?.code ?? null,
+            message: result.error?.message ?? null,
+            matchedPending: Boolean(entry),
+          });
+        }
         if (!entry) return;
         window.clearTimeout(entry.timer);
         this.pending.delete(result.clientActionId);
@@ -362,6 +478,10 @@ export class RemoteGateway implements GameGateway {
         return;
       }
       case ServerMessageType.RoomLeft: {
+        debugLog('net.room.left', {
+          roomId: this.identity?.roomId ?? null,
+          playerId: this.identity?.playerId ?? null,
+        });
         this.clearIdentity();
         this.callbacks.onRoomLeft?.();
         return;
@@ -377,15 +497,41 @@ export class RemoteGateway implements GameGateway {
   }
 
   private handleServerError(error: RemoteErrorPayload): void {
-    if (
-      error.requestType === ClientMessageType.Reconnect &&
-      (error.code === ErrorCode.InvalidCredentials || error.code === ErrorCode.RoomNotFound)
-    ) {
-      this.clearIdentity();
-      this.callbacks.onRoomLeft?.();
-    }
+    debugLog('net.error', {
+      code: error.code,
+      message: error.message,
+      requestType: error.requestType ?? null,
+      roomId: this.identity?.roomId ?? null,
+      playerId: this.identity?.playerId ?? null,
+    });
     if (error.requestType === ClientMessageType.Action) {
       this.rejectPending(error.code, error.message);
+    }
+    const sessionLost =
+      error.code === ErrorCode.InvalidCredentials ||
+      error.code === ErrorCode.RoomNotFound ||
+      error.code === ErrorCode.NotInRoom;
+    const sessionRequests: ReadonlySet<string> = new Set([
+      ClientMessageType.Reconnect,
+      ClientMessageType.Identify,
+      ClientMessageType.Ready,
+      ClientMessageType.StartGame,
+      ClientMessageType.ConfirmWindSwap,
+      ClientMessageType.Action,
+      ClientMessageType.Resync,
+      ClientMessageType.LeaveRoom,
+    ]);
+    if (sessionLost && error.requestType && sessionRequests.has(error.requestType)) {
+      // 服务端已找不到当前座位（断线宽限到期被移出 / 房间销毁）：清理本地会话并回到大厅，
+      // 避免页面停留在旧对局画面且所有准备/操作都被拒绝
+      debugLog('net.sessionLost', {
+        code: error.code,
+        requestType: error.requestType,
+        roomId: this.identity?.roomId ?? null,
+        playerId: this.identity?.playerId ?? null,
+      });
+      this.clearIdentity();
+      this.callbacks.onRoomLeft?.();
     }
     this.callbacks.onServerError?.(error);
   }

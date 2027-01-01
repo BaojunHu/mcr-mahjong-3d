@@ -1,7 +1,9 @@
 const STORAGE_KEY = 'mahjong_debug_logs';
-const MAX_LINES = 500;
+const MAX_LINES = 600;
+const PERSIST_DELAY_MS = 250;
 
 let lines: string[] | null = null;
+let persistTimer: number | null = null;
 
 function loadLines(): string[] {
   if (lines) return lines;
@@ -12,6 +14,7 @@ function loadLines(): string[] {
     const parsed: unknown = JSON.parse(raw);
     if (Array.isArray(parsed)) {
       lines = parsed.filter((item): item is string => typeof item === 'string');
+      if (lines.length > MAX_LINES) lines.splice(0, lines.length - MAX_LINES);
     }
   } catch {
     lines = [];
@@ -25,6 +28,24 @@ function persist(list: string[]): void {
   } catch {
     // 忽略隐私模式或存储空间不足导致的写入失败
   }
+}
+
+/** 合并高频日志的落盘写入，避免对局中每条日志都同步写 localStorage 造成卡顿 */
+function schedulePersist(): void {
+  if (persistTimer !== null) return;
+  persistTimer = window.setTimeout(() => {
+    persistTimer = null;
+    persist(loadLines());
+  }, PERSIST_DELAY_MS);
+}
+
+/** 立即把内存日志写入 localStorage（页面隐藏/关闭前调用） */
+export function flushDebugLogs(): void {
+  if (persistTimer !== null) {
+    window.clearTimeout(persistTimer);
+    persistTimer = null;
+  }
+  persist(loadLines());
 }
 
 function formatData(data: unknown): string {
@@ -47,9 +68,17 @@ function timestamp(): string {
   return `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}.${pad(now.getMilliseconds(), 3)}`;
 }
 
+function formatDateTime(date: Date): string {
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
 /** 清空调试日志：页面每次启动时调用 */
 export function clearDebugLogs(): void {
   lines = [];
+  if (persistTimer !== null) {
+    window.clearTimeout(persistTimer);
+    persistTimer = null;
+  }
   try {
     window.localStorage.removeItem(STORAGE_KEY);
   } catch {
@@ -57,7 +86,7 @@ export function clearDebugLogs(): void {
   }
 }
 
-/** 写入一条调试日志，同时持久化到 localStorage，便于在大厅状态胶囊上一键复制 */
+/** 写入一条调试日志，同时持久化到 localStorage，便于在牌桌菜单或大厅状态胶囊一键复制 */
 export function debugLog(tag: string, data?: unknown): void {
   const list = loadLines();
   const detail = formatData(data);
@@ -67,7 +96,7 @@ export function debugLog(tag: string, data?: unknown): void {
     list.splice(0, list.length - MAX_LINES);
   }
   lines = list;
-  persist(list);
+  schedulePersist();
   try {
     window.MahjongHost?.log?.(line);
   } catch {
@@ -79,9 +108,19 @@ export function getDebugLogs(): string[] {
   return [...loadLines()];
 }
 
+/** 复制给开发者排查用的完整日志文本：附带环境信息，避免缺少上下文 */
 export function getDebugLogsText(): string {
   const list = loadLines();
-  return list.length > 0 ? list.join('\n') : '（暂无调试日志）';
+  const params = new URLSearchParams(window.location.search);
+  const mode = params.get('mode') === 'local' ? 'local' : 'remote';
+  const header = [
+    `=== 麻将调试日志 ${formatDateTime(new Date())} | ${list.length} 条 ===`,
+    `url: ${window.location.href}`,
+    `mode: ${mode} | viewport: ${window.innerWidth}x${window.innerHeight} dpr=${window.devicePixelRatio || 1}`,
+    `ua: ${navigator.userAgent}`,
+    '---',
+  ];
+  return [...header, ...(list.length > 0 ? list : ['（暂无调试日志）'])].join('\n');
 }
 
 declare global {
@@ -95,3 +134,9 @@ declare global {
 }
 
 window.debugLog = debugLog;
+
+// 页面隐藏/关闭前把防抖中的日志落盘，保证下次启动仍能保留上一段现场
+window.addEventListener('pagehide', flushDebugLogs);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') flushDebugLogs();
+});
