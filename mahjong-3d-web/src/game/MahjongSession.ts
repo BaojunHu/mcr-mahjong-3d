@@ -2097,7 +2097,7 @@ export class MahjongSession {
         if (pid === this.selfId()) continue;
         const pv = local.getPlayerView(pid);
         if (pv.phase !== RoundPhase.Claim) continue;
-        const decision = decideBotClaim(pv);
+        const decision = decideBotClaim(pv, this.settings.botLevel);
         if (!decision) continue;
         const input = { ...decision, playerId: pid } as HumanActionInput;
         return {
@@ -2141,7 +2141,7 @@ export class MahjongSession {
 
     const active = view.activePlayerId;
     const bv = local.getPlayerView(active);
-    const decision = decideBotTurn(bv);
+    const decision = decideBotTurn(bv, this.settings.botLevel);
     if (!decision) return null;
     const input = { ...decision, playerId: active } as HumanActionInput;
     let delayMs = 380;

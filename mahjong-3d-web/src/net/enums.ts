@@ -133,6 +133,20 @@ export enum ClaimWindowKind {
   AddedKong = 'added-kong',
 }
 
+/** 回合来源（对应规则库 turnSource 字符串字面量联合） */
+export enum TurnSource {
+  /** 开局发牌 */
+  Deal = 'deal',
+  /** 牌墙摸牌 */
+  Wall = 'wall',
+  /** 补花后补牌 */
+  FlowerReplacement = 'flower-replacement',
+  /** 杠后补牌 */
+  KongReplacement = 'kong-replacement',
+  /** 吃碰杠响应后获得回合 */
+  Claim = 'claim',
+}
+
 export enum WinMethod {
   /** 自摸 */
   SelfDraw = 'self-draw',

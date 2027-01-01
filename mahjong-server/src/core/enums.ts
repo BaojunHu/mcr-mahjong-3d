@@ -76,6 +76,21 @@ export enum DeclaredMeldKind {
   Kong = 'kong',
 }
 
+/** 副露明暗（对应规则库副露 exposure 字符串字面量联合） */
+export enum MeldExposure {
+  Melded = 'melded',
+  Concealed = 'concealed',
+}
+
+/** 回合来源（对应规则库 turnSource 字符串字面量联合） */
+export enum TurnSource {
+  Deal = 'deal',
+  Wall = 'wall',
+  FlowerReplacement = 'flower-replacement',
+  KongReplacement = 'kong-replacement',
+  Claim = 'claim',
+}
+
 /** 和牌来源（对应分析库 McrWinSource） */
 export enum WinEventSource {
   Wall = 'wall',
