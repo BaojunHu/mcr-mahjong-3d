@@ -1552,6 +1552,52 @@ html.compact-ui #ui .view-debug-marker-btn {
   word-break: break-all;
 }
 
+/* 版本更新提示弹窗：发现新版本 / 已是最新 / 检查或下载失败 */
+#ui .update-card {
+  width: min(460px, 100%);
+}
+
+#ui .update-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+}
+
+#ui .update-message {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: inherit;
+}
+
+#ui .update-note {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--k-ink-faint, var(--g-text-faint));
+  word-break: break-all;
+}
+
+#ui .update-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+}
+
+#ui .update-actions .btn {
+  flex: 1 1 auto;
+  min-width: 92px;
+  padding: 8px 12px;
+  border-radius: var(--g-r-full);
+  font-size: 13px;
+}
+
 /* 本地结算关闭后桌面底部按钮组 */
 #ui .table-next-bar {
   gap: 10px;

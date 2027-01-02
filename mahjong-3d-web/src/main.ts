@@ -4,10 +4,10 @@ import './ui/redesign-overlays.css';
 import './ui/ink-theme.css';
 import { AudioManager } from './audio/AudioManager';
 import { preloadVoiceClips } from './audio/voicePreloader';
-import { debugLog } from './debug/debugLog';
+import { clearDebugLogs, debugLog } from './debug/debugLog';
 import { initDebugViewport } from './debug/debugViewport';
 import { MahjongSession } from './game/MahjongSession';
-import { isNativeHostApp } from './net/nativeHost';
+import { consumeNativeFreshStart, isNativeHostApp } from './net/nativeHost';
 import { AppMode, ConnectionStatus, FeltTheme, RoundPhase, Wind } from './net/enums';
 import {
   PROTOCOL_VERSION,
@@ -88,7 +88,11 @@ function showFatal(message: string): void {
   app.append(box);
 }
 
-// 保留上一次运行的日志（最多 600 行）：页面重载或崩溃重启后仍可复制上一段现场
+// 原生 APP 每次冷启动清空上一次运行的 Web 日志，保证复制出来的都是本次启动后的最新现场；
+// 浏览器环境保留上一次运行日志（最多 600 行），便于页面重载后仍可排查。
+if (consumeNativeFreshStart()) {
+  clearDebugLogs();
+}
 initDebugViewport();
 initMobileLandscape();
 initUiScale();

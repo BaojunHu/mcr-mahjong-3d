@@ -5019,6 +5019,77 @@
   color: var(--k-ink-soft);
 }
 
+#ui .pc-version {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--k-line);
+  background: rgba(255, 252, 244, 0.55);
+}
+
+#ui .pc-version-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-family: var(--k-display);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: var(--k-ink-soft);
+}
+
+#ui .pc-version-env {
+  font-family: var(--k-ui);
+  font-size: 10px;
+  letter-spacing: 0.02em;
+  color: var(--k-red-deep);
+}
+
+#ui .pc-version-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+#ui .pc-version-name {
+  font-family: var(--k-display);
+  font-size: 14px;
+  font-weight: 900;
+  color: var(--k-ink);
+  overflow-wrap: anywhere;
+}
+
+#ui .pc-version-meta {
+  flex: none;
+  font-family: var(--k-ui);
+  font-size: 10px;
+  color: var(--k-ink-faint);
+}
+
+#ui .pc-version .pc-update-btn.btn {
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 10px;
+  font-size: 12px;
+  border-radius: 999px;
+}
+
+#ui .pc-version-status {
+  margin: 0;
+  font-family: var(--k-ui);
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--k-ink-faint);
+  word-break: break-word;
+}
+
 #ui .pc-note {
   position: relative;
   z-index: 1;
@@ -5693,10 +5764,35 @@
     letter-spacing: 0.06em;
   }
 
+  #ui .pc-version {
+    gap: 3px;
+    padding: 5px 6px;
+    border-radius: 4px;
+  }
+
+  #ui .pc-version-head {
+    font-size: 9px;
+    letter-spacing: 0.08em;
+  }
+
+  #ui .pc-version-env,
+  #ui .pc-version-meta,
+  #ui .pc-version-status {
+    font-size: 8.5px;
+  }
+
+  #ui .pc-version-name {
+    font-size: 11px;
+  }
+
+  #ui .pc-version .pc-update-btn.btn {
+    min-height: 24px;
+    padding: 2px 6px;
+    font-size: 10px;
+  }
+
   #ui .pc-note {
-    padding-top: 6px;
-    font-size: 9.5px;
-    line-height: 1.45;
+    display: none;
   }
 
   #ui .pc-main {

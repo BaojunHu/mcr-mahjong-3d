@@ -32,7 +32,22 @@ import {
   WinMethod,
 } from '../net/enums';
 import { ACTION_SPRITE_ALT, ACTION_SPRITE_SRC } from './actionSprites';
-import { resolveServerHttpOrigin, resolveShareUrl } from '../net/nativeHost';
+import {
+  copyNativeClipboard,
+  getNativeLogsText,
+  getNativeUpdateState,
+  getNativeVersionInfo,
+  installNativeUpdate,
+  isNativeUpdateSupported,
+  markNativeUpdatePromptShown,
+  onNativeUpdateEvent,
+  requestNativeUpdateCheck,
+  resolveServerHttpOrigin,
+  resolveShareUrl,
+  saveNativeLogFile,
+  type NativeUpdateState,
+} from '../net/nativeHost';
+import { PROTOCOL_VERSION, RULES_VERSION } from '../net/protocol';
 import { getUiScale, isCompactUi } from './screenOrientation';
 import { faceLabel, normalizeFanName } from '../rules/faces';
 import { aggregateWinDeltas, allWinResults } from '../rules/ting';
@@ -468,12 +483,25 @@ export class Hud {
   private readonly lobbySeats: HTMLElement[] = [];
   private readonly lobbyRoomHint: HTMLElement;
   private readonly personalCenterPage: HTMLElement;
+  private readonly pcBackBtn: HTMLButtonElement;
   private readonly pcAvatar: HTMLElement;
   private readonly pcName: HTMLElement;
   private readonly pcMeta: HTMLElement;
   private readonly pcStatGames: HTMLElement;
   private readonly pcStatWins: HTMLElement;
   private readonly pcStatMaxFan: HTMLElement;
+  private readonly pcVersionEnv: HTMLElement;
+  private readonly pcVersionName: HTMLElement;
+  private readonly pcVersionMeta: HTMLElement;
+  private readonly pcUpdateBtn: HTMLButtonElement;
+  private readonly pcUpdateStatus: HTMLElement;
+  private readonly updateModal: HTMLElement;
+  private readonly updateTitle: HTMLElement;
+  private readonly updateSub: HTMLElement;
+  private readonly updateBody: HTMLElement;
+  private readonly updateActions: HTMLElement;
+  private nativeUpdateState: NativeUpdateState | null = null;
+  private pcUpdatePollTimer: number | null = null;
   private readonly pcRecordCount: HTMLElement;
   private readonly pcPager: HTMLElement;
   private readonly pcPagerLabel: HTMLElement;
@@ -727,6 +755,13 @@ export class Hud {
       this.closeMenu();
       this.callbacks.onOpenLobby();
     });
+    const personalCenterBtn = el('button', 'menu-item', '个人中心');
+    personalCenterBtn.type = 'button';
+    personalCenterBtn.title = '查看个人资料、对局记录与版本更新';
+    personalCenterBtn.addEventListener('click', () => {
+      this.closeMenu();
+      this.callbacks.onOpenPersonalCenter();
+    });
     const mockBtn = el('button', 'menu-item', '快捷测试');
     mockBtn.type = 'button';
     mockBtn.title = '快捷构造吃 / 碰 / 杠 / 听 / 胡等测试局面';
@@ -821,6 +856,7 @@ export class Hud {
     groupSystem.append(
       el('h3', 'menu-group-title', '房间与系统'),
       lobbyBtn,
+      personalCenterBtn,
       personalBtn,
       this.btnMute,
       mockBtn,
@@ -1667,10 +1703,10 @@ export class Hud {
       el('p', 'lobby-sub', 'PERSONAL CENTER · 对局记录'),
     );
     pcBrand.append(pcBrandText);
-    const pcBack = el('button', 'btn ghost small pc-back', '返回大厅');
-    pcBack.type = 'button';
-    pcBack.addEventListener('click', () => this.closePersonalCenter());
-    pcTop.append(pcBrand, pcBack);
+    this.pcBackBtn = el('button', 'btn ghost small pc-back', '返回大厅');
+    this.pcBackBtn.type = 'button';
+    this.pcBackBtn.addEventListener('click', () => this.closePersonalCenter());
+    pcTop.append(pcBrand, this.pcBackBtn);
 
     const pcGrid = el('div', 'pc-grid');
     const pcProfile = el('aside', 'lobby-side pc-profile');
@@ -1692,12 +1728,26 @@ export class Hud {
     this.pcStatMaxFan = el('strong', 'pc-stat-value', '0');
     statMaxFan.append(this.pcStatMaxFan, el('span', 'pc-stat-label', '最高番'));
     pcStats.append(statGames, statWins, statMaxFan);
+    const pcVersion = el('div', 'pc-version');
+    const pcVersionHead = el('div', 'pc-version-head');
+    this.pcVersionEnv = el('span', 'pc-version-env', '');
+    pcVersionHead.append(el('span', 'pc-version-label', '版本信息'), this.pcVersionEnv);
+    this.pcVersionName = el('strong', 'pc-version-name', '');
+    this.pcVersionMeta = el('span', 'pc-version-meta', '');
+    const pcVersionRow = el('div', 'pc-version-row');
+    pcVersionRow.append(this.pcVersionName, this.pcVersionMeta);
+    this.pcUpdateBtn = el('button', 'btn ghost small pc-update-btn', '检查版本更新');
+    this.pcUpdateBtn.type = 'button';
+    this.pcUpdateBtn.title = '检查是否有新版本';
+    this.pcUpdateBtn.addEventListener('click', () => this.handlePcCheckUpdate());
+    this.pcUpdateStatus = el('p', 'pc-version-status', '');
+    pcVersion.append(pcVersionHead, pcVersionRow, this.pcUpdateBtn, this.pcUpdateStatus);
     const pcNote = el(
       'p',
       'pc-note',
       '每局结算后自动记录开局时间、同桌玩家与和牌牌面；记录保存在本机，仅当前设备可见。',
     );
-    pcProfile.append(pcProfileHead, pcStats, pcNote);
+    pcProfile.append(pcProfileHead, pcStats, pcVersion, pcNote);
 
     const pcMain = el('section', 'lobby-main pc-main');
     this.pcListView = el('div', 'pc-list-view');
@@ -1987,6 +2037,28 @@ export class Hud {
     this.logsModal.append(logsCard);
     this.root.append(this.logsModal);
 
+    // 版本更新提示弹窗：发现新版本 / 已是最新 / 检查或下载失败，均提供复制日志与下载日志
+    this.updateModal = el('div', 'modal-backdrop hidden update-modal');
+    const updateCard = el('div', 'logs-card update-card panel');
+    const updateHead = el('div', 'logs-head');
+    const updateHeadText = el('div', 'logs-head-text');
+    this.updateTitle = el('h2', 'room-title', '版本更新');
+    this.updateSub = el('p', 'room-subtitle', '');
+    updateHeadText.append(el('div', 'result-kicker', 'VERSION UPDATE'), this.updateTitle, this.updateSub);
+    const updateClose = el('button', 'logs-close');
+    updateClose.type = 'button';
+    updateClose.title = '关闭版本更新弹窗';
+    updateClose.setAttribute('aria-label', '关闭版本更新弹窗');
+    updateClose.innerHTML =
+      '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+    updateClose.addEventListener('click', () => this.hideUpdateModal());
+    updateHead.append(updateHeadText, updateClose);
+    this.updateBody = el('div', 'update-body');
+    this.updateActions = el('div', 'update-actions');
+    updateCard.append(updateHead, this.updateBody, this.updateActions);
+    this.updateModal.append(updateCard);
+    this.root.append(this.updateModal);
+
     this.pauseChip = el('button', 'pause-chip hidden', '已暂停自动动作 · 点击继续');
     this.pauseChip.type = 'button';
     this.pauseChip.addEventListener('click', () => this.callbacks.onResumeBots());
@@ -2003,6 +2075,7 @@ export class Hud {
     topRight.append(scoreFab);
 
     this.applyPortVisibility();
+    this.setupNativeUpdate();
   }
 
   private syncMenu(): void {
@@ -2110,6 +2183,7 @@ export class Hud {
       [this.mockModal, '.mock-card'],
       [this.remainingModal, '.remaining-card'],
       [this.logsModal, '.logs-card'],
+      [this.updateModal, '.update-card'],
       [this.modal, '.rc-a'],
       [this.windSwapOverlay, '.wind-swap-card'],
     ];
@@ -2799,7 +2873,9 @@ export class Hud {
     this.pcSelectedRecordId = null;
     this.pcDetailView.classList.add('hidden');
     this.pcListView.classList.remove('hidden');
+    this.pcBackBtn.textContent = this.currentRoute === AppRoute.Game ? '返回牌桌' : '返回大厅';
     this.personalCenterPage.classList.remove('hidden');
+    this.nativeUpdateState = getNativeUpdateState() ?? this.nativeUpdateState;
     this.renderPersonalCenter();
   }
 
@@ -2811,6 +2887,284 @@ export class Hud {
 
   isPersonalCenterOpen(): boolean {
     return !this.personalCenterPage.classList.contains('hidden');
+  }
+
+  /** 初始化原生更新事件监听，并在启动时恢复原生已完成的检查结果（避免事件早于 Web 就绪丢失） */
+  private setupNativeUpdate(): void {
+    onNativeUpdateEvent((state) => this.handleNativeUpdateState(state, false));
+    const initial = getNativeUpdateState();
+    if (initial) {
+      debugLog('update.state.init', {
+        status: initial.status,
+        stage: initial.stage ?? null,
+        trigger: initial.trigger ?? null,
+        attempt: initial.attempt ?? null,
+        promptShown: Boolean(initial.promptShown),
+        latest: initial.latestVersionName ?? null,
+      });
+      this.handleNativeUpdateState(initial, true);
+    }
+    this.renderPersonalVersion();
+  }
+
+  private handleNativeUpdateState(state: NativeUpdateState, fromBoot: boolean): void {
+    this.nativeUpdateState = state;
+    if (state.status !== 'checking' && this.pcUpdatePollTimer !== null) {
+      window.clearTimeout(this.pcUpdatePollTimer);
+      this.pcUpdatePollTimer = null;
+    }
+    debugLog('update.state', {
+      fromBoot,
+      event: state.event ?? null,
+      status: state.status,
+      stage: state.stage ?? null,
+      trigger: state.trigger ?? null,
+      attempt: state.attempt ?? null,
+      current: state.currentVersionName ?? null,
+      latest: state.latestVersionName ?? null,
+      errorType: state.errorType ?? null,
+      httpStatus: state.httpStatus ?? 0,
+      elapsedMs: state.elapsedMs ?? null,
+      progress: state.progress ?? null,
+      promptShown: Boolean(state.promptShown),
+      message: state.message ?? null,
+    });
+    this.renderPersonalVersion();
+    const stage = state.stage ?? 'check';
+    if (state.status === 'available') {
+      if (!state.promptShown) {
+        markNativeUpdatePromptShown();
+        this.showUpdateAvailableModal(state);
+      }
+      return;
+    }
+    if (state.status === 'up_to_date') {
+      if (!fromBoot && state.trigger === 'manual') this.showUpdateResultModal(state);
+      return;
+    }
+    if (state.status === 'failed') {
+      if (!fromBoot && (state.trigger === 'manual' || stage !== 'check')) {
+        this.showUpdateFailedModal(state);
+      }
+      return;
+    }
+    if (state.status === 'downloading' || state.status === 'installing' || state.status === 'permission') {
+      this.hideUpdateModal();
+    }
+  }
+
+  private updateVersionSummary(state: NativeUpdateState | null): string {
+    const info = getNativeVersionInfo();
+    const currentName = state?.currentVersionName || info?.versionName || '';
+    const currentCode = state?.currentVersionCode ?? info?.versionCode ?? 0;
+    if (currentName) return `当前版本 ${currentName}（${currentCode}）`;
+    return '当前版本未知';
+  }
+
+  private showUpdateAvailableModal(state: NativeUpdateState): void {
+    const debugBuild = Boolean(state.debuggable);
+    const latestName = state.latestVersionName || String(state.latestVersionCode ?? '');
+    const sub = `${this.updateVersionSummary(state)} → 最新版本 ${latestName}（${state.latestVersionCode ?? 0}）`;
+    const notes = state.latestNotes?.trim() || '检测到新版本，建议更新以获得最新体验。';
+    this.showUpdateModal({
+      key: `available:${state.attempt ?? 0}`,
+      title: '发现新版本',
+      sub,
+      body: notes,
+      note: debugBuild
+        ? '当前为调试包，仅提示不自动安装。'
+        : '更新包将自动下载并校验签名，随后拉起系统安装。',
+      actions: debugBuild
+        ? [
+            { label: '知道了', style: 'primary', onClick: () => this.hideUpdateModal() },
+            { label: '复制日志', style: 'ghost', onClick: () => void this.copyDebugLogs() },
+            { label: '下载日志', style: 'ghost', onClick: () => this.downloadDebugLogs() },
+          ]
+        : [
+            { label: '立即更新', style: 'primary', onClick: () => this.handleInstallUpdateClick() },
+            {
+              label: '稍后',
+              style: 'ghost',
+              onClick: () => {
+                debugLog('update.later.click', { attempt: state.attempt ?? null });
+                this.hideUpdateModal();
+              },
+            },
+            { label: '复制日志', style: 'ghost', onClick: () => void this.copyDebugLogs() },
+            { label: '下载日志', style: 'ghost', onClick: () => this.downloadDebugLogs() },
+          ],
+    });
+  }
+
+  private showUpdateResultModal(state: NativeUpdateState): void {
+    const latestName = state.latestVersionName || state.currentVersionName || '';
+    this.showUpdateModal({
+      key: `up_to_date:${state.attempt ?? 0}`,
+      title: '已是最新版本',
+      sub: this.updateVersionSummary(state),
+      body: state.message?.trim() || `当前版本 ${latestName} 已是最新版本。`,
+      note: '点击复制或下载日志可保存本次检查记录。',
+      actions: [
+        { label: '确定', style: 'primary', onClick: () => this.hideUpdateModal() },
+        { label: '复制日志', style: 'ghost', onClick: () => void this.copyDebugLogs() },
+        { label: '下载日志', style: 'ghost', onClick: () => this.downloadDebugLogs() },
+      ],
+    });
+  }
+
+  private showUpdateFailedModal(state: NativeUpdateState): void {
+    const stage = state.stage ?? 'check';
+    const isCheckStage = stage === 'check';
+    const title = isCheckStage ? '检查更新失败' : '更新失败';
+    const message = state.message?.trim() || (isCheckStage ? '检查更新失败，请稍后重试' : '更新失败，请稍后重试');
+    this.showUpdateModal({
+      key: `failed:${state.attempt ?? 0}:${stage}:${state.errorType ?? ''}`,
+      title,
+      sub: this.updateVersionSummary(state),
+      body: message,
+      note: `错误类型：${state.errorType || 'unknown'}${state.httpStatus ? ` · HTTP ${state.httpStatus}` : ''}${state.elapsedMs ? ` · 耗时 ${Math.round(state.elapsedMs)}ms` : ''}`,
+      actions: [
+        {
+          label: '重试',
+          style: 'primary',
+          onClick: () => {
+            this.hideUpdateModal();
+            if (isCheckStage) this.handlePcCheckUpdate(true);
+            else this.handleInstallUpdateClick();
+          },
+        },
+        { label: '关闭', style: 'ghost', onClick: () => this.hideUpdateModal() },
+        { label: '复制日志', style: 'ghost', onClick: () => void this.copyDebugLogs() },
+        { label: '下载日志', style: 'ghost', onClick: () => this.downloadDebugLogs() },
+      ],
+    });
+  }
+
+  private showUpdateModal(options: {
+    key: string;
+    title: string;
+    sub: string;
+    body: string;
+    note?: string;
+    actions: Array<{ label: string; style: 'primary' | 'ghost'; onClick: () => void }>;
+  }): void {
+    debugLog('update.modal.show', { key: options.key, title: options.title });
+    this.updateTitle.textContent = options.title;
+    this.updateSub.textContent = options.sub;
+    this.updateBody.replaceChildren();
+    this.updateBody.append(el('p', 'update-message', options.body));
+    if (options.note) this.updateBody.append(el('p', 'update-note', options.note));
+    this.updateActions.replaceChildren();
+    for (const action of options.actions) {
+      const btn = el('button', `btn ${action.style} update-action-btn`, action.label);
+      btn.type = 'button';
+      btn.addEventListener('click', action.onClick);
+      this.updateActions.append(btn);
+    }
+    this.updateModal.classList.remove('hidden');
+    this.fitModalCard(this.updateModal.querySelector<HTMLElement>('.update-card'));
+  }
+
+  hideUpdateModal(): void {
+    this.updateModal.classList.add('hidden');
+  }
+
+  private handlePcCheckUpdate(fromRetry = false): void {
+    if (!isNativeUpdateSupported()) {
+      debugLog('update.check.unsupported', { href: window.location.href });
+      this.showToast('当前为网页版，仅 APP 支持检查版本更新', ToastTone.Info);
+      return;
+    }
+    debugLog('update.check.click', { fromRetry });
+    this.pcUpdateBtn.disabled = true;
+    this.pcUpdateStatus.textContent = '正在检查更新…';
+    requestNativeUpdateCheck();
+    if (this.pcUpdatePollTimer !== null) window.clearTimeout(this.pcUpdatePollTimer);
+    this.pcUpdatePollTimer = window.setTimeout(() => {
+      this.pcUpdatePollTimer = null;
+      const latest = getNativeUpdateState();
+      if (latest) this.nativeUpdateState = latest;
+      if (latest?.status === 'checking') {
+        debugLog('update.check.webTimeout', { elapsedMs: 25000 });
+        this.showUpdateFailedModal({
+          ...latest,
+          status: 'failed',
+          stage: 'check',
+          trigger: 'manual',
+          errorType: 'timeout',
+          message: '检查更新超时，请检查网络后重试',
+        });
+      } else {
+        this.renderPersonalVersion();
+      }
+    }, 25000);
+  }
+
+  private handleInstallUpdateClick(): void {
+    const state = this.nativeUpdateState;
+    debugLog('update.install.click', {
+      attempt: state?.attempt ?? null,
+      latest: state?.latestVersionName ?? null,
+      stage: state?.stage ?? null,
+    });
+    this.hideUpdateModal();
+    if (!installNativeUpdate()) {
+      debugLog('update.install.rejected', { attempt: state?.attempt ?? null });
+      this.showToast('当前没有可安装的更新，请重新检查更新', ToastTone.Error);
+    }
+  }
+
+  private describeUpdateStatus(state: NativeUpdateState | null): string {
+    if (!isNativeUpdateSupported()) return '仅 APP 支持自动更新检查';
+    if (!state) return '点击检查是否有新版本';
+    switch (state.status) {
+      case 'checking':
+        return `正在检查更新…（${state.trigger === 'auto' ? '启动自动检查' : '手动检查'}）`;
+      case 'up_to_date':
+        return `已是最新版本${state.latestVersionName ? `（${state.latestVersionName}）` : ''}`;
+      case 'available':
+        return `发现新版本 ${state.latestVersionName ?? ''}${state.currentVersionName ? `（当前 ${state.currentVersionName}）` : ''}`;
+      case 'downloading':
+        return `正在下载更新…${typeof state.progress === 'number' && state.progress >= 0 ? ` ${state.progress}%` : ''}`;
+      case 'installing':
+        return '下载完成，正在安装…';
+      case 'permission':
+        return '等待授予安装未知应用权限…';
+      case 'failed':
+        return `${state.stage === 'check' ? '上次检查失败' : '上次更新失败'}：${state.message || '请重试'}`;
+      default:
+        return '点击检查是否有新版本';
+    }
+  }
+
+  private renderPersonalVersion(): void {
+    const info = getNativeVersionInfo();
+    const state = getNativeUpdateState() ?? this.nativeUpdateState;
+    this.nativeUpdateState = state;
+    if (info) {
+      this.pcVersionEnv.textContent = info.debuggable ? 'APP · 调试包' : 'APP';
+      this.pcVersionName.textContent = `v${info.versionName}（${info.versionCode}）`;
+      this.pcVersionMeta.textContent = `SDK ${info.sdkInt}`;
+    } else {
+      this.pcVersionEnv.textContent = '网页版';
+      this.pcVersionName.textContent = `协议 v${PROTOCOL_VERSION}`;
+      this.pcVersionMeta.textContent = `规则 ${RULES_VERSION}`;
+    }
+    const busy =
+      state?.status === 'checking' ||
+      state?.status === 'downloading' ||
+      state?.status === 'installing' ||
+      state?.status === 'permission';
+    this.pcUpdateBtn.disabled = !isNativeUpdateSupported() || Boolean(busy);
+    this.pcUpdateBtn.textContent =
+      state?.status === 'checking'
+        ? '正在检查…'
+        : state?.status === 'downloading'
+          ? '正在下载…'
+          : state?.status === 'installing'
+            ? '正在安装…'
+            : '检查版本更新';
+    this.pcUpdateStatus.textContent = this.describeUpdateStatus(state);
   }
 
   private personalPageSize(): number {
@@ -2851,6 +3205,7 @@ export class Hud {
   private renderPersonalCenter(): void {
     if (this.personalCenterPage.classList.contains('hidden')) return;
     this.updatePersonalProfile();
+    this.renderPersonalVersion();
     const records = this.pcRecords;
     const pageSize = this.personalPageSize();
     const pageCount = Math.max(1, Math.ceil(records.length / pageSize));
@@ -4583,15 +4938,20 @@ export class Hud {
     return copied;
   }
 
-  /** 牌桌菜单 / 大厅状态胶囊：复制完整调试日志（含环境信息、对局、网络与性能日志） */
+  /** 牌桌菜单 / 大厅状态胶囊 / 更新弹窗：复制完整调试日志（Web + 原生 APP + 更新状态） */
   private async copyDebugLogs(): Promise<boolean> {
     debugLog('logs.copy.click', { route: this.currentRoute ?? null });
     const logs = getDebugLogs();
+    const nativeLogs = getNativeLogsText().split('\n').filter((line) => line.trim()).length;
     const text = getDebugLogsText();
     const copied = await this.copyText(text);
-    debugLog('logs.copy.result', { copied, count: logs.length, chars: text.length });
+    debugLog('logs.copy.result', { copied, count: logs.length, nativeCount: nativeLogs, chars: text.length });
+    const detail =
+      nativeLogs > 0
+        ? `Web ${logs.length} 条 · APP ${nativeLogs} 条`
+        : `${logs.length} 条`;
     this.showToast(
-      copied ? `调试日志已复制（${logs.length} 条），可发送给开发者排查` : '复制日志失败，请重试',
+      copied ? `调试日志已复制（${detail}），可发送给开发者排查` : '复制日志失败，请重试',
       copied ? ToastTone.Info : ToastTone.Error,
     );
     return copied;
@@ -4600,7 +4960,11 @@ export class Hud {
   private openLogsModal(): void {
     debugLog('logs.modal.open', { route: this.currentRoute ?? null });
     const count = getDebugLogs().length;
-    this.logsSub.textContent = `共 ${count} 条 · 可复制、下载或发送给开发者排查`;
+    const nativeCount = getNativeLogsText().split('\n').filter((line) => line.trim()).length;
+    this.logsSub.textContent =
+      nativeCount > 0
+        ? `共 ${count} 条（Web）+ ${nativeCount} 条（APP）· 可复制、下载或发送给开发者排查`
+        : `共 ${count} 条 · 可复制、下载或发送给开发者排查`;
     this.logsModal.classList.remove('hidden');
     this.fitModalCard(this.logsModal.querySelector<HTMLElement>('.logs-card'));
   }
@@ -4609,7 +4973,7 @@ export class Hud {
     this.logsModal.classList.add('hidden');
   }
 
-  /** 下载日志文件：生成带环境头的文本文件，浏览器/WebView 支持时直接触发下载 */
+  /** 下载日志文件：APP 内通过原生桥保存到系统下载目录，浏览器使用 Blob 下载 */
   private downloadDebugLogs(): void {
     debugLog('logs.download.click', { route: this.currentRoute ?? null });
     const logs = getDebugLogs();
@@ -4619,6 +4983,28 @@ export class Hud {
       .replace(/[-:T]/g, '')
       .slice(0, 14);
     const filename = `mahjong-log-${stamp}.txt`;
+    const nativeResult = saveNativeLogFile(text, filename);
+    if (nativeResult) {
+      if (nativeResult.ok) {
+        const location = nativeResult.location || filename;
+        debugLog('logs.download.result', {
+          ok: true,
+          native: true,
+          count: logs.length,
+          chars: text.length,
+          filename,
+          location,
+        });
+        this.logsSub.textContent = `日志已保存到：${location}`;
+        this.showToast(`日志已保存到 ${location}`, ToastTone.Info);
+      } else {
+        const message = nativeResult.error || '保存失败';
+        debugLog('logs.download.result', { ok: false, native: true, error: message });
+        this.logsSub.textContent = `保存失败：${message}`;
+        this.showToast(`保存日志失败：${message}`, ToastTone.Error);
+      }
+      return;
+    }
     try {
       const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
       const url = URL.createObjectURL(blob);
@@ -4690,6 +5076,11 @@ export class Hud {
   }
 
   private async copyText(text: string): Promise<boolean> {
+    const nativeCopied = copyNativeClipboard(text);
+    if (nativeCopied !== null) {
+      debugLog('copy.native', { ok: nativeCopied, chars: text.length });
+      return nativeCopied;
+    }
     if (navigator.clipboard && window.isSecureContext) {
       try {
         await navigator.clipboard.writeText(text);

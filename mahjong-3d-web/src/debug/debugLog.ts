@@ -1,3 +1,5 @@
+import { getNativeLogsText, getNativeUpdateState } from '../net/nativeHost';
+
 const STORAGE_KEY = 'mahjong_debug_logs';
 const MAX_LINES = 600;
 const PERSIST_DELAY_MS = 250;
@@ -108,7 +110,7 @@ export function getDebugLogs(): string[] {
   return [...loadLines()];
 }
 
-/** 复制给开发者排查用的完整日志文本：附带环境信息，避免缺少上下文 */
+/** 复制给开发者排查用的完整日志文本：附带环境信息、原生日志与更新检查当前状态 */
 export function getDebugLogsText(): string {
   const list = loadLines();
   const params = new URLSearchParams(window.location.search);
@@ -120,16 +122,28 @@ export function getDebugLogsText(): string {
     `ua: ${navigator.userAgent}`,
     '---',
   ];
-  return [...header, ...(list.length > 0 ? list : ['（暂无调试日志）'])].join('\n');
+  const lines = [...header, ...(list.length > 0 ? list : ['（暂无调试日志）'])];
+  const nativeLogs = getNativeLogsText();
+  if (nativeLogs.trim()) {
+    lines.push('', '=== 原生 APP 日志 ===', nativeLogs.trimEnd());
+  }
+  const updateState = getNativeUpdateState();
+  if (updateState) {
+    lines.push(
+      '',
+      '=== 更新检查当前状态 ===',
+      JSON.stringify(updateState),
+      updateState.status === 'checking'
+        ? '（检查仍在进行中：网络超时/完成结果将在原生日志中继续追加，请等待检查结束后再复制一次）'
+        : '',
+    );
+  }
+  return lines.filter((line, index) => line !== '' || index === 0 || lines[index - 1] !== '').join('\n');
 }
 
 declare global {
   interface Window {
     debugLog?: typeof debugLog;
-    MahjongHost?: {
-      log?: (message: string) => void;
-      splashReady?: () => void;
-    };
   }
 }
 

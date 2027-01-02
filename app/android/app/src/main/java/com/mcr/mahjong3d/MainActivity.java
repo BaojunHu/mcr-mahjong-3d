@@ -2,6 +2,7 @@ package com.mcr.mahjong3d;
 
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -13,11 +14,14 @@ import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.provider.MediaStore;
 import android.text.InputType;
 import android.view.View;
 import android.view.ViewGroup;
@@ -48,7 +52,9 @@ import com.getcapacitor.WebViewListener;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import org.json.JSONObject;
@@ -81,6 +87,8 @@ public class MainActivity extends BridgeActivity {
     private Runnable debugLoadTimeoutTask;
     private AppUpdater appUpdater;
     private boolean webHostBridgeAdded;
+    /** 冷启动后首次供 Web 消费：用于清空 Web localStorage 中上一次运行的日志 */
+    private volatile boolean freshStartPending;
     private NativeSplashView nativeSplashView;
     private boolean nativeSplashHidden;
     private int safeInsetLeftPx;
@@ -126,6 +134,10 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         if (savedInstanceState == null) {
             NativeLog.clear();
+            freshStartPending = true;
+            NativeLog.log("app", "冷启动：已清空上次运行日志 freshStart=true");
+        } else {
+            NativeLog.log("app", "Activity 重建（非冷启动）：保留本次运行日志 freshStart=false");
         }
         nativeSplashHidden = false;
         SplashScreen.installSplashScreen(this);
@@ -146,10 +158,13 @@ public class MainActivity extends BridgeActivity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         requestLocalNetworkPermissionIfNeeded();
         appUpdater = new AppUpdater(this);
+        appUpdater.setListener(this::dispatchUpdateEventToWeb);
         // 冷启动时记录版本信息并检查更新（debug 包仅提示不安装）
         if (savedInstanceState == null) {
             logAppInfo();
-            appUpdater.checkForUpdate();
+            appUpdater.checkForUpdate("auto");
+        } else {
+            NativeLog.log("app", "非冷启动：跳过自动检查更新");
         }
         new Handler(Looper.getMainLooper()).postDelayed(() -> {
             if (!nativeSplashHidden) {
@@ -445,7 +460,80 @@ public class MainActivity extends BridgeActivity {
         return url.length() > 120 ? url.substring(0, 120) + "…" : url;
     }
 
-    /** 暴露给 Web 的轻量桥：转发调试日志与首帧就绪信号（供原生启动层淡出） */
+    /** 将原生更新检查/下载事件转发给 Web 提示弹窗；Web 未就绪时状态仍保留在 AppUpdater 供启动后拉取 */
+    private void dispatchUpdateEventToWeb(String json) {
+        Bridge bridge = getBridge();
+        WebView webView = bridge == null ? null : bridge.getWebView();
+        if (webView == null) {
+            NativeLog.log("update", "WebView 未就绪，更新事件暂存状态等待 Web 启动后拉取");
+            return;
+        }
+        String js =
+                "window.__mahjongOnUpdateEvent && window.__mahjongOnUpdateEvent("
+                        + JSONObject.quote(json)
+                        + ")";
+        webView.evaluateJavascript(js, null);
+    }
+
+    /** 保存日志文本到系统下载目录（Android 10+ 走 MediaStore，无需存储权限） */
+    private String saveLogFileToDownloads(String content, String filename) {
+        String safeName = filename == null ? "" : filename.replaceAll("[^a-zA-Z0-9._-]", "_");
+        if (safeName.isEmpty()) {
+            safeName = "mahjong-log.txt";
+        }
+        if (!safeName.toLowerCase(Locale.ROOT).endsWith(".txt")) {
+            safeName = safeName + ".txt";
+        }
+        try {
+            byte[] bytes = (content == null ? "" : content).getBytes(StandardCharsets.UTF_8);
+            JSONObject result = new JSONObject();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.MediaColumns.DISPLAY_NAME, safeName);
+                values.put(MediaStore.MediaColumns.MIME_TYPE, "text/plain");
+                values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                Uri uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                if (uri == null) {
+                    throw new IOException("MediaStore 创建文件失败");
+                }
+                try (OutputStream out = getContentResolver().openOutputStream(uri)) {
+                    if (out == null) throw new IOException("MediaStore 打开输出流失败");
+                    out.write(bytes);
+                }
+                String location = "下载/" + safeName;
+                NativeLog.log("app", "日志已保存到系统下载目录 " + location + " chars=" + bytes.length);
+                result.put("ok", true);
+                result.put("location", location);
+                return result.toString();
+            }
+            File dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+            if (dir == null) dir = getFilesDir();
+            if (dir != null && !dir.exists() && !dir.mkdirs()) {
+                throw new IOException("无法创建日志目录");
+            }
+            File file = new File(dir, safeName);
+            try (FileOutputStream out = new FileOutputStream(file)) {
+                out.write(bytes);
+            }
+            String location = file.getAbsolutePath();
+            NativeLog.log("app", "日志已保存到 " + location + " chars=" + bytes.length);
+            result.put("ok", true);
+            result.put("location", location);
+            return result.toString();
+        } catch (Exception e) {
+            NativeLog.log("app", "保存日志文件失败：" + e.getClass().getSimpleName() + ": " + e.getMessage());
+            try {
+                return new JSONObject()
+                        .put("ok", false)
+                        .put("error", e.getMessage() == null ? "保存失败" : e.getMessage())
+                        .toString();
+            } catch (Exception ignored) {
+                return "{\"ok\":false,\"error\":\"保存失败\"}";
+            }
+        }
+    }
+
+    /** 暴露给 Web 的轻量桥：转发调试日志、更新检查、版本信息与日志导出 */
     private final class WebHostBridge {
         @JavascriptInterface
         public void log(String message) {
@@ -455,6 +543,85 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public void splashReady() {
             hideNativeSplash("web");
+        }
+
+        @JavascriptInterface
+        public String getNativeLogs() {
+            return NativeLog.dumpNativeOnly();
+        }
+
+        @JavascriptInterface
+        public boolean consumeFreshStart() {
+            synchronized (MainActivity.this) {
+                boolean fresh = freshStartPending;
+                freshStartPending = false;
+                return fresh;
+            }
+        }
+
+        @JavascriptInterface
+        public String getVersionInfo() {
+            return appUpdater == null ? "{}" : appUpdater.getVersionInfoJson();
+        }
+
+        @JavascriptInterface
+        public String getUpdateState() {
+            return appUpdater == null ? "{}" : appUpdater.getStateJson();
+        }
+
+        @JavascriptInterface
+        public void checkForUpdate() {
+            NativeLog.log("update", "收到 Web 手动检查更新请求");
+            runOnUiThread(() -> {
+                if (appUpdater != null) {
+                    appUpdater.checkForUpdate("manual");
+                } else {
+                    NativeLog.log("update", "无法手动检查更新：appUpdater 未初始化");
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public boolean installUpdate() {
+            NativeLog.log("update", "收到 Web 开始安装更新请求");
+            if (appUpdater == null) {
+                NativeLog.log("update", "无法开始安装：appUpdater 未初始化");
+                return false;
+            }
+            boolean available = appUpdater.hasAvailableUpdate();
+            runOnUiThread(() -> {
+                if (appUpdater != null) appUpdater.installLatest();
+            });
+            return available;
+        }
+
+        @JavascriptInterface
+        public void markUpdatePromptShown() {
+            if (appUpdater != null) appUpdater.markPromptShown();
+        }
+
+        @JavascriptInterface
+        public boolean copyToClipboard(String text) {
+            if (text == null) return false;
+            runOnUiThread(() -> {
+                try {
+                    ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                    if (clipboard == null) {
+                        NativeLog.log("app", "剪贴板不可用，无法复制日志");
+                        return;
+                    }
+                    clipboard.setPrimaryClip(ClipData.newPlainText("mahjong-log", text));
+                    NativeLog.log("app", "日志已复制到剪贴板 chars=" + text.length());
+                } catch (Exception e) {
+                    NativeLog.log("app", "复制日志到剪贴板失败：" + e.getClass().getSimpleName() + ": " + e.getMessage());
+                }
+            });
+            return true;
+        }
+
+        @JavascriptInterface
+        public String saveLogFile(String content, String filename) {
+            return saveLogFileToDownloads(content, filename);
         }
     }
 
@@ -725,8 +892,8 @@ public class MainActivity extends BridgeActivity {
         checkUpdateBtn.setText("检查更新");
         checkUpdateBtn.setAllCaps(false);
         checkUpdateBtn.setOnClickListener(v -> {
-            NativeLog.log("app", "手动触发检查更新");
-            if (appUpdater != null) appUpdater.checkForUpdate();
+            NativeLog.log("app", "手动触发检查更新（调试弹窗）");
+            if (appUpdater != null) appUpdater.checkForUpdate("debug-menu");
         });
         actionRow.addView(copyLogsBtn, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         actionRow.addView(
